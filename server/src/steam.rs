@@ -23,6 +23,7 @@ struct Session {
     steam_id: u64,
     validated: bool,
     owner: u64,
+    since: Instant,
 }
 
 #[derive(Default, Clone, PartialEq, Eq)]
@@ -48,10 +49,11 @@ struct State {
     anon_retry_at: Option<Instant>,
     force_anonymous: bool,
     users: Vec<(u64, String, u32)>,
+    init_retry_at: Option<Instant>,
 }
 
 static GS: RwLock<Option<Arc<GameServer>>> = RwLock::new(None);
-static STATE: Mutex<State> = Mutex::new(State { mode: Mode::Pending, using_token: false, sessions: Vec::new(), synced: None, last_sync: None, restart_warned: false, anon_retry_at: None, force_anonymous: false, users: Vec::new() });
+static STATE: Mutex<State> = Mutex::new(State { mode: Mode::Pending, using_token: false, sessions: Vec::new(), synced: None, last_sync: None, restart_warned: false, anon_retry_at: None, force_anonymous: false, users: Vec::new(), init_retry_at: None });
 static TOKEN: Mutex<Option<String>> = Mutex::new(None);
 static SECURE: AtomicBool = AtomicBool::new(false);
 static LOGGED_ON: AtomicBool = AtomicBool::new(false);
@@ -211,8 +213,14 @@ fn init(srv: &mut Server) {
         Ok(g) => g,
         Err(e) => {
             warn!("*\tUnable to load Steam support library.*  ({e})");
-            warn!("Steam is unavailable: client auth tickets are NOT validated and the server is not listed on the master server");
-            state().mode = Mode::Unavailable;
+            if insecure {
+                warn!("Steam is unavailable: the server is not listed on the master server, retrying every {} seconds", STEAM_RETRY.as_secs());
+            } else {
+                warn!("Steam is unavailable: players are refused until Steam validation works (start with -insecure to allow unvalidated players), retrying every {} seconds", STEAM_RETRY.as_secs());
+            }
+            let mut st = state();
+            st.mode = Mode::Unavailable;
+            st.init_retry_at = Some(Instant::now() + STEAM_RETRY);
             return;
         }
     };
@@ -319,10 +327,27 @@ fn sync_users(srv: &Server, gs: &GameServer, force: bool) {
 
 static LAST_PLAYERS: Mutex<Option<Instant>> = Mutex::new(None);
 
+const STEAM_RETRY: Duration = Duration::from_secs(60);
+const VALIDATION_TIMEOUT: Duration = Duration::from_secs(60);
+
 pub fn frame(srv: &mut Server) {
+    let retry = {
+        let mut st = state();
+        if st.mode == Mode::Unavailable && st.init_retry_at.is_some_and(|t| Instant::now() >= t) {
+            st.mode = Mode::Pending;
+            st.init_retry_at = None;
+            true
+        } else {
+            false
+        }
+    };
+    if retry {
+        info!("Retrying Steam initialization");
+    }
     if state().mode == Mode::Pending {
         init(srv);
     }
+    expire_validations(srv);
     let refresh_players = {
         let mut lp = LAST_PLAYERS.lock().unwrap_or_else(|e| e.into_inner());
         let due = lp.is_none_or(|t| t.elapsed() >= Duration::from_secs(1));
@@ -518,6 +543,31 @@ fn on_validate(srv: &mut Server, steam_id: u64, response: AuthResponse, owner: u
     srv.drop_client(slot, reason);
 }
 
+fn expire_validations(srv: &mut Server) {
+    if !logged_on() {
+        return;
+    }
+    let stale: Vec<usize> = {
+        let st = state();
+        if st.mode != Mode::Secure {
+            return;
+        }
+        st.sessions.iter().filter(|s| !s.validated && s.since.elapsed() >= VALIDATION_TIMEOUT).map(|s| s.slot).collect()
+    };
+    for slot in stale {
+        let name = srv.clients[slot].as_ref().map(|c| c.name.clone()).unwrap_or_default();
+        info!("STEAMAUTH: Client {name} was not validated by Steam within {} seconds", VALIDATION_TIMEOUT.as_secs());
+        let reason = "STEAM UserID validation timed out";
+        if let Some(c) = srv.clients[slot].as_mut() {
+            c.queue_reliable(&[Msg::Disconnect(reason.to_string())]);
+            let net = srv.net.clone();
+            c.transmit(&net, None);
+        }
+        end_auth(slot);
+        srv.drop_client(slot, reason);
+    }
+}
+
 pub fn begin_auth(srv: &Server, slot: usize, from: SocketAddr, c: &Connect) -> Result<bool, String> {
     let mode = state().mode;
     let lan_id = c.auth_protocol != PROTOCOL_STEAM || !steam::ticket_looks_valid(&c.auth_ticket, c.steam_id);
@@ -528,10 +578,19 @@ pub fn begin_auth(srv: &Server, slot: usize, from: SocketAddr, c: &Connect) -> R
             }
             Ok(lan_id)
         }
-        Mode::Pending | Mode::Unavailable => Ok(lan_id),
+        Mode::Pending | Mode::Unavailable => {
+            if srv.cfg.insecure {
+                Ok(lan_id)
+            } else {
+                info!("Refusing {} from {from}: Steam validation is not available yet", c.name);
+                Err("#GameUI_ServerRejectSteam".into())
+            }
+        }
         Mode::Insecure | Mode::Secure => {
             let secure_mode = mode == Mode::Secure;
-            let Some(gs) = gs() else { return Ok(lan_id) };
+            let Some(gs) = gs() else {
+                return if secure_mode { Err("#GameUI_ServerRejectSteam".into()) } else { Ok(lan_id) };
+            };
             if c.auth_protocol != PROTOCOL_STEAM {
                 return if secure_mode { Err("#GameUI_ServerRejectInvalidConnection".into()) } else { Ok(true) };
             }
@@ -554,7 +613,7 @@ pub fn begin_auth(srv: &Server, slot: usize, from: SocketAddr, c: &Connect) -> R
             let r = gs.begin_auth_session(&c.auth_ticket, c.steam_id);
             match r {
                 BeginAuthResult::Ok => {
-                    state().sessions.push(Session { slot, steam_id: c.steam_id, validated: false, owner: 0 });
+                    state().sessions.push(Session { slot, steam_id: c.steam_id, validated: false, owner: 0, since: Instant::now() });
                     Ok(false)
                 }
                 other => {

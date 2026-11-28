@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 pub struct Settings {
     pub path: PathBuf,
     pub fast_join: bool,
+    pub auto_restart: bool,
     pub auto_update: bool,
     pub update_check_minutes: u64,
     pub update_restart_when_empty: bool,
@@ -26,6 +27,7 @@ impl Default for Settings {
         Self {
             path: PathBuf::from("lemni.ini"),
             fast_join: true,
+            auto_restart: true,
             auto_update: true,
             update_check_minutes: 30,
             update_restart_when_empty: true,
@@ -53,6 +55,9 @@ const TEMPLATE: &str = "; Lemni SRCDS configuration
 ; Faster first join: clientside Lua is sent as a few compressed bundles and
 ; more data is packed per packet while a player downloads it.
 fast_join = true
+; Anti-crash: restart the server automatically if it crashes or stops unexpectedly.
+; Stopping it on purpose (quit, Ctrl+C, panel stop) is not restarted.
+auto_restart = true
 
 [updates]
 ; Download and install new Lemni SRCDS versions automatically.
@@ -163,6 +168,7 @@ impl Settings {
         let n = val.trim().parse::<i64>().ok();
         match (section, key) {
             ("general", "fast_join") => self.fast_join = b.unwrap_or(self.fast_join),
+            ("general", "auto_restart") => self.auto_restart = b.unwrap_or(self.auto_restart),
             ("updates", "auto_update") => self.auto_update = b.unwrap_or(self.auto_update),
             ("updates", "check_minutes") => self.update_check_minutes = n.map(|v| v.max(0) as u64).unwrap_or(self.update_check_minutes),
             ("updates", "restart_when_empty") => self.update_restart_when_empty = b.unwrap_or(self.update_restart_when_empty),

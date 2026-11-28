@@ -1,6 +1,9 @@
 use super::lj::{self, lua_CFunction, lua_State};
 use super::luabase::LuaBase;
-use super::{shim, win};
+#[cfg(windows)]
+use super::{shim, win as sys};
+#[cfg(target_os = "linux")]
+use super::{unix as sys, unixshim};
 use mlua::{Lua, MultiValue};
 use std::ffi::c_int;
 use std::path::{Path, PathBuf};
@@ -24,7 +27,7 @@ impl Drop for Native {
     fn drop(&mut self) {
         if std::env::var_os("LEMNI_NATIVE_KEEP_LOADED").is_none() {
             for h in self.handles.drain(..).rev() {
-                win::free_library(h);
+                sys::free_library(h);
             }
         }
         if !self.lb.is_null() {
@@ -34,9 +37,11 @@ impl Drop for Native {
     }
 }
 
+#[cfg(windows)]
 static SHIMS: OnceLock<Result<Vec<PathBuf>, String>> = OnceLock::new();
 
-fn install_shims(lua: &Lua) -> Result<(), String> {
+#[cfg(windows)]
+fn install_shims(lua: &Lua, _module: &Path) -> Result<(), String> {
     let out = crate::ctx(lua).shared.lock().out.clone();
     shim::set_output(out);
     let r = SHIMS.get_or_init(|| {
@@ -55,6 +60,13 @@ fn install_shims(lua: &Lua) -> Result<(), String> {
         }
         Err(e) => Err(e.clone()),
     }
+}
+
+#[cfg(target_os = "linux")]
+fn install_shims(lua: &Lua, module: &Path) -> Result<(), String> {
+    let out = crate::ctx(lua).shared.lock().out.clone();
+    unixshim::set_output(out);
+    unixshim::prepare_for(module)
 }
 
 pub fn prepare(lua: &Lua) {
@@ -116,14 +128,14 @@ unsafe fn protected_call(L: *mut lua_State, lb: *mut LuaBase, f: lua_CFunction, 
 
 pub fn require(lua: &Lua, name: &str, path: &Path) -> mlua::Result<MultiValue> {
     let fail = |why: String| mlua::Error::runtime(format!("Couldn't load module library! ({name}: {why})"));
-    install_shims(lua).map_err(|e| fail(e))?;
+    install_shims(lua, path).map_err(|e| fail(e))?;
     let lb = luabase(lua).map_err(|e| fail(e))?;
-    let handle = win::load_library(path, true).map_err(|e| fail(e))?;
+    let handle = sys::load_library(path, true).map_err(|e| fail(e))?;
     if let Some(n) = lua.app_data_mut::<Native>().as_deref_mut() {
         n.handles.push(handle as usize);
     }
-    let open = win::proc_address(handle, c"gmod13_open").ok_or_else(|| mlua::Error::runtime(format!("Couldn't find module function gmod13_open ({name})")))?;
-    let close = win::proc_address(handle, c"gmod13_close");
+    let open = sys::proc_address(handle, c"gmod13_open").ok_or_else(|| mlua::Error::runtime(format!("Couldn't find module function gmod13_open ({name})")))?;
+    let close = sys::proc_address(handle, c"gmod13_close");
     let open: lua_CFunction = unsafe { std::mem::transmute::<usize, lua_CFunction>(open) };
     let close: Option<lua_CFunction> = close.map(|c| unsafe { std::mem::transmute::<usize, lua_CFunction>(c) });
     let mut err: Option<String> = None;

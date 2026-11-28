@@ -979,6 +979,7 @@ pub fn veh_get(g: &Game, idx: usize, key: &str) -> Option<EVal> {
         "veh_hasboost" => EVal::Bool(c.map(|c| c.params.engine.boost_delay > 0.0).unwrap_or(false)),
         "veh_engine" => EVal::Bool(v.engine_started),
         "veh_engine_enabled" => EVal::Bool(v.engine_enabled),
+        "veh_hasbrakepedal" => EVal::Bool(v.has_brake_pedal),
         "veh_handbrake" => EVal::Bool(c.map(|_| v.last_ctl.handbrake).unwrap_or(true)),
         "veh_inwater" => EVal::Bool(c.map(|c| c.in_water()).unwrap_or(false)),
         "veh_wheelcount" => EVal::Int(c.map(|c| c.wheel_count() as i64).unwrap_or(0)),

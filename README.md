@@ -25,6 +25,9 @@
 - [Configuration: lemni.ini](#configuration-lemniini)
 - [Fast join](#fast-join)
 - [Smooth vehicles](#smooth-vehicles)
+- [Anti-crash](#anti-crash)
+- [Binary modules](#binary-modules)
+- [Steam authentication](#steam-authentication)
 - [Automatic updates](#automatic-updates)
 - [Console commands](#console-commands)
 - [Running several servers on one machine](#running-several-servers-on-one-machine)
@@ -91,6 +94,7 @@ Options that map to a console variable only change its default value, so `server
 | Option | Default | Description |
 | --- | --- | --- |
 | `fast_join` | `true` | Send clientside Lua as a few compressed packs instead of hundreds of files. See [Fast join](#fast-join). |
+| `auto_restart` | `true` | Restart the server automatically when it crashes. See [Anti-crash](#anti-crash). |
 
 ### [updates]
 
@@ -136,6 +140,7 @@ Options that map to a console variable only change its default value, so `server
 ```ini
 [general]
 fast_join = true
+auto_restart = true
 
 [updates]
 auto_update = true
@@ -185,9 +190,29 @@ Vehicle scripts, `Vehicle:SetVehicleParams`, `SetMaxThrottle`, `SetSteering` and
 
 Set `smooth_vehicles = false` for the exact stock handling.
 
+## Anti-crash
+
+With `auto_restart = true` (the default), Lemni SRCDS runs the server under a small supervisor. If the server crashes or stops unexpectedly, it is started again after a few seconds, with the same launch options. Stopping it on purpose (`quit`, `exit`, Ctrl+C or the stop button of your host panel) stops it for good.
+
+If the server keeps crashing right after starting (for example a broken addon or a port already in use), the delay grows up to 60 seconds between attempts instead of restarting in a loop.
+
+Set `auto_restart = false`, or add `-norestart` to the launch options, to disable it.
+
+## Binary modules
+
+Binary modules (`lua/bin/gmsv_<name>_win64.dll` on Windows, `lua/bin/gmsv_<name>_linux64.dll` on Linux) load with `require` as on the stock server. Lemni SRCDS provides the `lua_shared` and `tier0` functions these modules use, on both systems. 32-bit modules cannot load in the 64-bit server.
+
+## Steam authentication
+
+Players are validated by Steam like on the stock server. A player whose Steam ticket is rejected, or who is not validated within 60 seconds while Steam is connected, is disconnected.
+
+If Steam cannot be reached at startup, the server retries every 60 seconds and refuses players in the meantime, so nobody can join with a fake Steam ID. Start the server with `-insecure` to allow players without Steam validation, or use `sv_lan 1` for a LAN server.
+
 ## Automatic updates
 
 With `auto_update = true`, the server checks the CDN at startup and every `check_minutes`. A new version is downloaded in the background and installed the next time the server is empty (`restart_when_empty`) or on the next restart. Your `lemni.ini` is kept and new options are added to it.
+
+Every release is signed. Before installing an update, the server checks its Ed25519 signature, which covers the version number and the SHA-256 hash of the package. An update that is not signed by Lemni SRCDS, or that was modified in any way, is refused.
 
 ## Console commands
 
@@ -228,6 +253,8 @@ Build the release packages (Windows and Linux zips, as published on the CDN):
 ```sh
 python dist/package.py release
 ```
+
+Set `LEMNI_SIGNING_KEY` to a key file to sign the packages (`windows.zip.sig`, `linux.zip.sig`). The signing tool is in `tools/sign` (`lemni-sign keygen`, `lemni-sign sign`).
 
 Some tests and examples need Garry's Mod game files. They read them from a relative `garrysmod` folder, or from the `GMOD_DIR` environment variable where supported.
 

@@ -1,53 +1,59 @@
 #![allow(non_snake_case)]
 
-#[cfg(windows)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub mod elf;
+#[cfg(any(windows, target_os = "linux"))]
 mod imp;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub mod lj;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub mod luabase;
 #[cfg(windows)]
 pub mod pe;
 #[cfg(windows)]
 pub mod shim;
+#[cfg(target_os = "linux")]
+mod unix;
+#[cfg(target_os = "linux")]
+pub mod unixshim;
 #[cfg(windows)]
 mod win;
 
 use mlua::{Lua, MultiValue};
 use std::path::Path;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub fn require(lua: &Lua, name: &str, path: &Path) -> mlua::Result<MultiValue> {
     imp::require(lua, name, path)
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn require(_lua: &Lua, name: &str, _path: &Path) -> mlua::Result<MultiValue> {
-    Err(mlua::Error::runtime(format!("Couldn't load module library! ({name}: binary modules are only supported on Windows)")))
+    Err(mlua::Error::runtime(format!("Couldn't load module library! ({name}: binary modules are not supported on this platform)")))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub fn prepare(lua: &Lua) {
     imp::prepare(lua)
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn prepare(_lua: &Lua) {}
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub fn shutdown(lua: &Lua) {
     imp::shutdown(lua)
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn shutdown(_lua: &Lua) {}
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub fn loaded_modules(lua: &Lua) -> Vec<String> {
     imp::loaded_modules(lua)
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn loaded_modules(_lua: &Lua) -> Vec<String> {
     Vec::new()
 }

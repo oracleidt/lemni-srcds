@@ -76,9 +76,27 @@ def main():
                 add(z, os.path.join(ROOT, 'dist', 'linux', s), s, True)
             add_docs(z)
         print('linux.zip', os.path.getsize(os.path.join(OUT, 'linux.zip')) >> 20, 'MB')
+    sign(v)
     with open(os.path.join(OUT, 'version.txt'), 'w', newline='\n') as f:
         f.write(v)
     print('version.txt', v)
+
+
+def sign(v):
+    key = os.environ.get('LEMNI_SIGNING_KEY')
+    zips = [z for z in ('windows.zip', 'linux.zip') if os.path.exists(os.path.join(OUT, z))]
+    if not key:
+        print('WARNING: LEMNI_SIGNING_KEY is not set, the release is NOT signed and servers will refuse it', flush=True)
+        return
+    env = dict(os.environ)
+    env.pop('RUSTFLAGS', None)
+    env.pop('NoDefaultCurrentDirectoryInExePath', None)
+    run(['cargo', 'build', '--profile', 'dist', '-p', 'lemni-sign'], env)
+    tool = os.path.join(TARGET_DIR, 'dist', 'lemni-sign.exe' if os.name == 'nt' else 'lemni-sign')
+    for z in zips:
+        path = os.path.join(OUT, z)
+        subprocess.run([tool, 'sign', key, v, z, path, path + '.sig'], check=True)
+        print(z + '.sig', 'signed', flush=True)
 
 
 if __name__ == '__main__':

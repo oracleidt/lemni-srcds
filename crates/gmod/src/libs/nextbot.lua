@@ -97,6 +97,38 @@ function AreaMeta:GetAttributes() return N.attr(aid(self)) or 0 end
 function AreaMeta:SetAttributes(a) N.setattr(aid(self), floor(tonumber(a) or 0)) end
 function AreaMeta:HasAttributes(a) return bit.band(N.attr(aid(self)) or 0, floor(tonumber(a) or 0)) ~= 0 end
 function AreaMeta:RemoveAttributes(a) N.setattr(aid(self), bit.band(N.attr(aid(self)) or 0, bit.bnot(floor(tonumber(a) or 0)))) end
+function AreaMeta:AddAttributes(a) N.setattr(aid(self), bit.bor(N.attr(aid(self)) or 0, floor(tonumber(a) or 0))) end
+local function distances(self, list)
+	local out = {}
+	local c = self:GetCenter()
+	for _, id in ipairs(list) do
+		local o = area(id)
+		if o then out[#out + 1] = { area = o, dist = c:Distance(o:GetCenter()), dir = self:ComputeDirection(o:GetCenter()) } end
+	end
+	return out
+end
+function AreaMeta:GetAdjacentAreaDistances(d)
+	if d == nil then return distances(self, N.adj(aid(self))) end
+	return distances(self, N.adj(aid(self), floor(tonumber(d) or 0)))
+end
+function AreaMeta:GetIncomingConnectionDistances(d)
+	if d == nil then return distances(self, N.incoming(aid(self))) end
+	return distances(self, N.incoming(aid(self), floor(tonumber(d) or 0)))
+end
+function AreaMeta:GetLightIntensity(p)
+	if isvector(p) then return N.light(aid(self), p.x, p.y, p.z) end
+	return N.light(aid(self))
+end
+function AreaMeta:GetSpotEncounters()
+	local out = {}
+	for _, e in ipairs(N.encounters(aid(self))) do
+		local spots = {}
+		local s = e.spots
+		for i = 1, #s, 4 do spots[#spots + 1] = { pos = V(s[i], s[i + 1], s[i + 2]), flags = s[i + 3] } end
+		out[#out + 1] = { from = area(e.from), from_dir = e.from_dir, to = area(e.to), to_dir = e.to_dir, spots = spots }
+	end
+	return out
+end
 function AreaMeta:GetAdjacentAreas() return areas(N.adj(aid(self))) end
 function AreaMeta:GetAdjacentAreasAtSide(d) return areas(N.adj(aid(self), floor(tonumber(d) or 0))) end
 function AreaMeta:GetAdjacentCount() return N.adjcount(aid(self)) end

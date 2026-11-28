@@ -492,6 +492,12 @@ function VehicleMeta:SetSteering(front, rear) local i = eidx(self) if i then E.s
 function VehicleMeta:SetBoost(b) local i = eidx(self) if i then E.setnum(i, "veh_boost", tonumber(b) or 0) end end
 function VehicleMeta:SetMaxThrottle(t) local i = eidx(self) if i then E.setnum(i, "veh_maxthrottle", tonumber(t) or 1) end end
 function VehicleMeta:SetMaxReverseThrottle(t) local i = eidx(self) if i then E.setnum(i, "veh_maxreversethrottle", tonumber(t) or -1) end end
+function VehicleMeta:HasBrakePedal() local v = vnum(self, "veh_hasbrakepedal", true) return v ~= false and v ~= 0 end
+function VehicleMeta:SetSteeringDegrees(deg)
+	local d = tonumber(deg)
+	if not d then return end
+	self:SetVehicleParams({ steering = { degreesSlow = d, degreesFast = d, degreesBoost = d } })
+end
 function VehicleMeta:SetHasBrakePedal(b) local i = eidx(self) if i then E.setbool(i, "veh_hasbrakepedal", b and true or false) end end
 function VehicleMeta:SetSpringLength(w, l) local i = eidx(self) if i then E.setnum(i, "veh_springlength:" .. math.floor(tonumber(w) or 0), tonumber(l) or 0) end end
 function VehicleMeta:SetWheelFriction(w, f) local i = eidx(self) if i then E.setnum(i, "veh_wheelfriction:" .. math.floor(tonumber(w) or 0), tonumber(f) or 0) end end

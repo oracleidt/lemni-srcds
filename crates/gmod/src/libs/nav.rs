@@ -281,6 +281,43 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
         })
         .unwrap_or_default())
     });
+    f!(t, lua, "light", |lua, (id, x, y, z): (u32, Option<f32>, Option<f32>, Option<f32>)| {
+        Ok(rd(lua, |m| {
+            let Some(a) = ai(m, id) else { return 1.0 };
+            let ar = m.area(a);
+            match (x, y, z) {
+                (Some(x), Some(y), Some(z)) => ar.light_intensity_at(nav::Vec3::new(x, y, z)),
+                _ => ar.light_intensity_avg(),
+            }
+        })
+        .unwrap_or(1.0))
+    });
+    f!(t, lua, "encounters", |lua, id: u32| {
+        let rows: Vec<(u32, u8, u32, u8, Vec<f32>)> = rd(lua, |m| {
+            let Some(a) = ai(m, id) else { return Vec::new() };
+            let spot = |sid: u32| m.areas().iter().flat_map(|ar| ar.hiding_spots.iter()).find(|s| s.id == sid).map(|s| (s.pos, s.flags));
+            m.area(a)
+                .encounters
+                .iter()
+                .map(|e| {
+                    let spots: Vec<f32> = e.spots.iter().filter_map(|o| spot(o.spot_id)).flat_map(|(p, f)| [p.x, p.y, p.z, f as f32]).collect();
+                    (e.from_id, e.from_dir, e.to_id, e.to_dir, spots)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+        let out = lua.create_table()?;
+        for (i, (from, fd, to, td, spots)) in rows.into_iter().enumerate() {
+            let r = lua.create_table()?;
+            r.set("from", from)?;
+            r.set("from_dir", fd)?;
+            r.set("to", to)?;
+            r.set("to_dir", td)?;
+            r.set("spots", spots)?;
+            out.raw_set(i + 1, r)?;
+        }
+        Ok(out)
+    });
     f!(t, lua, "place", |lua, id: u32| Ok(rd(lua, |m| ai(m, id).and_then(|a| m.area_place_name(a).map(|s| s.to_string()))).flatten().unwrap_or_default()));
     f!(t, lua, "setplace", |lua, (id, name): (u32, Option<String>)| {
         Ok(wr(lua, |m| match ai(m, id) {

@@ -51,6 +51,54 @@ pub fn is_newer(remote: &str) -> bool {
     }
 }
 
+const RELEASE_PUBLIC_KEY: &str = "9a43b03aa0e863d0a80787d2dd7440a4d286f91a6b93a7b3ec9abf21d6e122c4";
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn unhex(s: &str) -> Result<Vec<u8>, String> {
+    let s = s.trim();
+    if s.len() % 2 != 0 || !s.is_ascii() {
+        return Err("malformed hex".into());
+    }
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|e| e.to_string())).collect()
+}
+
+pub fn release_message(version: &str, platform: &str, zip: &[u8]) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    format!("lemni-release
+{version}
+{platform}
+{}
+", hex(&Sha256::digest(zip))).into_bytes()
+}
+
+pub fn verify_release(version: &str, zip: &[u8], sig: &[u8]) -> Result<(), String> {
+    use ed25519_dalek::{Signature, VerifyingKey};
+    let key: [u8; 32] = unhex(RELEASE_PUBLIC_KEY)?.try_into().map_err(|_| "bad release key".to_string())?;
+    let key = VerifyingKey::from_bytes(&key).map_err(|e| e.to_string())?;
+    let sig = Signature::from_slice(&unhex(&String::from_utf8_lossy(sig))?).map_err(|_| "malformed signature".to_string())?;
+    key.verify_strict(&release_message(version, platform_zip(), zip), &sig).map_err(|_| "signature check failed, the update was not published by Lemni SRCDS".to_string())
+}
+
+fn download_sig(base: &str) -> Result<Vec<u8>, String> {
+    fetch(&format!("{base}/{}.sig", platform_zip()), Duration::from_secs(30), 1024).map_err(|e| format!("signature download failed: {e}"))
+}
+
+fn download_verified(base: &str, version: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let zip = download_zip(base)?;
+    let sig = download_sig(base)?;
+    verify_release(version, &zip, &sig)?;
+    Ok((zip, sig))
+}
+
+fn sig_path(zip: &Path) -> PathBuf {
+    let mut p = zip.as_os_str().to_owned();
+    p.push(".sig");
+    PathBuf::from(p)
+}
+
 pub fn install_dir() -> PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_else(|| PathBuf::from("."))
 }
@@ -218,7 +266,7 @@ pub fn startup_check(s: &crate::settings::Settings) {
         return;
     }
     crate::banner::line(&format!("New version {remote} available, downloading {}...", platform_zip()));
-    match download_zip(&s.update_url).and_then(|z| install_zip(&z, &dir)) {
+    match download_verified(&s.update_url, &remote).and_then(|(z, _)| install_zip(&z, &dir)) {
         Ok(n) => {
             crate::banner::line(&format!("Installed {n} files, restarting into {remote}"));
             relaunch(&remote);
@@ -242,10 +290,10 @@ pub fn spawn_background(s: &crate::settings::Settings) {
         if !is_newer(&remote) || std::env::var("LEMNI_UPDATED_TO").ok().as_deref() == Some(remote.as_str()) {
             continue;
         }
-        match download_zip(&base) {
-            Ok(zip) if zip_entries(&zip).is_ok() => {
+        match download_verified(&base, &remote) {
+            Ok((zip, sig)) if zip_entries(&zip).is_ok() => {
                 let path = install_dir().join(format!("lemni_update_{remote}.zip"));
-                if std::fs::write(&path, &zip).is_ok() {
+                if std::fs::write(&path, &zip).is_ok() && std::fs::write(sig_path(&path), &sig).is_ok() {
                     tracing::info!("Lemni SRCDS {remote} downloaded, it will be installed on the next restart or when the server is empty");
                     *STAGED.lock().unwrap_or_else(|e| e.into_inner()) = Some((remote, path));
                     UPDATE_READY.store(true, Ordering::Relaxed);
@@ -261,8 +309,13 @@ pub fn apply_staged_and_relaunch() {
     let staged = STAGED.lock().unwrap_or_else(|e| e.into_inner()).take();
     let Some((ver, path)) = staged else { return };
     let dir = install_dir();
-    let result = std::fs::read(&path).map_err(|e| e.to_string()).and_then(|z| install_zip(&z, &dir));
+    let result = std::fs::read(&path).map_err(|e| e.to_string()).and_then(|z| {
+        let sig = std::fs::read(sig_path(&path)).map_err(|_| "the staged update has no signature".to_string())?;
+        verify_release(&ver, &z, &sig)?;
+        install_zip(&z, &dir)
+    });
     let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(sig_path(&path));
     match result {
         Ok(n) => {
             crate::banner::line(&format!("Installed {n} files, restarting into {ver}"));
@@ -286,6 +339,7 @@ pub fn pending_staged_at_startup(s: &crate::settings::Settings) {
                 best = Some((v.to_string(), e.path()));
             } else {
                 let _ = std::fs::remove_file(e.path());
+                let _ = std::fs::remove_file(sig_path(&e.path()));
             }
         }
     }
@@ -298,6 +352,24 @@ pub fn pending_staged_at_startup(s: &crate::settings::Settings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verifies_signed_release() {
+        let (Some(zip), Some(sig)) = (std::env::var_os("LEMNI_SIG_ZIP"), std::env::var_os("LEMNI_SIG_FILE")) else { return };
+        let z = std::fs::read(zip).unwrap();
+        let s = std::fs::read(sig).unwrap();
+        let v = std::env::var("LEMNI_SIG_VERSION").unwrap_or_else(|_| "9.9.9".into());
+        if v != "9.9.9" {
+            assert!(verify_release(&v, &z, &s).is_ok());
+            return;
+        }
+        assert!(verify_release("9.9.9", &z, &s).is_ok());
+        assert!(verify_release("9.9.8", &z, &s).is_err());
+        let mut bad = z.clone();
+        bad[0] ^= 1;
+        assert!(verify_release("9.9.9", &bad, &s).is_err());
+        assert!(verify_release("9.9.9", &z, b"00").is_err());
+    }
 
     #[test]
     fn versions_compare() {

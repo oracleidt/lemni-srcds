@@ -3,6 +3,7 @@ mod config;
 mod matsys;
 mod settings;
 mod updater;
+mod watchdog;
 mod content;
 mod console;
 mod rcon;
@@ -100,6 +101,8 @@ fn main() -> Result<()> {
     memprof::start();
     let lemni = settings::init(settings::Settings::load_or_create(&settings::root_dir()));
     physics::vehicle::set_smooth(lemni.smooth_vehicles);
+    watchdog::run_if_enabled(lemni.auto_restart);
+    watchdog::child_setup();
     enable_vt();
     banner::set_color(lemni.console_colors);
     if lemni.console_banner {
