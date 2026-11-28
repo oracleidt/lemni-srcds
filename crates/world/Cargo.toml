@@ -1,0 +1,19 @@
+[package]
+name = "world"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rustc-hash = "2"
+bitbuf.workspace = true
+proto.workspace = true
+sendtable.workspace = true
+rayon = "1"
+
+[dev-dependencies]
+stringtable.workspace = true
+rayon = "1"
+netchan.workspace = true
+bitbuf.workspace = true
+proto.workspace = true

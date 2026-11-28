@@ -1,0 +1,433 @@
+local ffi = ...
+local rawtype = type
+__lemni_rawtype = type
+local f32buf = ffi.new("float[1]")
+function __lemni_u32ptr(addr) if not addr or addr == 0 then return nil end return ffi.cast("uint32_t*", addr) end
+function __lemni_f64ptr(addr) if not addr or addr == 0 then return nil end return ffi.cast("double*", addr) end
+function __lemni_i32ptr(addr) if not addr or addr == 0 then return nil end return ffi.cast("int32_t*", addr) end
+function __lemni_f64buf(n) local b = ffi.new("double[?]", n) return b, tonumber(ffi.cast("uintptr_t", b)) end
+local function f32(x) f32buf[0] = x return f32buf[0] end
+__lemni_f32 = f32
+local rawgetmetatable = getmetatable
+__lemni_rawgetmt = rawgetmetatable
+local dbg_getmetatable = debug.getmetatable
+local sqrt, abs, floor, atan2, asin, cos, sin, rad, deg, format = math.sqrt, math.abs, math.floor, math.atan2, math.asin, math.cos, math.sin, math.rad, math.deg, string.format
+
+ffi.cdef [[
+typedef struct { float x, y, z; } gm_vector;
+typedef struct { float p, y, r; } gm_angle;
+]]
+
+local metas = __lemni_metas
+
+local VectorMeta = metas.Vector
+local AngleMeta = metas.Angle
+VectorMeta.MetaName = "Vector"
+AngleMeta.MetaName = "Angle"
+
+local vct, act
+local function isvec(v) return rawtype(v) == "cdata" and ffi.istype(vct, v) end
+local function isang(v) return rawtype(v) == "cdata" and ffi.istype(act, v) end
+
+
+local sbyte = string.byte
+local VK = { [120] = 1, [88] = 1, [114] = 1, [121] = 2, [89] = 2, [103] = 2, [122] = 3, [90] = 3, [98] = 3 }
+local AK = { [112] = 1, [80] = 1, [120] = 1, [88] = 1, [121] = 2, [89] = 2, [114] = 3, [82] = 3, [122] = 3, [90] = 3 }
+local function keyslot(map, k, mm)
+	local t = rawtype(k)
+	if t == "string" then return map[sbyte(k)] end
+	if t == "number" then
+		local i = k >= 0 and floor(k) or -floor(-k)
+		if i >= 1 and i <= 3 then return i end
+		return nil
+	end
+	__lemni_argerr(2, "string", k, true, 3, mm)
+end
+
+local vmt = {
+	__index = function(v, k)
+		local m = VectorMeta[k]
+		if m ~= nil then return m end
+		local i = keyslot(VK, k, "__index")
+		if i == 1 then return v.x elseif i == 2 then return v.y elseif i == 3 then return v.z end
+	end,
+	__newindex = function(v, k, val)
+		local i = keyslot(VK, k, "__newindex")
+		if i == 1 then v.x = val elseif i == 2 then v.y = val elseif i == 3 then v.z = val end
+	end,
+}
+local amt = {
+	__index = function(a, k)
+		local m = AngleMeta[k]
+		if m ~= nil then return m end
+		local i = keyslot(AK, k, "__index")
+		if i == 1 then return a.p elseif i == 2 then return a.y elseif i == 3 then return a.r end
+	end,
+	__newindex = function(a, k, val)
+		local i = keyslot(AK, k, "__newindex")
+		if i == 1 then a.p = val elseif i == 2 then a.y = val elseif i == 3 then a.r = val end
+	end,
+}
+
+local function utname(v)
+	local t = rawtype(v)
+	if t == "cdata" then return "userdata" end
+	return t
+end
+VectorMeta.__index, VectorMeta.__newindex = vmt.__index, vmt.__newindex
+AngleMeta.__index, AngleMeta.__newindex = amt.__index, amt.__newindex
+vmt.__eq = function(a, b) if isvec(a) and isvec(b) then local f = VectorMeta.__eq if f then return f(a, b) end end return false end
+amt.__eq = function(a, b) if isang(a) and isang(b) then local f = AngleMeta.__eq if f then return f(a, b) end end return false end
+for _, name in ipairs({ "__add", "__sub", "__mul", "__div", "__unm", "__tostring" }) do
+	vmt[name] = function(...) local f = VectorMeta[name] if f then return f(...) end error("attempt to perform arithmetic on a userdata value", 2) end
+	amt[name] = function(...) local f = AngleMeta[name] if f then return f(...) end error("attempt to perform arithmetic on a userdata value", 2) end
+end
+for _, mt in ipairs({ vmt, amt }) do
+	local function cmp(a, b)
+		local t1, t2 = utname(a), utname(b)
+		if t1 == t2 then error("attempt to compare two " .. t1 .. " values", 2) end
+		error("attempt to compare " .. t1 .. " with " .. t2, 2)
+	end
+	mt.__lt, mt.__le = cmp, cmp
+	mt.__concat = function() error("attempt to concatenate a userdata value", 2) end
+	mt.__len = function() error("attempt to get length of a userdata value", 2) end
+	mt.__call = function() error("attempt to call a userdata value", 2) end
+	mt.__mod = function() error("attempt to perform arithmetic on a userdata value", 2) end
+	mt.__pow = function() error("attempt to perform arithmetic on a userdata value", 2) end
+end
+
+vct = ffi.metatype("gm_vector", vmt)
+act = ffi.metatype("gm_angle", amt)
+
+local function V(x, y, z) return vct(x or 0, y or 0, z or 0) end
+local function A(p, y, r) return act(p or 0, y or 0, r or 0) end
+
+function Vector(x, y, z)
+	if rawtype(x) == "cdata" and isvec(x) then return vct(x.x, x.y, x.z) end
+	if rawtype(x) == "string" then
+		local a, b, c = x:match("^%s*(%S+)%s+(%S+)%s+(%S+)")
+		return vct(tonumber(a) or 0, tonumber(b) or 0, tonumber(c) or 0)
+	end
+	return vct(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0)
+end
+
+function Angle(p, y, r)
+	if rawtype(p) == "cdata" and isang(p) then return act(p.p, p.y, p.r) end
+	if rawtype(p) == "string" then
+		local a, b, c = p:match("^%s*(%S+)%s+(%S+)%s+(%S+)")
+		return act(tonumber(a) or 0, tonumber(b) or 0, tonumber(c) or 0)
+	end
+	return act(tonumber(p) or 0, tonumber(y) or 0, tonumber(r) or 0)
+end
+
+VectorMeta.__add = function(a, b) return vct(a.x + b.x, a.y + b.y, a.z + b.z) end
+VectorMeta.__sub = function(a, b) return vct(a.x - b.x, a.y - b.y, a.z - b.z) end
+VectorMeta.__mul = function(a, b)
+	if rawtype(a) == "number" then return vct(b.x * a, b.y * a, b.z * a) end
+	if rawtype(b) == "number" then return vct(a.x * b, a.y * b, a.z * b) end
+	return vct(a.x * b.x, a.y * b.y, a.z * b.z)
+end
+VectorMeta.__div = function(a, b)
+	if rawtype(b) == "number" then return vct(a.x / b, a.y / b, a.z / b) end
+	return vct(a.x / b.x, a.y / b.y, a.z / b.z)
+end
+VectorMeta.__unm = function(a) return vct(-a.x, -a.y, -a.z) end
+VectorMeta.__eq = function(a, b) return isvec(a) and isvec(b) and a.x == b.x and a.y == b.y and a.z == b.z end
+VectorMeta.__tostring = function(a) return format("%f %f %f", a.x, a.y, a.z) end
+
+function VectorMeta:Length() return sqrt(self.x * self.x + self.y * self.y + self.z * self.z) end
+function VectorMeta:LengthSqr() return self.x * self.x + self.y * self.y + self.z * self.z end
+function VectorMeta:Length2D() return sqrt(self.x * self.x + self.y * self.y) end
+function VectorMeta:Length2DSqr() return self.x * self.x + self.y * self.y end
+function VectorMeta:Distance(o) local x, y, z = self.x - o.x, self.y - o.y, self.z - o.z return sqrt(x * x + y * y + z * z) end
+function VectorMeta:DistToSqr(o) local x, y, z = self.x - o.x, self.y - o.y, self.z - o.z return x * x + y * y + z * z end
+function VectorMeta:Distance2D(o) local x, y = self.x - o.x, self.y - o.y return sqrt(x * x + y * y) end
+function VectorMeta:Distance2DSqr(o) local x, y = self.x - o.x, self.y - o.y return x * x + y * y end
+function VectorMeta:Dot(o) return self.x * o.x + self.y * o.y + self.z * o.z end
+VectorMeta.DotProduct = VectorMeta.Dot
+function VectorMeta:Cross(o) return vct(self.y * o.z - self.z * o.y, self.z * o.x - self.x * o.z, self.x * o.y - self.y * o.x) end
+function VectorMeta:Add(o) self.x, self.y, self.z = self.x + o.x, self.y + o.y, self.z + o.z return self end
+function VectorMeta:Sub(o) self.x, self.y, self.z = self.x - o.x, self.y - o.y, self.z - o.z return self end
+function VectorMeta:Mul(s)
+	if rawtype(s) == "number" then self.x, self.y, self.z = self.x * s, self.y * s, self.z * s
+	else self.x, self.y, self.z = self.x * s.x, self.y * s.y, self.z * s.z end
+	return self
+end
+function VectorMeta:Div(s)
+	if rawtype(s) == "number" then self.x, self.y, self.z = self.x / s, self.y / s, self.z / s
+	else self.x, self.y, self.z = self.x / s.x, self.y / s.y, self.z / s.z end
+	return self
+end
+function VectorMeta:Negate() self.x, self.y, self.z = -self.x, -self.y, -self.z return self end
+function VectorMeta:GetNegated() return vct(-self.x, -self.y, -self.z) end
+function VectorMeta:Normalize()
+	local l = sqrt(self.x * self.x + self.y * self.y + self.z * self.z)
+	if l > 0 then self.x, self.y, self.z = self.x / l, self.y / l, self.z / l end
+	return self
+end
+function VectorMeta:GetNormalized()
+	local l = sqrt(self.x * self.x + self.y * self.y + self.z * self.z)
+	if l > 0 then return vct(self.x / l, self.y / l, self.z / l) end
+	return vct(0, 0, 0)
+end
+VectorMeta.GetNormal = VectorMeta.GetNormalized
+function VectorMeta:IsZero() return self.x == 0 and self.y == 0 and self.z == 0 end
+function VectorMeta:Zero() self.x, self.y, self.z = 0, 0, 0 end
+function VectorMeta:Set(o) self.x, self.y, self.z = o.x, o.y, o.z return self end
+function VectorMeta:SetUnpacked(x, y, z) self.x, self.y, self.z = x, y, z end
+function VectorMeta:Unpack() return self.x, self.y, self.z end
+function VectorMeta:ToTable() return { self.x, self.y, self.z } end
+function VectorMeta:IsEqualTol(o, tol) return abs(self.x - o.x) <= tol and abs(self.y - o.y) <= tol and abs(self.z - o.z) <= tol end
+function VectorMeta:WithinAABox(mins, maxs)
+	return self.x >= math.min(mins.x, maxs.x) and self.x <= math.max(mins.x, maxs.x)
+		and self.y >= math.min(mins.y, maxs.y) and self.y <= math.max(mins.y, maxs.y)
+		and self.z >= math.min(mins.z, maxs.z) and self.z <= math.max(mins.z, maxs.z)
+end
+function VectorMeta:Angle()
+	local x, y, z = self.x, self.y, self.z
+	local pitch, yaw
+	if y == 0 and x == 0 then
+		yaw = 0
+		pitch = z > 0 and 270 or 90
+	else
+		yaw = deg(atan2(y, x))
+		if yaw < 0 then yaw = yaw + 360 end
+		local tmp = sqrt(x * x + y * y)
+		pitch = deg(atan2(-z, tmp))
+		if pitch < 0 then pitch = pitch + 360 end
+	end
+	return act(pitch, yaw, 0)
+end
+function VectorMeta:AngleEx(up)
+	local fwd = self:GetNormalized()
+	local left = up:Cross(fwd):GetNormalized()
+	local upn = fwd:Cross(left)
+	local xyDist = sqrt(fwd.x * fwd.x + fwd.y * fwd.y)
+	local p, y, r
+	if xyDist > 0.001 then
+		y = deg(atan2(fwd.y, fwd.x))
+		p = deg(atan2(-fwd.z, xyDist))
+		r = deg(atan2(left.z, upn.z))
+	else
+		y = deg(atan2(-left.x, left.y))
+		p = deg(atan2(-fwd.z, xyDist))
+		r = 0
+	end
+	return act(p, y, r)
+end
+function VectorMeta:Rotate(ang)
+	local f, r, u = ang:Forward(), ang:Right(), ang:Up()
+	local x, y, z = self.x, self.y, self.z
+	self.x = x * f.x - y * r.x + z * u.x
+	self.y = x * f.y - y * r.y + z * u.y
+	self.z = x * f.z - y * r.z + z * u.z
+end
+function VectorMeta:ToColor() return Color(self.x * 255, self.y * 255, self.z * 255) end
+function VectorMeta:Random(lo, hi)
+	lo, hi = lo or -1, hi or 1
+	self.x, self.y, self.z = math.Rand(lo, hi), math.Rand(lo, hi), math.Rand(lo, hi)
+end
+
+AngleMeta.__add = function(a, b) return act(a.p + b.p, a.y + b.y, a.r + b.r) end
+AngleMeta.__sub = function(a, b) return act(a.p - b.p, a.y - b.y, a.r - b.r) end
+AngleMeta.__mul = function(a, b)
+	if rawtype(a) == "number" then return act(b.p * a, b.y * a, b.r * a) end
+	return act(a.p * b, a.y * b, a.r * b)
+end
+AngleMeta.__div = function(a, b) return act(a.p / b, a.y / b, a.r / b) end
+AngleMeta.__unm = function(a) return act(-a.p, -a.y, -a.r) end
+AngleMeta.__eq = function(a, b) return isang(a) and isang(b) and a.p == b.p and a.y == b.y and a.r == b.r end
+AngleMeta.__tostring = function(a) return format("%.3f %.3f %.3f", a.p, a.y, a.r) end
+
+local D2R = f32(f32(math.pi) / 180)
+local function angvecs(a)
+	local p, y, r = f32(a.p * D2R), f32(a.y * D2R), f32(a.r * D2R)
+	local sp, cp = f32(sin(p)), f32(cos(p))
+	local sy, cy = f32(sin(y)), f32(cos(y))
+	local sr, cr = f32(sin(r)), f32(cos(r))
+	return sp, cp, sy, cy, sr, cr
+end
+function AngleMeta:Forward()
+	local sp, cp, sy, cy = angvecs(self)
+	return vct(cp * cy, cp * sy, -sp)
+end
+function AngleMeta:Right()
+	local sp, cp, sy, cy, sr, cr = angvecs(self)
+	local t = f32(-sr * sp)
+	return vct(f32(t * cy) + f32(-cr * -sy), f32(t * sy) + f32(-cr * cy), -sr * cp)
+end
+function AngleMeta:Up()
+	local sp, cp, sy, cy, sr, cr = angvecs(self)
+	local t = f32(cr * sp)
+	return vct(f32(t * cy) + f32(-sr * -sy), f32(t * sy) + f32(-sr * cy), cr * cp)
+end
+local function normang(a) a = a % 360 if a > 180 then a = a - 360 end return a end
+function AngleMeta:Normalize() self.p, self.y, self.r = normang(self.p), normang(self.y), normang(self.r) return self end
+function AngleMeta:IsZero() return self.p == 0 and self.y == 0 and self.r == 0 end
+function AngleMeta:Zero() self.p, self.y, self.r = 0, 0, 0 end
+function AngleMeta:Set(o) self.p, self.y, self.r = o.p, o.y, o.r return self end
+function AngleMeta:SetUnpacked(p, y, r) self.p, self.y, self.r = p, y, r end
+function AngleMeta:Unpack() return self.p, self.y, self.r end
+function AngleMeta:ToTable() return { self.p, self.y, self.r } end
+function AngleMeta:Add(o) self.p, self.y, self.r = self.p + o.p, self.y + o.y, self.r + o.r return self end
+function AngleMeta:Sub(o) self.p, self.y, self.r = self.p - o.p, self.y - o.y, self.r - o.r return self end
+function AngleMeta:Mul(s) self.p, self.y, self.r = self.p * s, self.y * s, self.r * s return self end
+function AngleMeta:Div(s) self.p, self.y, self.r = self.p / s, self.y / s, self.r / s return self end
+function AngleMeta:IsEqualTol(o, tol) return abs(self.p - o.p) <= tol and abs(self.y - o.y) <= tol and abs(self.r - o.r) <= tol end
+function AngleMeta:SnapTo(component, degrees)
+	if degrees == 0 then ErrorNoHalt("The snap degrees must be non-zero.\n") return self end
+	if not self[component] then ErrorNoHalt("You must choose a valid component of Angle( p || pitch, y || yaw, r || roll ) to snap such as Angle( 80, 40, 30 ):SnapTo( \"p\", 90 ):SnapTo( \"y\", 45 ):SnapTo( \"r\", 40 ) and yes, you can keep adding snaps.\n") return self end
+	self[component] = math.Round(self[component] / degrees) * degrees
+	self[component] = math.NormalizeAngle(self[component])
+	return self
+end
+function AngleMeta:RotateAroundAxis(axis, degrees)
+	local a = axis:GetNormalized()
+	local f, r, u = self:Forward(), self:Right(), self:Up()
+	local function rot(v)
+		local c, s = cos(rad(degrees)), sin(rad(degrees))
+		local d = a:Dot(v)
+		local cr = a:Cross(v)
+		return vct(v.x * c + cr.x * s + a.x * d * (1 - c), v.y * c + cr.y * s + a.y * d * (1 - c), v.z * c + cr.z * s + a.z * d * (1 - c))
+	end
+	local nf, nu = rot(f), rot(u)
+	local na = nf:AngleEx(nu)
+	self.p, self.y, self.r = na.p, na.y, na.r
+	return self
+end
+
+local TYPES = {
+	["nil"] = TYPE_NIL or 0, boolean = 1, lightuserdata = 2, number = 3, string = 4, table = 5, ["function"] = 6, userdata = 7, thread = 8,
+}
+
+function type(v)
+	local t = rawtype(v)
+	if t == "cdata" then
+		if isvec(v) then return "Vector" end
+		if isang(v) then return "Angle" end
+		return "cdata"
+	end
+	return t
+end
+
+function getmetatable(...)
+	local v = ...
+	if select("#", ...) == 0 then
+		local info = debug.getinfo(1, "n")
+		error("bad argument #1 to '" .. (info and info.name or "?") .. "' (table expected, got no value)", 2)
+	end
+	if rawtype(v) == "cdata" then
+		if isvec(v) then return VectorMeta end
+		if isang(v) then return AngleMeta end
+	end
+	return rawgetmetatable(v)
+end
+
+local raw_debug_getmetatable = debug.getmetatable
+debug.getmetatable = function(...)
+	local v = ...
+	if select("#", ...) == 0 then
+		local info = debug.getinfo(1, "n")
+		error("bad argument #1 to '" .. (info and info.name or "?") .. "' (value expected)", 2)
+	end
+	if rawtype(v) == "cdata" then
+		if isvec(v) then return VectorMeta end
+		if isang(v) then return AngleMeta end
+	end
+	return raw_debug_getmetatable(v)
+end
+
+function TypeID(v)
+	local t = rawtype(v)
+	if t == "cdata" then
+		if isvec(v) then return 10 end
+		if isang(v) then return 11 end
+		return -1
+	end
+	if t == "userdata" then
+		local mt = raw_debug_getmetatable(v)
+		if mt and rawtype(mt) == "table" and rawget(mt, "MetaID") then return rawget(mt, "MetaID") end
+		return 7
+	end
+	return TYPES[t] or -1
+end
+
+function isvector(v) return isvec(v) end
+function isangle(v) return isang(v) end
+
+function LerpVector(f, a, b) return vct(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, a.z + (b.z - a.z) * f) end
+function LerpAngle(f, a, b)
+	local function la(x, y) local d = (y - x) % 360 if d > 180 then d = d - 360 end return x + d * f end
+	return act(la(a.p, b.p), la(a.y, b.y), la(a.r, b.r))
+end
+function OrderVectors(a, b)
+	if a.x > b.x then a.x, b.x = b.x, a.x end
+	if a.y > b.y then a.y, b.y = b.y, a.y end
+	if a.z > b.z then a.z, b.z = b.z, a.z end
+end
+
+__lemni_isvec = isvec
+__lemni_isang = isang
+__lemni_vec = V
+__lemni_ang = A
+
+function isstring(v) return rawtype(v) == "string" end
+function isnumber(v) return rawtype(v) == "number" end
+function istable(v) return rawtype(v) == "table" end
+function isfunction(v) return rawtype(v) == "function" end
+function isbool(v) return rawtype(v) == "boolean" end
+function ispanel(v) return false end
+function ismatrix(v) return type(v) == "VMatrix" end
+local fast_getmetatable = rawgetmetatable
+function IsEntity(v)
+	if rawtype(v) ~= "userdata" then return false end
+	local fm = fast_getmetatable(v)
+	if rawtype(fm) == "table" and rawget(fm, "MetaID") == 9 then return true end
+	local mt = raw_debug_getmetatable(v)
+	return mt ~= nil and rawtype(mt) == "table" and rawget(mt, "MetaID") == 9
+end
+isentity = IsEntity
+
+local raw_tinsert = table.insert
+local rawset, select, error = rawset, select, error
+table.insert = function(...)
+	local t, a, b = ...
+	local n = select("#", ...)
+	if rawtype(t) ~= "table" then
+		local info = debug.getinfo(1, "n")
+		local nm = info and info.name or "?"
+		error("bad argument #1 to '" .. nm .. "' (table expected, got " .. (n == 0 and "no value" or type(t)) .. ")", 2)
+	end
+	if n == 2 then
+		local pos = #t + 1
+		rawset(t, pos, a)
+		return pos
+	elseif n == 3 then
+		raw_tinsert(t, a, b)
+		return a
+	end
+	error("wrong number of arguments to 'insert'", 2)
+end
+
+do
+	local IH = {}
+	local function run(ev, ...)
+		local l = IH[ev]
+		if not l then return end
+		for i = 1, #l do
+			local ok, err = pcall(l[i], ...)
+			if not ok and ErrorNoHalt then ErrorNoHalt(tostring(err) .. "\n") end
+		end
+	end
+	function __lemni_ihook_add(ev, fn)
+		local l = IH[ev]
+		if not l then l = {} IH[ev] = l end
+		l[#l + 1] = fn
+	end
+	__lemni_ihook_run = run
+	function __lemni_hrun(ev, ...)
+		run(ev, ...)
+		local ok, a, b, c, d, e, f = xpcall(hook.Call, __lemni_errhandler, ev, gmod and gmod.GetGamemode and gmod.GetGamemode() or GAMEMODE, ...)
+		if ok then return a, b, c, d, e, f end
+	end
+end

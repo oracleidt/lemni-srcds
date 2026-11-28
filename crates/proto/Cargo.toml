@@ -1,0 +1,11 @@
+[package]
+name = "proto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bitbuf.workspace = true
+thiserror.workspace = true
+crc32fast = "1"
+lzma-rust2 = { version = "0.23", default-features = false, features = ["std", "encoder", "optimization"] }

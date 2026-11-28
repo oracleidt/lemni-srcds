@@ -1,0 +1,15 @@
+[package]
+name = "botclient"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bitbuf.workspace = true
+proto.workspace = true
+netchan.workspace = true
+stringtable.workspace = true
+sha2 = "0.10"
+anyhow.workspace = true
+rand = "0.8"
+socket2 = "0.5"

@@ -1,0 +1,28 @@
+[package]
+name = "steamcontent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+tracing.workspace = true
+ureq = "3"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+serde_json = "1"
+base64 = "0.22"
+rand = "0.8"
+flate2 = "1"
+aes = "0.8"
+sha1 = "0.10"
+lzma-rust2 = { version = "0.23", default-features = false, features = ["std", "optimization"] }
+zstd = { version = "0.13", default-features = false }
+crossbeam-channel.workspace = true
+parking_lot.workspace = true
+
+[dev-dependencies]
+tracing-subscriber.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_Storage_FileSystem"] }

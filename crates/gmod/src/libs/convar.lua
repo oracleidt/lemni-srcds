@@ -1,0 +1,51 @@
+local cv = __lemni_cv
+local ConVarMeta = FindMetaTable("ConVar")
+ConVarMeta.MetaName = "ConVar"
+ConVarMeta.MetaID = 27
+local NAMES = setmetatable({}, { __mode = "k" })
+ConVarMeta.__index = ConVarMeta
+local cache = {}
+
+function __lemni_convar(name)
+	local key = name:lower()
+	local o = cache[key]
+	if o then return o end
+	o = newproxy(false)
+	debug.setmetatable(o, ConVarMeta)
+	NAMES[o] = name
+	cache[key] = o
+	return o
+end
+
+local function get(self) return cv.__Get(NAMES[self]) end
+local GENP
+local VC = {}
+local function val(self)
+	local name = NAMES[self]
+	if not GENP then GENP = __lemni_u32ptr(cv.__GenPtr()) end
+	local g = GENP[0]
+	local c = VC[name]
+	if c and c[1] == g then return c end
+	local v = cv.__Get(name)
+	c = { g, v or "", tonumber((v or ""):match("^%s*[-+]?%d*%.?%d+[eE]?[-+]?%d*")) or 0 }
+	VC[name] = c
+	return c
+end
+
+function ConVarMeta:GetName() return NAMES[self] end
+function ConVarMeta:GetString() return val(self)[2] end
+function ConVarMeta:GetFloat() return val(self)[3] end
+function ConVarMeta:GetInt() local f = self:GetFloat() return f >= 0 and math.floor(f) or math.ceil(f) end
+function ConVarMeta:GetBool() return self:GetInt() ~= 0 end
+function ConVarMeta:GetDefault() local _, d = get(self) return d or "" end
+function ConVarMeta:GetHelpText() local _, _, h = get(self) return h or "" end
+function ConVarMeta:GetFlags() local _, _, _, f = get(self) return f or 0 end
+function ConVarMeta:IsFlagSet(flag) return bit.band(self:GetFlags(), flag) ~= 0 end
+function ConVarMeta:GetMin() local _, _, _, _, mn = get(self) return mn end
+function ConVarMeta:GetMax() local _, _, _, _, _, mx = get(self) return mx end
+function ConVarMeta:SetString(v) cv.__Set(NAMES[self], tostring(v)) end
+function ConVarMeta:SetFloat(v) cv.__Set(NAMES[self], tostring(v)) end
+function ConVarMeta:SetInt(v) cv.__Set(NAMES[self], tostring(math.floor(tonumber(v) or 0))) end
+function ConVarMeta:SetBool(v) cv.__Set(NAMES[self], v and "1" or "0") end
+function ConVarMeta:Revert() cv.__Revert(NAMES[self]) end
+ConVarMeta.__tostring = function(s) return "ConVar [" .. NAMES[s] .. "]" end

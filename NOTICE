@@ -1,0 +1,13 @@
+Required Notice: Copyright (c) 2026 Oracle (https://github.com/oracleidt)
+
+Lemni SRCDS is source-available software licensed under the PolyForm Noncommercial
+License 1.0.0 with an additional permission (see LICENSE.md):
+
+- Allowed: running Lemni SRCDS for your own game servers and modifying it for that
+  purpose, including servers that accept donations or sell ranks, items or perks.
+- Not allowed without a separate written license from Oracle: game server hosting
+  providers offering, preinstalling, bundling or reselling Lemni SRCDS to customers.
+
+Third-party components keep their own licenses, see dist/THIRD_PARTY_LICENSES.txt.
+Garry's Mod is a trademark of Facepunch Studios. Lemni SRCDS is not affiliated with
+Facepunch Studios or Valve Corporation.

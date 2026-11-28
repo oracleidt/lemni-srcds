@@ -1,0 +1,265 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/oracleidt/cdn-lemni-srcds/main/logo.jpg" alt="Lemni SRCDS" width="320">
+</p>
+
+<h1 align="center">Lemni SRCDS</h1>
+
+<p align="center">A high performance Garry's Mod dedicated server, rewritten in Rust.</p>
+
+<p align="center">
+  <a href="https://lemnisrcds.com/">Website</a> |
+  <a href="https://github.com/oracleidt/cdn-lemni-srcds">Downloads (CDN)</a> |
+  <a href="patch-notes/">Patch notes</a> |
+  <a href="docs/README.fr.md">Français</a> |
+  <a href="docs/README.ru.md">Русский</a>
+</p>
+
+---
+
+## Contents
+
+- [What is Lemni SRCDS](#what-is-lemni-srcds)
+- [Installation](#installation)
+- [Starting the server](#starting-the-server)
+- [Configuration: lemni.ini](#configuration-lemniini)
+- [Fast join](#fast-join)
+- [Smooth vehicles](#smooth-vehicles)
+- [Automatic updates](#automatic-updates)
+- [Console commands](#console-commands)
+- [Running several servers on one machine](#running-several-servers-on-one-machine)
+- [Building from source](#building-from-source)
+- [Project layout](#project-layout)
+- [License](#license)
+
+## What is Lemni SRCDS
+
+Lemni SRCDS replaces the Garry's Mod dedicated server executable (`srcds`). Players join with the normal, unmodified Garry's Mod client. Your gamemodes, addons, maps, `server.cfg` and Workshop content keep working as they are.
+
+What you get compared to the stock server:
+
+- Lower CPU usage per player, made for many players on small machines.
+- Much faster first join: clientside Lua is sent as a few compressed packs instead of hundreds of files.
+- Smoother movement and vehicles: ticks go out at a steady interval, vehicle physics run several steps per tick while driving.
+- Built-in automatic updates.
+- One small configuration file, `lemni.ini`, for everything that is specific to Lemni.
+
+Tested with DarkRP, Sandbox, ULX and ULib.
+
+## Installation
+
+You need a working Garry's Mod dedicated server install (from SteamCMD, app 4020). Lemni SRCDS replaces only the executables, all game files stay where they are.
+
+1. Download the build for your system from the [CDN](https://github.com/oracleidt/cdn-lemni-srcds): `windows.zip` or `linux.zip`.
+2. Extract it into the root folder of your server (the folder that contains `garrysmod`).
+   - Windows: `srcds_win64.exe` and `srcds.exe` replace the stock ones.
+   - Linux: `lemni_srcds`, `srcds_run` and `srcds_run_x64` replace the stock scripts.
+3. Start the server the same way as before. A `lemni.ini` file is created next to the executable on the first start.
+
+To go back to the stock server, verify the game files with SteamCMD (`app_update 4020 validate`).
+
+## Starting the server
+
+Lemni SRCDS accepts the usual srcds launch options.
+
+Windows:
+
+```bat
+srcds_win64.exe -console -game garrysmod -port 27015 +maxplayers 32 +gamemode darkrp +map gm_construct
+```
+
+Linux:
+
+```sh
+./srcds_run -game garrysmod -port 27015 +maxplayers 32 +gamemode darkrp +map gm_construct
+```
+
+`srcds_run` restarts the server when it stops, like the stock script. Add `-norestart` to disable that. Host panels that pass extra srcds options (`-autoupdate`, `-debug`, `-pidfile` and similar) are supported.
+
+`server.cfg`, `autoexec.cfg`, `sv_password`, `rcon_password`, `host_workshop_collection`, `sv_downloadurl` and the other usual console variables work as on the stock server.
+
+## Configuration: lemni.ini
+
+`lemni.ini` lives next to the server executable. Restart the server after editing it. Lines starting with `;` or `#` are comments.
+
+When an update adds new options, they are added to your existing file automatically with their default value. Your own values are kept.
+
+Options that map to a console variable only change its default value, so `server.cfg` and the console can still override them.
+
+### [general]
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `fast_join` | `true` | Send clientside Lua as a few compressed packs instead of hundreds of files. See [Fast join](#fast-join). |
+
+### [updates]
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `auto_update` | `true` | Download and install new versions automatically. |
+| `check_minutes` | `30` | How often a running server checks for a new version, in minutes. `0` checks only at startup. |
+| `restart_when_empty` | `true` | Restart into a downloaded update as soon as the server is empty. |
+| `url` | CDN address | Where `version.txt` and the builds are downloaded from. |
+
+### [console]
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `banner` | `true` | Show the Lemni SRCDS banner at startup. |
+| `colors` | `true` | Colored console output. Turn it off if your host panel shows odd characters. |
+| `verbose` | `false` | Show detailed technical logs (performance stats, loading details, connection steps). Off keeps the console like a normal server: warnings, errors, Lua output, joins and leaves. |
+| `show_ip` | `false` | Show the IP address of players when they connect. |
+
+### [gameplay]
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `smooth_vehicles` | `true` | Smoother vehicle handling than stock. See [Smooth vehicles](#smooth-vehicles). `false` gives the stock Source handling. |
+
+### [performance]
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `perf_report` | `false` | Print a frame time breakdown every 10 seconds (same as `lemni_perf 1`). |
+| `trim_memory` | `true` | Give unused memory back to the system every 30 seconds. |
+| `lua_gc_pause` | `150` | Lua garbage collector pause in percent (50 to 1000). Lower uses less memory and more CPU. |
+| `cpu_cores` | empty | CPU cores reserved for this server. Empty lets the system decide. See [Running several servers on one machine](#running-several-servers-on-one-machine). |
+
+### [security]
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `lua_obfuscate` | `0` | Clientside Lua obfuscation. `0` off, `1` strips comments and whitespace, `2` also renames local variables. |
+
+### Example
+
+```ini
+[general]
+fast_join = true
+
+[updates]
+auto_update = true
+check_minutes = 30
+restart_when_empty = true
+
+[console]
+banner = true
+colors = true
+verbose = false
+show_ip = false
+
+[gameplay]
+smooth_vehicles = true
+
+[performance]
+perf_report = false
+trim_memory = true
+lua_gc_pause = 150
+cpu_cores =
+
+[security]
+lua_obfuscate = 0
+```
+
+## Fast join
+
+On a stock server, a player joining a DarkRP server receives around 670 clientside Lua files one by one. Lemni SRCDS sends them as compressed packs instead.
+
+- **Pack mode** (used when `sv_allowdownload` is on and `sv_downloadurl` is empty): all clientside Lua is shipped as two compressed packs through the normal in-game download. The client keeps them in `garrysmod/data/lemni/<server id>/`, so rejoining downloads nothing when nothing changed. The client file list drops to about 6 files.
+- **Bundle mode** (used automatically when `sv_downloadurl` is set or downloads are off): clientside Lua is grouped into a few compressed bundles sent through the Lua channel.
+
+The in-game download also serves `resource.AddFile` content when no FastDL is configured.
+
+Set `fast_join = false` to send files the stock way.
+
+## Smooth vehicles
+
+With `smooth_vehicles = true` (the default), vehicles keep the speeds and scripts of the stock game but feel smoother:
+
+- Steering input eases in over a few hundredths of a second instead of snapping.
+- The steering angle narrows gradually as speed rises, instead of jumping between the slow and fast steering cones.
+- Throttle builds up over a quarter of a second, so launches are less jerky.
+- A stability assist keeps the car on the arc you are steering at speed, limited to what the tires can hold, so turns do not overshoot and sag.
+
+Vehicle scripts, `Vehicle:SetVehicleParams`, `SetMaxThrottle`, `SetSteering` and addons that use them keep working: the smoothing is applied on top of their values.
+
+Set `smooth_vehicles = false` for the exact stock handling.
+
+## Automatic updates
+
+With `auto_update = true`, the server checks the CDN at startup and every `check_minutes`. A new version is downloaded in the background and installed the next time the server is empty (`restart_when_empty`) or on the next restart. Your `lemni.ini` is kept and new options are added to it.
+
+## Console commands
+
+| Command | Description |
+| --- | --- |
+| `lemni_perf 1` | Print a per-subsystem frame time breakdown every 10 seconds. `0` turns it off. |
+
+All stock srcds commands and console variables are available as usual.
+
+## Running several servers on one machine
+
+Give each server its own CPU cores with `cpu_cores`:
+
+```ini
+[performance]
+cpu_cores = 2,3
+```
+
+The first core listed runs the main game thread, the others run the network and helper threads. Ranges work too: `cpu_cores = 4-7`.
+
+## Building from source
+
+Requirements:
+
+- A recent stable Rust toolchain (MSVC toolchain on Windows).
+- For the Linux build from Windows: `cargo-zigbuild` and `zig` (the `ziglang` Python package works).
+
+Build the server:
+
+```sh
+cargo build --release -p lemni
+```
+
+The executable is `target/release/lemni` (`lemni.exe` on Windows). Rename it to `srcds_win64.exe` on Windows, or use it as `lemni_srcds` with the scripts from `dist/linux` on Linux.
+
+Build the release packages (Windows and Linux zips, as published on the CDN):
+
+```sh
+python dist/package.py release
+```
+
+Some tests and examples need Garry's Mod game files. They read them from a relative `garrysmod` folder, or from the `GMOD_DIR` environment variable where supported.
+
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `server/` | The server executable: networking, game loop, entities, players, vehicles, physics glue, configuration, updater. |
+| `crates/gmod/` | Garry's Mod Lua runtime and API. |
+| `crates/glua/` | GLua syntax translation and clientside Lua minifier. |
+| `crates/physics/` | Physics world, vehicles, ragdolls and player shadows. |
+| `crates/movement/` | Player movement, identical to the Source game movement. |
+| `crates/proto/`, `crates/netchan/`, `crates/bitbuf/` | Source network protocol and net channel. |
+| `crates/sendtable/`, `crates/stringtable/`, `crates/world/` | Networked entity state. |
+| `crates/bsp/`, `crates/mdl/`, `crates/vfs/` | Maps, models and the game file system. |
+| `crates/nav/`, `crates/ainet/` | Navigation meshes and AI node graphs. |
+| `crates/steam/`, `crates/steamcontent/` | Steam server API and Workshop downloads. |
+| `crates/a2s/`, `crates/cvar/`, `crates/soundscript/`, `crates/scene/`, `crates/tempent/` | Server queries, console variables, sounds, scenes, temporary entities. |
+| `vendor/` | Patched copies of LuaJIT and mlua. |
+| `data/` | Reference data used at build time. |
+| `dist/` | Packaging scripts, Linux launch scripts, third-party licenses. |
+| `tools/` | Development tools (test client, protocol proxy, test module). |
+| `patch-notes/` | Release notes for every version. |
+
+## License
+
+Copyright (c) 2026 Oracle.
+
+Lemni SRCDS is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md) with an additional permission:
+
+- **Allowed:** running Lemni SRCDS for your own game servers and modifying it for that purpose, including servers that accept donations or sell ranks, items or perks.
+- **Not allowed without written permission from Oracle:** game server hosting providers offering, preinstalling, bundling or reselling Lemni SRCDS to customers.
+
+Third-party components keep their own licenses, see [dist/THIRD_PARTY_LICENSES.txt](dist/THIRD_PARTY_LICENSES.txt) and [NOTICE](NOTICE).
+
+Garry's Mod is a trademark of Facepunch Studios. Lemni SRCDS is not affiliated with Facepunch Studios or Valve Corporation.

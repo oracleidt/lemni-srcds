@@ -1,0 +1,9 @@
+[package]
+name = "soundscript"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+proto.workspace = true
+vfs.workspace = true

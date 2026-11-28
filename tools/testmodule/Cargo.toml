@@ -1,0 +1,10 @@
+[package]
+name = "lemni-testmodule"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "gmsv_gmrstest_win64"
+path = "src/lib.rs"
+crate-type = ["cdylib"]

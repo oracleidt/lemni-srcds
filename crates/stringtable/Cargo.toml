@@ -1,0 +1,10 @@
+[package]
+name = "stringtable"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bitbuf.workspace = true
+proto.workspace = true
+thiserror.workspace = true

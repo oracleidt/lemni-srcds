@@ -1,0 +1,14 @@
+[package]
+name = "proxy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+proto.workspace = true
+bitbuf.workspace = true
+anyhow.workspace = true
+netchan.workspace = true
+sendtable.workspace = true
+stringtable.workspace = true
+tempent = { path = "../../crates/tempent" }

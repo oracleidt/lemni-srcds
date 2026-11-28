@@ -1,0 +1,10 @@
+[package]
+name = "tempent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bitbuf.workspace = true
+proto.workspace = true
+sendtable.workspace = true

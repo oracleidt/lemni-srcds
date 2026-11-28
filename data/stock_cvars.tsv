@@ -1,0 +1,2328 @@
+_autosave	cmd		0			Autosave
+_autosavedangerous	cmd		0			AutoSaveDangerous
+_restart	cmd		0			Shutdown and restart the engine.
+achievement_debug	var	0	24580			Turn on achievement debug msgs.
+act	cmd		4			Plays a 'taunt' animation, if the server allows it. Valid options are:\nwave, agree, disagree, becon, bow, salute, forward, group, halt,\npers, muscle, laugh, cheer, zombie, dance, robot.
+addip	cmd		0			Add an IP address to the ban list.
+adsp_alley_min	var	122	0			
+adsp_courtyard_min	var	126	0			
+adsp_debug	var	0	16384			
+adsp_door_height	var	112	0			
+adsp_duct_min	var	106	0			
+adsp_hall_min	var	110	0			
+adsp_low_ceiling	var	108	0			
+adsp_opencourtyard_min	var	126	0			
+adsp_openspace_min	var	130	0			
+adsp_openstreet_min	var	118	0			
+adsp_openwall_min	var	130	0			
+adsp_room_min	var	102	0			
+adsp_street_min	var	118	0			
+adsp_tunnel_min	var	114	0			
+adsp_wall_height	var	128	0			
+advisor_use_impact_table	var	1	4			If true, advisor will use her custom impact damage table.
+ai_actbusy_search_time	var	10.0	4			
+ai_ally_manager_debug	var	0	4			
+ai_auto_contact_solver	var	1	4			
+ai_block_damage	var	0	4			
+ai_citizen_debug_commander	var	1	4			
+ai_clear_bad_links	cmd		16388			Clears bits set on nav links indicating link is unusable
+ai_debug_actbusy	var	0	16388			Used to debug actbusy behavior. Usage:\n1: Constantly draw lines from NPCs to the actbusy nodes they've chosen to actbusy at.\n2: Whenever an NPC makes a decision to use an actbusy, show which actbusy they've chosen.\n3: Selected NPCs (with npc_select) will report why they're not choosing actbusy nodes.\n4: Display debug output of actbusy logic.\n5: Display safe zone volumes and info.\n
+ai_debug_assault	var	0	4			
+ai_debug_avoidancebounds	var	0	4			
+ai_debug_directnavprobe	var	0	4			
+ai_debug_doors	var	0	4			
+ai_debug_dyninteractions	var	0	4			Debug the NPC dynamic interaction system.
+ai_debug_efficiency	var	0	4			
+ai_debug_enemies	var	0	4			
+ai_debug_enemyfinders	var	0	4			
+ai_debug_eventresponses	var	0	4			Set to 1 to see all NPC response events trigger, and which NPCs choose to respond to them.
+ai_debug_expressions	var	0	4			Show random expression decisions for NPCs.
+ai_debug_follow	var	0	4			
+ai_debug_loners	var	0	4			
+ai_debug_looktargets	var	0	4			
+ai_debug_los	var	0	16388			NPC Line-Of-Sight debug mode. If 1, solid entities that block NPC LOC will be highlighted with white bounding boxes. If 2, it'll show non-solid entities that would do it if they were solid.
+ai_debug_nav	var	0	4			
+ai_debug_node_connect	cmd		4			Debug the attempted connection between two nodes
+ai_debug_ragdoll_magnets	var	0	4			
+ai_debug_readiness	var	0	4			
+ai_debug_shoot_positions	var	0	24580			
+ai_debug_speech	var	0	4			
+ai_debug_squads	var	0	4			
+ai_debug_think_ticks	var	0	4			
+ai_debugscriptconditions	var	0	4			
+ai_default_efficient	var	0	4			
+ai_disable	cmd		16388			Bi-passes all AI logic routines and puts all NPCs into their idle animations.  Can be used to get NPCs out of your way and to test effect of AI logic routines on frame rate
+ai_disabled	var	0	260			
+ai_drawbattlelines	var	0	16388			
+ai_drop_hint	cmd		16388			Drop an ai_hint at the player's current eye position.
+ai_dump_hints	cmd		4			
+ai_ef_hate_npc_duration	var	1.5	4			
+ai_ef_hate_npc_frequency	var	5	4			
+ai_efficiency_override	var	0	4			
+ai_enable_fear_behavior	var	1	4			
+ai_expression_frametime	var	0.05	4			Maximum frametime to still play background expressions.
+ai_expression_optimization	var	0	4			Disable npc background expressions when you can't see them.
+ai_fear_player_dist	var	720	4			
+ai_find_lateral_cover	var	1	4			
+ai_find_lateral_los	var	1	4			
+ai_follow_move_commands	var	1	4			
+ai_follow_use_points	var	1	4			
+ai_follow_use_points_when_moving	var	1	4			
+ai_force_serverside_ragdoll	var	0	4			
+ai_frametime_limit	var	50	4			frametime limit for min efficiency AIE_NORMAL (in sec's).
+ai_hull	cmd		16388			Controls which connections are shown when ai_show_hull or ai_show_connect commands are used\n\tArguments:\tNPC name or classname, <none>=NPC under crosshair
+ai_ignoreplayers	var	0	260			
+ai_inhibit_spawners	var	0	16388			
+ai_lead_time	var	0.0	4			
+ai_LOS_mode	var	0	8196			
+ai_moveprobe_debug	var	0	4			
+ai_moveprobe_jump_debug	var	0	4			
+ai_moveprobe_usetracelist	var	0	4			
+ai_navigator_generate_spikes	var	0	4			
+ai_navigator_generate_spikes_strength	var	8	4			
+ai_new_aiming	var	1	4			
+ai_newgroundturret	var	0	4			
+ai_next_hull	cmd		16388			Cycles through the various hull sizes.  Currently selected hull size is written to the screen.  Controls which connections are shown when ai_show_hull or ai_show_connect commands are used\n\tArguments:\t-none-
+ai_no_local_paths	var	0	4			
+ai_no_node_cache	var	0	4			
+ai_no_select_box	var	0	4			
+ai_no_steer	var	0	4			
+ai_no_talk_delay	var	0	4			
+ai_nodes	cmd		16388			Toggles node display.  First call displays the nodes for the given network as green objects.  Second call  displays the nodes and their IDs.  Nodes are color coded as follows:\n\tGreen\t\t- ground node\n\tCyan\t\t- air node\n\tMagenta\t- climb node\n\tGrey\t\t- node not available for selected hull size\n\tOrange \t- node currently locked
+ai_norebuildgraph	var	0	4			
+ai_path_adjust_speed_on_immediate_turns	var	1	4			
+ai_path_insert_pause_at_est_end	var	1	4			
+ai_path_insert_pause_at_obstruction	var	1	4			
+ai_post_frame_navigation	var	0	4			
+ai_radial_max_link_dist	var	512	4			
+ai_reaction_delay_alert	var	0.1	4			
+ai_reaction_delay_idle	var	0.3	4			
+ai_readiness_decay	var	120	4			
+ai_rebalance_thinks	var	1	4			
+ai_report_task_timings_on_limit	var	0	132			
+ai_resume	cmd		16388			If NPC is stepping through tasks (see ai_step ) will resume normal processing.
+ai_sequence_debug	var	0	4			
+ai_serverragdolls	var	0	132			If set to 1 then ragdolls will be solid by default
+ai_set_move_height_epsilon	cmd		4			Set how high AI bumps up ground walkers when checking steps
+ai_setupbones_debug	var	0	4			Shows that bones that are setup every think
+ai_shot_bias	var	1.0	4			
+ai_shot_bias_max	var	1.0	8196			
+ai_shot_bias_min	var	-1.0	8196			
+ai_shot_stats	var	0	4			
+ai_shot_stats_term	var	1000	4			
+ai_show_connect	cmd		16388			Displays the allowed connections between each node for the currently selected hull type.  Hulls are color code as follows:\n\tGreen\t\t- ground movement \n\tBlue\t\t- jumping movement\n\tCyan\t\t- flying movement\n\tMagenta\t- climbing movement\n\tRed\t\t- connection disabled
+ai_show_connect_fly	cmd		16388			Displays the allowed connections between each node for the currently selected hull type.  Hulls are color code as follows:\n\tGreen\t\t- ground movement \n\tBlue\t\t- jumping movement\n\tCyan\t\t- flying movement\n\tMagenta\t- climbing movement\n\tRed\t\t- connection disabled
+ai_show_connect_jump	cmd		16388			Displays the allowed connections between each node for the currently selected hull type.  Hulls are color code as follows:\n\tGreen\t\t- ground movement \n\tBlue\t\t- jumping movement\n\tCyan\t\t- flying movement\n\tMagenta\t- climbing movement\n\tRed\t\t- connection disabled
+ai_show_graph_connect	cmd		16388			Toggles graph connection display for the node that the player is looking at.  Nodes that are connected to the selected node by the net graph will be drawn in red with magenta lines connecting to the selected node.  Nodes that are not connected via the net graph from the selected node will be drawn in blue.
+ai_show_grid	cmd		16388			Draw a grid on the floor where looking.
+ai_show_hints	cmd		16388			Displays all hints as small boxes\n\tBlue\t\t- hint is available for use\n\tRed\t\t- hint is currently being used by an NPC\n\tOrange\t\t- hint not being used by timed out\n\tGrey\t\t- hint has been disabled
+ai_show_hull	cmd		16388			Displays the allowed hulls between each node for the currently selected hull type.  Hulls are color code as follows:\n\tGreen\t\t- ground movement \n\tBlue\t\t- jumping movement\n\tCyan\t\t- flying movement\n\tMagenta\t- climbing movement\n\tArguments: \t-none-
+ai_show_hull_attacks	var	0	4			
+ai_show_node	cmd		16388			Highlight the specified node
+ai_show_think_tolerance	var	0	4			
+ai_show_visibility	cmd		16388			Toggles visibility display for the node that the player is looking at.  Nodes that are visible from the selected node will be drawn in red with yellow lines connecting to the selected node.  Nodes that are not visible from the selected node will be drawn in blue.
+ai_simulate_task_overtime	var	0	4			
+ai_spread_cone_focus_time	var	0.6	4			
+ai_spread_defocused_cone_multiplier	var	3.0	4			
+ai_spread_pattern_focus_time	var	0.8	4			
+ai_step	cmd		16388			NPCs will freeze after completing their current task.  To complete the next task, use 'ai_step' again.  To resume processing normally use 'ai_resume'
+ai_strong_optimizations	var	0	4			
+ai_strong_optimizations_no_checkstand	var	0	4			
+ai_task_pre_script	var	0	4			
+ai_test_los	cmd		16388			Test AI LOS from the player's POV
+ai_test_moveprobe_ignoresmall	var	0	4			
+ai_think_limit_label	var	0	132			
+ai_use_clipped_paths	var	1	4			
+ai_use_efficiency	var	1	4			
+ai_use_frame_think_limits	var	1	4			
+ai_use_readiness	var	1	4			
+ai_use_think_optimizations	var	1	4			
+ai_use_visibility_cache	var	1	4			
+ai_vehicle_avoidance	var	1	16388			
+ainet_generate_report	cmd		16388			Generate a report to the console.
+ainet_generate_report_only	cmd		16388			Generate a report to the console.
+air_density	cmd		16388			Changes the density of air for drag computations.
+airboat_fatal_stress	var	5000	4			Amount of stress in kg that would kill the airboat driver.
+alias	cmd		0			Alias a command.
+anim_3wayblend	var	1	8196			Toggle the 3-way animation blending code.
+antlion_easycrush	var	1	4			
+askconnect_accept	cmd		0			Accept a redirect request by the server.
+async_allow_held_files	var	1	0			Allow AsyncBegin/EndRead()
+async_mode	var	0	0			Set the async filesystem mode (0 = async, 1 = synchronous)
+async_resume	cmd		0			
+async_serialize	var	0	0			Force async reads to serialize for profiling
+async_simulate_delay	var	0	0			Simulate a delay of up to a set msec per file operation
+async_suspend	cmd		0			
+autoaim_max_dist	var	2160	4			
+autosave	cmd		0			Autosave
+autosavedangerous	cmd		0			AutoSaveDangerous
+autosavedangerousissafe	cmd		0			
+banid	cmd		0			Add a user ID to the ban list.
+banid2	cmd		1207959556			Alias of banid, do not use.
+banip	cmd		0			Add an IP address to the ban list.
+benchframe	cmd		0			Takes a snapshot of a particular frame in a time demo.
+bind	cmd		0			Bind a key.
+bind_mac	cmd		0			Bind this key but only on Mac, not win32
+BindToggle	cmd		0			Performs a bind <key> "increment var <cvar> 0 1 1"
+birds_debug	var	0	4			
+bot	cmd		4			Add a bot.
+bot_attack	var	0	4			Shoot!
+bot_changeclass	var	0	4			Force all bots to change to the specified class.
+bot_crouch	var	0	4			Bot crouches
+bot_defend	var	0	4			Set to a team number, and that team will all keep their combat shields raised.
+bot_flipout	var	0	4			When on, all bots fire their guns.
+bot_forceattack2	var	0	4			When firing, use attack2.
+bot_forceattackon	var	0	4			When firing, don't tap fire, hold it down.
+bot_forcefireweapon	var		4			Force bots with the specified weapon to fire.
+bot_mimic	var	0	4			Bot uses usercmd of player by index.
+bot_mimic_yaw_offset	var	0	4			Offsets the bot yaw.
+bot_sendcmd	var		4			Forces bots to send the specified command.
+bot_zombie	var	0	4			If bot_mimic is not in use, 0=Bots will move randomly by themselves, 1=They will not.
+box	cmd		16384			Draw a debug box.
+breakable_disable_gib_limit	var	0	4			
+breakable_multiplayer	var	1	4			
+buddha	cmd		16388			Toggle.  Player takes damage but won't die. (Shows red cross when health is zero)
+budget_averages_window	var	30	128			number of frames to look at when figuring out average frametimes
+budget_background_alpha	var	128	128			how translucent the budget panel is
+budget_bargraph_background_alpha	var	128	128			how translucent the budget panel is
+budget_bargraph_range_ms	var	16.6666666667	128			budget bargraph range in milliseconds
+budget_history_numsamplesvisible	var	100	128			number of samples to draw in the budget history window.  The lower the better as far as rendering overhead of the budget panel
+budget_history_range_ms	var	66.666666667	128			budget history range in milliseconds
+budget_panel_bottom_of_history_fraction	var	.25	128			number between 0 and 1
+budget_panel_height	var	800	128			height in pixels of the budget panel
+budget_panel_width	var	512	128			width in pixels of the budget panel
+budget_panel_x	var	0	128			number of pixels from the left side of the game screen to draw the budget panel
+budget_panel_y	var	50	128			number of pixels from the top side of the game screen to draw the budget panel
+budget_peaks_window	var	30	128			number of frames to look at when figuring out peak frametimes
+budget_show_averages	var	0	128			enable/disable averages in the budget panel
+budget_show_history	var	1	128			turn history graph off and on. . good to turn off on low end
+budget_show_peaks	var	1	128			enable/disable peaks in the budget panel
+budget_toggle_group	cmd		0			Turn a budget group on/off
+bug_swap	cmd		16388			Automatically swaps the current weapon for the bug bait and back again.
+bugbait_distract_time	var	5	4			
+bugbait_grenade_radius	var	150	4			
+bugbait_hear_radius	var	2500	4			
+bugbait_radius	var	512	4			
+buildcubemaps	cmd		0			Rebuild cubemaps.
+building_cubemaps	var	0	0			
+bulletspeed	var	6000	4			
+cache_print	cmd		0			cache_print [section]\nPrint out contents of cache memory.
+cache_print_lru	cmd		0			cache_print_lru [section]\nPrint out contents of cache memory.
+cache_print_summary	cmd		0			cache_print_summary [section]\nPrint out a summary contents of cache memory.
+catapult_physics_drag_boost	var	2.1	8196			
+ch_createairboat	cmd		16388			Spawn airboat in front of the player.
+ch_createjalopy	cmd		16388			Spawn jalopy in front of the player.
+ch_createjeep	cmd		16388			Spawn jeep in front of the player.
+changelevel	cmd		0			Change server to the specified map
+changelevel2	cmd		0			Transition to the specified map in single player
+changeteam	cmd		1207959556			
+cl_allowdownload	var	1	128			Client downloads customization files
+cl_allowupload	var	1	128			Client uploads customization files
+cl_backspeed	var	10000	24580			
+cl_clock_correction	var	1	16384			Enable/disable clock correction on the client.
+cl_clock_correction_adjustment_max_amount	var	200	16384			Sets the maximum number of milliseconds per second it is allowed to correct the client clock. It will only correct this amount if the difference between the client and server clock is equal to or larger than cl_clock_correction_adjustment_max_offset.
+cl_clock_correction_adjustment_max_offset	var	90	16384			As the clock offset goes from cl_clock_correction_adjustment_min_offset to this value (in milliseconds), it moves towards applying cl_clock_correction_adjustment_max_amount of adjustment. That way, the response is small when the offset is small.
+cl_clock_correction_adjustment_min_offset	var	10	16384			If the clock offset is less than this amount (in milliseconds), then no clock correction is applied.
+cl_clock_correction_force_server_tick	var	999	16384			Force clock correction to match the server tick + this offset (-999 disables it).
+cl_clock_showdebuginfo	var	0	16384			Show debugging info about the clock drift. 
+cl_clockdrift_max_ms	var	150	16384			Maximum number of milliseconds the clock is allowed to drift before the client snaps its clock to the server's.
+cl_clockdrift_max_ms_threadmode	var	0	16384			Maximum number of milliseconds the clock is allowed to drift before the client snaps its clock to the server's.
+cl_cmdrate	var	30	640	10.000000	150.000000	Max number of command packets sent to server per second
+cl_debug_player_perf	var	0	0			
+cl_downloadfilter	var	all	128			Determines which files can be downloaded from the server (all, none, nosounds, mapsonly, noworkshop)
+cl_entityreport	var	0	16384			For debugging, draw entity states to console
+cl_entityreport_sorted	var	0	16384			For debugging, draw entity states to console in sorted order. [0 = disabled, 1 = average, 2 = current, 3 = peak
+cl_flushentitypacket	var	0	16384			For debugging. Force the engine to flush an entity packet.
+cl_forwardspeed	var	10000	24580			
+cl_fullupdate	cmd		16384			Forces the server to send a full update packet
+cl_ignorepackets	var	0	16384			Force client to ignore packets (for debugging).
+cl_language	var	english	512			Language (from HKCU\\Software\\Valve\\Steam\\Language)
+cl_localnetworkbackdoor	var	1	0			Enable network optimizations for single player games.
+cl_logofile	var	materials/decals/spraylogo.vtf	128			Spraypoint logo decal.
+cl_playback_screenshots	var	0	0			Allows the client to playback screenshot and jpeg commands in demos.
+cl_precacheinfo	cmd		0			Show precache info (client).
+cl_resend	var	6	0	1.500000	20.000000	Delay in seconds before the client will resend the 'connect' attempt
+cl_screenshotname	var		0			Custom Screenshot name
+cl_show_connectionless_packet_warnings	var	0	0			Show console messages about ignored connectionless packets on the client.
+cl_showdemooverlay	var	0	0			How often to flash demo recording/playback overlay (0 - disable overlay, -1 - show always)
+cl_showents	cmd		16384			Dump entity list to console.
+cl_showevents	var	0	16384			Print event firing info in the console
+cl_sidespeed	var	10000	24580			
+cl_spewscriptintro	var	0	4			
+cl_timeout	var	60	0	10.000000		After this many seconds without receiving a packet from the server, the client will disconnect itself
+cl_updaterate	var	20	640			Number of packets per second of updates you are requesting from the server
+cl_upspeed	var	10000	24580			
+cl_view	cmd		16384			Set the view entity index.
+cl_voice_filter	var		0			Filter voice by name substring
+clear	cmd		0			Clear all console output.
+clear_debug_overlays	cmd		4			clears debug overlays
+clientport	var	27005	0			Host game client port
+closecaption	var	0	640			Enable close captioning.
+closecaption_mp	var	0	4			Allow closecaptions in multiplayer (for dedicated servers)
+collision_shake_amp	var	0.2	4			
+collision_shake_freq	var	0.5	4			
+collision_shake_time	var	0.5	4			
+colorcorrectionui	cmd		16384			Show/hide the color correction tools UI.
+combine_guard_spawn_health	var	1	4			
+combine_spawn_health	var	1	4			
+con_bgalpha	var	50	128			Background alpha for console notify (contimes + developer 1).
+con_border	var	6	128			Border size for console notify (contimes + developer 1).
+con_filter_enable	var	0	0			Filters console output based on the setting of con_filter_text. 1 filters completely, 2 displays filtered text brighter than other text.
+con_filter_text	var		0			Text with which to filter console spew. Set con_filter_enable 1 or 2 to activate.
+con_filter_text_out	var		0			Text with which to filter OUT of console spew. Set con_filter_enable 1 or 2 to activate.
+con_notifytime	var	8	0			How long to display recent console text to the upper part of the game window
+con_nprint_bgalpha	var	50	0			Con_NPrint background alpha.
+con_nprint_bgborder	var	5	0			Con_NPrint border size.
+con_timestamp	var	0	0			Prefix console.log entries with timestamps
+con_trace	var	0	0			Print console text to low level printout.
+connect	cmd		0			Connect to specified server.
+contimes	var	12	0			Number of console lines to overlay for debugging.
+coop	var	0	256			Cooperative play.
+create_flashlight	cmd		16388			
+creditsdone	cmd		4			
+curve_bias	var	0.5	4			
+cvarlist	cmd		0			Show the list of convars/concommands.
+darkness_ignore_LOS_to_sources	var	1	4			
+datacachesize	var	64	0	32.000000	512.000000	Size in MB.
+deathmatch	var	0	256			Running a deathmatch server.
+debug_dump	cmd		0			Dumps all console variables with non-default values.
+debug_materialmodifycontrol	var	0	4			
+debug_physimpact	var	0	4			
+debug_touchlinks	var	0	4			Spew touch link activity
+debugsystemui	cmd		16384			Show/hide the debug system UI.
+decalfrequency	var	10	260			
+demo_avellimit	var	2000	0			Angular velocity limit before eyes considered snapped for demo playback.
+demo_debug	var	0	0			Demo debug info.
+demo_fastforwardfinalspeed	var	20	0			Go this fast when starting to hold FF button.
+demo_fastforwardramptime	var	5	0			How many seconds it takes to get to full FF speed.
+demo_fastforwardstartspeed	var	2	0			Go this fast when starting to hold FF button.
+demo_gototick	cmd		0			Skips to a tick in demo.
+demo_interplimit	var	4000	0			How much origin velocity before it's considered to have 'teleported' causing interpolation to reset.
+demo_interpolateview	var	1	0			Do view interpolation during dem playback.
+demo_legacy_rollback	var	1	0			Use legacy view interpolation rollback amount in demo playback.
+demo_pause	cmd		0			Pauses demo playback.
+demo_pauseatservertick	var	0	0			Pauses demo playback at server tick
+demo_quitafterplayback	var	0	0			Quits game after demo playback.
+demo_recordcommands	var	1	16384			Record commands typed at console into .dem files.
+demo_resume	cmd		0			Resumes demo playback.
+demo_setendtick	cmd		0			Sets end demo playback tick. Set to 0 to disable.
+demo_timescale	cmd		0			Sets demo replay speed.
+demo_togglepause	cmd		0			Toggles demo playback.
+demolist	cmd		0			Print demo sequence list.
+demos	cmd		0			Demo demo file sequence.
+demoui	cmd		0			Show/hide the demo player UI.
++demoui2	cmd		0			Bring the advanced demo player UI (demoui2) to foreground.
+-demoui2	cmd		0			Send the advanced demo player UI (demoui2) to background.
+demoui2	cmd		0			Show/hide the advanced demo player UI (demoui2).
+developer	var	0	0			Set developer message level
+devshots_nextmap	cmd		0			Used by the devshots system to go to the next map in the devshots maplist.
+differences	cmd		0			Show all convars which are not at their default values.
+disconnect	cmd		0			Disconnect game from server.
+disp_dynamic	var	0	0			
+dispcoll_drawplane	var	0	4			
+displaysoundlist	var	0	4			
+dog_debug	var	0	4			
+dog_max_wait_time	var	7	4			
+download_debug	var	0	131072			
+dsp_automatic	var	0	65536			
+dsp_db_min	var	80	65536			
+dsp_db_mixdrop	var	0.5	65536			
+dsp_dist_max	var	1440.0	81920			
+dsp_dist_min	var	0.0	81920			
+dsp_enhance_stereo	var	0	128			
+dsp_facingaway	var	0	65536			
+dsp_mix_max	var	0.8	65536			
+dsp_mix_min	var	0.2	65536			
+dsp_off	var	0	16384			
+dsp_player	var	0	268500992			
+dsp_reload	cmd		16384			
+dsp_room	var	0	65536			
+dsp_slow_cpu	var	0	65664			
+dsp_spatial	var	40	65536			
+dsp_speaker	var	50	65536			
+dsp_vol_2ch	var	1.0	65536			
+dsp_vol_4ch	var	0.5	65536			
+dsp_vol_5ch	var	0.5	65536			
+dsp_volume	var	1.0	65536			
+dsp_water	var	14	65536			
+dt_ShowPartialChangeEnts	var	0	0			(SP only) - show entities that were copied using small optimized lists (FL_EDICT_PARTIAL_CHANGE).
+dt_UsePartialChangeEnts	var	1	0			(SP only) - enable FL_EDICT_PARTIAL_CHANGE optimization.
+dti_flush	cmd		0			Write out the datatable instrumentation files (you must run with -dti for this to work).
+dtwarning	var	1	0			Print data table warnings?
+dtwatchclass	var		0			Watch all fields encoded with this table.
+dtwatchent	var	-1	0			Watch this entities data table encoding.
+dtwatchvar	var		0			Watch the named variable.
+dump_entity_sizes	cmd		16388			Print sizeof(entclass)
+dump_globals	cmd		4			Dump all global entities/states
+dump_panels	cmd		0			Dump Panel Tree
+dumpentityfactories	cmd		16388			Lists all entity factory names.
+dumpeventqueue	cmd		4			Dump the contents of the Entity I/O event queue to the console.
+dumpgamestringtable	cmd		16388			Dump the contents of the game string table to the console.
+dumplongticks	cmd		0			Enables generating minidumps on long ticks.
+dumpstringtables	cmd		16384			Print string tables to console.
+dumpstringtables_new	cmd		4			Dumps the named string table, or list them if none
+dupe_save	cmd		1207959556			Save the current dupe!
+echo	cmd		268435456			Echo text to console.
+editdemo	cmd		0			Edit a recorded demo file (.dem ).
+editor_toggle	cmd		16384			Disables the simulation and returns focus to the editor
+enable_debug_overlays	var	1	16388			Enable rendering of debug overlays
+endmovie	cmd		0			Stop recording movie frames.
+ent_absbox	cmd		16388			Displays the total bounding box for the given entity(s) in green.  Some entites will also display entity specific overlays.\n\tArguments:   \t{entity_name} / {class_name} / no argument picks what player is looking at 
+ent_attachments	cmd		16388			Displays the attachment points on an entity.\n\tArguments:   \t{entity_name} / {class_name} / no argument picks what player is looking at 
+ent_bbox	cmd		16388			Displays the movement bounding box for the given entity(ies) in orange.  Some entites will also display entity specific overlays.\n\tArguments:   \t{entity_name} / {class_name} / no argument picks what player is looking at 
+ent_cancelpendingentfires	cmd		4			Cancels all ent_fire created outputs that are currently waiting for their delay to expire.
+ent_create	cmd		16388			Creates an entity of the given type where the player is looking.  Additional parameters can be passed in in the form: ent_create <entity name> <param 1 name> <param 1> <param 2 name> <param 2>...<param N name> <param N>
+ent_debugkeys	var		4			
+ent_dump	cmd		16388			Usage:\n   ent_dump <entity name>\n
+ent_fire	cmd		16388			Usage:\n   ent_fire <target> [action] [value] [delay]\n
+ent_info	cmd		16388			Usage:\n   ent_info <class name>\n
+ent_keyvalue	cmd		16388			Applies the comma delimited key=value pairs to the entity with the given Hammer ID.\n\tFormat: ent_keyvalue <entity id> <key1> <value1> <key2> <value2> ... <keyN> <valueN>\n
+ent_messages	cmd		16388			Toggles input/output message display for the selected entity(ies).  The name of the entity will be displayed as well as any messages that it sends or receives.\n\tArguments:   \t{entity_name} / {class_name} / no argument picks what player is looking at
+ent_messages_draw	var	0	16388			Visualizes all entity input/output activity.
+ent_name	cmd		16388			
+ent_orient	cmd		16388			Orient the specified entity to match the player's angles. By default, only orients target entity's YAW. Use the 'allangles' option to orient on all axis.\n\tFormat: ent_orient <entity name> <optional: allangles>
+ent_pause	cmd		16388			Toggles pausing of input/output message processing for entities.  When turned on processing of all message will stop.  Any messages displayed with 'ent_messages' will stop fading and be displayed indefinitely. To step through the messages one by one use 'ent_step'.
+ent_pivot	cmd		16388			Displays the pivot for the given entity(ies).\n\t(x=forward=red, y=left=green, z=up=blue). \n\tArguments:   \t{entity_name} / {class_name} / no argument picks what player is looking at 
+ent_rbox	cmd		16388			Displays the total bounding box for the given entity(s) in green.  Some entites will also display entity specific overlays.\n\tArguments:   \t{entity_name} / {class_name} / no argument picks what player is looking at 
+ent_remove	cmd		16388			Removes the given entity(s)\n\tArguments:   \t{entity_name} / {class_name} / no argument picks what player is looking at 
+ent_remove_all	cmd		16388			Removes all entities of the specified type\n\tArguments:   \t{entity_name} / {class_name} 
+ent_rotate	cmd		16388			Rotates an entity by a specified # of degrees
+ent_setname	cmd		16388			Sets the targetname of the given entity(s)\n\tArguments:   \t{new entity name} {entity_name} / {class_name} / no argument picks what player is looking at 
+ent_show_response_criteria	cmd		16388			Print, to the console, an entity's current criteria set used to select responses.\n\tArguments:   \t{entity_name} / {class_name} / no argument picks what player is looking at 
+ent_step	cmd		16388			When 'ent_pause' is set this will step through one waiting input / output message at a time.
+ent_teleport	cmd		16388			Teleport the specified entity to where the player is looking.\n\tFormat: ent_teleport <entity name>
+ent_text	cmd		16388			Displays text debugging information about the given entity(ies) on top of the entity (See Overlay Text)\n\tArguments:   \t{entity_name} / {class_name} / no argument picks what player is looking at 
+ent_viewoffset	cmd		16388			Displays the eye position for the given entity(ies) in red.\n\tArguments:   \t{entity_name} / {class_name} / no argument picks what player is looking at 
+envmap	cmd		0			
+escape	cmd		1073741824			Escape key pressed.
+exec	cmd		0			Execute script file.
+exit	cmd		0			Exit the engine.
+explode	cmd		4			Kills the player with explosive damage
+explodevector	cmd		16388			Kills a player applying an explosive force. Usage: explodevector <player> <x value> <y value> <z value>
+faceposer_randomize	cmd		1207959556			
+fast_fogvolume	var	0	0			
+filesystem_buffer_size	var	0	0			Size of per file buffers. 0 for none
+filesystem_max_stdio_read	var	16	0			
+filesystem_native	var	1	0			Use native FS or STDIO
+filesystem_unbuffered_io	var	1	0			
+filesystem_use_overlapped_io	var	1	0			
+find	cmd		0			Find concommands with the specified string in their name/help text.
+find_ent	cmd		16388			Find and list all entities with classnames or targetnames that contain the specified substring.\nFormat: find_ent <substring>\n
+find_ent_index	cmd		16388			Display data for entity matching specified index.\nFormat: find_ent_index <index>\n
+findflags	cmd		0			Find concommands by flags.
+fire_absorbrate	var	3	4			
+fire_dmgbase	var	1	4			
+fire_dmginterval	var	1.0	4			
+fire_dmgscale	var	0.1	4			
+fire_extabsorb	var	5	4			
+fire_extscale	var	12	4			
+fire_growthrate	var	1.0	4			
+fire_heatscale	var	1.0	4			
+fire_incomingheatscale	var	0.1	4			
+fire_maxabsorb	var	50	4			
+firetarget	cmd		16388			
+fish_dormant	var	0	24580			Turns off interactive fish behavior. Fish become immobile and unresponsive.
+flex_expression	var	-	4			
+flex_looktime	var	5	4			
+flex_maxawaytime	var	1.0	4			
+flex_maxplayertime	var	7	4			
+flex_minawaytime	var	0.5	4			
+flex_minplayertime	var	5	4			
+flex_talk	var	0	4			
+flush	cmd		16384			Flush unlocked cache memory.
+flush_locked	cmd		16384			Flush unlocked and locked cache memory.
+fog_enable_water_fog	var	1	16384			
+fog_volume_debug	var	0	16388			If enabled, prints diagnostic information about the current fog volume
+fogui	cmd		0			Show/hide fog control UI.
+fov	cmd		4			Change players FOV
+fps_max	var	150	128	0.000000		Frame rate limiter. 0 = unlimited.
+fps_max_menu	var	60	128	0.000000		Frame rate limiter while in the main menu. 0 = use fps_max.
+fps_max_nofocus	var	20	128	0.000000		Frame rate limiter when the game is not focused. 0 = use fps_max(_menu).
+free_pass_peek_debug	var	0	4			
+fs_monitor_read_from_pack	var	0	0			0:Off, 1:Any, 2:Sync only
+fs_printopenfiles	cmd		0			Show all files currently opened by the engine.
+fs_report_sync_opens	var	0	0			0:Off, 1:Always, 2:Not during load
+fs_tellmeyoursecrets	var	0	0			0:Off, 1:On, 2:Extra
+fs_warning_level	cmd		0			Set the filesystem warning level.
+fs_warning_mode	var	0	0			0:Off, 1:Warn main thread, 2:Warn other threads
+func_break_max_pieces	var	15	8324			
+func_break_reduction_factor	var	.5	4			
+func_breakdmg_bullet	var	0.5	4			
+func_breakdmg_club	var	1.5	4			
+func_breakdmg_explosive	var	1.25	4			
+g_ai_citizen_show_enemy	var	0	4			
+g_antlion_cascade_push	var	1	132			
+g_antlionguard_hemorrhage	var	1	4			If 1, guard will emit a bleeding particle effect when wounded.
+g_debug_angularsensor	var	0	16388			
+g_debug_antlion	var	0	16388			
+g_debug_antlion_worker	var	0	16388			
+g_debug_antlionguard	var	0	16388			
+g_debug_antlionmaker	var	0	16388			
+g_debug_basehelicopter	var	0	16388			
+g_debug_basescanner	var	0	16388			
+g_debug_combine_camera	var	0	16388			
+g_debug_constraint_sounds	var	0	16388			Enable debug printing about constraint sounds.
+g_debug_cscanner	var	0	16388			
+g_debug_darkness	var	0	16388			Show darkness mode lightsources.
+g_debug_doors	var	0	16388			
+g_debug_dropship	var	0	16388			
+g_debug_dynamicresupplies	var	0	16388			Debug item_dynamic_resupply spawning. Set to 1 to see text printouts of the spawning. Set to 2 to see lines drawn to other items factored into the spawning.
+g_debug_gunship	var	0	16388			
+g_debug_headcrab	var	0	16388			
+g_debug_hunter_charge	var	0	16388			
+g_debug_injured_follow	var	0	16388			
+g_debug_npc_vehicle_roles	var	0	16388			
+g_debug_physcannon	var	0	24580			
+g_debug_ragdoll_removal	var	0	24580			
+g_debug_trackpather	var	0	16388			
+g_debug_transitions	var	0	4			Set to 1 and restart the map to be warned if the map has no trigger_transition volumes. Set to 2 to see a dump of all entities & associated results during a transition.
+g_debug_turret	var	0	16388			
+g_debug_turret_ceiling	var	0	16388			
+g_debug_vehiclebase	var	0	16388			
+g_debug_vehicledriver	var	0	16388			
+g_debug_vehicleexit	var	0	16388			
+g_debug_vehiclesound	var	0	16388			
+g_debug_vortigaunt_aim	var	0	16388			
+g_helicopter_bomb_danger_radius	var	120	4			
+g_helicopter_bullrush_bomb_enemy_distance	var	0	4			
+g_helicopter_bullrush_bomb_speed	var	850.0	4			The maximum distance the player can be from the chopper before it stops firing
+g_helicopter_bullrush_bomb_time	var	10	4			
+g_helicopter_bullrush_distance	var	5000	4			
+g_helicopter_bullrush_mega_bomb_health	var	0.25	4			Fraction of the health of the chopper before it mega-bombs
+g_helicopter_bullrush_shoot_height	var	650.0	4			The maximum distance the player can be from the chopper before it stops firing
+g_helicopter_chargetime	var	2.0	4			How much time we have to wait (on average) between the time we start hearing the charging sound + the chopper fires
+g_helicopter_idletime	var	3.0	4			How much time we have to wait (on average) after we fire before we can charge up again
+g_helicopter_maxfiringdist	var	2500.0	4			The maximum distance the player can be from the chopper before it stops firing
+g_jeepexitspeed	var	100	16388			
+g_Language	var	0	8196			
+g_ragdoll_important_maxcount	var	2	8196			
+g_ragdoll_maxcount	var	32	8196			Maximum amount of ragdoll 'gibs' allowed to exist at the same time.
+g_test_new_antlion_jump	var	1	132			
+gamemode	var	sandbox	0			The current gamemode
+gameui_activate	cmd		0			Shows the game UI
+gameui_allowescape	cmd		0			Escape key allowed to hide game UI
+gameui_allowescapetoshow	cmd		0			Escape key allowed to show game UI
+gameui_hide	cmd		0			Hides the game UI
+gameui_preventescape	cmd		0			Escape key doesn't hide game UI
+gameui_preventescapetoshow	cmd		0			Escape key doesn't show game UI
+give	cmd		4			Give item to player.\n\tArguments: <item_name>
+givecurrentammo	cmd		16388			Give a supply of ammo for current weapon..\n
+gl_amd_occlusion_workaround	var	1	0			
+global_set	cmd		16388			global_set <globalname> <state>: Sets the state of the given env_global (0 = OFF, 1 = ON, 2 = DEAD).
+gm_giveswep	cmd		1207959556			Give a sandbox weapons directly to the executing player.
+gm_load	cmd		0			
+gm_save	cmd		1207959556			
+gm_showhelp	cmd		268435460			
+gm_showspare1	cmd		268435460			
+gm_showspare2	cmd		268435460			
+gm_showteam	cmd		268435460			
+gm_spawn	cmd		1207959556			Spawn sandbox props, ragdolls, and effects.
+gm_spawnsent	cmd		1207959556			Spawn sandbox scripted entities.
+gm_spawnswep	cmd		1207959556			Spawn sandbox weapons where the player is looking at.
+gm_spawnvehicle	cmd		1207959556			Spawn sandbox vehicles.
+gmod_admin_cleanup	cmd		1207959556			
+gmod_camera	cmd		1207959556			
+gmod_cleanup	cmd		1207959556			
+gmod_language	var		128			
+gmod_maxammo	var	9999	8196			If set to above 0, overrides max ammo carried per player of all ammo types. Otherwise ammo type's max ammo is used.
+gmod_mcore_test	var	0	0			Toggle on experimental multicore rendering. If you find this, don't go around enabling it and then complaining about issues.
+gmod_physiterations	var	4	134291460			Additional solver iterations make constraint systems more stable.
+gmod_sneak_attack	var	1	4			If set to zero, disables Half-Life 2's Sneak Attack feature, where headshotting NPCs who have not seen the player would result in an instant kill.
+gmod_spawnnpc	cmd		1207959556			Spawn sandbox NPCs.
+gmod_suit	var	0	8196			Set to non zero to enable Half-Life 2 aux suit power stuff.
+gmod_tool	cmd		1476395012			
+gmod_uncache_test	var	-2	0			Unload materials and models on disconnect. Unstable. Use at your own risk. 2=models/materials, 1=models only, 0=only unload server addons, -2=off
+gmod_undo	cmd		1207959556			
+gmod_undonum	cmd		1207959556			
+gmod_unload_test	var	0	0			Unload materials and models on disconnect. Unstable. Use at your own risk.
+god	cmd		16388			Toggle. Player becomes invulnerable.
+groundlist	cmd		4			Display ground entity list <index>
+hammer_update_entity	cmd		4			Updates the entity's position/angles when in edit mode
+hammer_update_safe_entities	cmd		4			Updates entities in the map that can safely be updated (don't have parents or are affected by constraints). Also excludes entities mentioned in any hammer_updateignorelist objects in this map.
+help	cmd		0			Find help about a convar/concommand.
+hide_server	var	0	4			Whether the server should be hidden from the master server
+hideconsole	cmd		0			Hide the console.
+hl1_debug_sentence_volume	var	0	4			
+hl1_fixup_sentence_sndlevel	var	1	4			
+hl2_darkness_flashlight_factor	var	1	4			
+hl2_episodic	var	0	8196			
+host_flush_threshold	var	20	0			Memory threshold below which the host should flush caches between server instances
+host_framerate	var	0	24576			Set to lock per-frame time elapse.
+host_limitlocal	var	0	0			Apply cl_cmdrate and cl_updaterate to loopback connection
+host_map	var		0			Current map name.
+host_profile	var	0	0			
+host_runofftime	cmd		0			Run off some time without rendering/updating sounds\n
+host_showcachemiss	var	0	0			Print a debug message when the client or server cache is missed.
+host_ShowIPCCallCount	var	0	0			Print # of IPC calls this number of times per second. If set to -1, the # of IPC calls is shown every frame.
+host_sleep	var	0	16384			Force the host to sleep a certain number of milliseconds each frame.
+host_speeds	var	0	0			Show general system running times.
+host_timer_report	cmd		0			Spew CPU timer jitter for the last 128 frames in microseconds (dedicated only)
+host_timescale	var	1.0	24576			Prescale the clock by this amount.
+host_workshop_autoupdate	var	1	4			If set to above 0, will auto update addons from host_workshop_collection on server start.
+host_workshop_collection	var		4			Set to a Steam Workshop Collection ID, and the dedicated server will download Workshop items from given collection on start up.
+host_writeconfig	cmd		0			Store current settings to config.cfg (or specified .cfg file).
+host_writeconfig_lua	cmd		0			Write Lua-defined FCVAR_ARCHIVE convars to disk.
+hostip	var		0			Host game server ip
+hostname	var		0			Hostname for server.
+hostport	var	27015	0			Host game server port
+hunter_allow_dissolve	var	1	4			
+hunter_allow_nav_jump	var	0	4			
+hunter_charge	var	1	4			
+hunter_charge_min_delay	var	10.0	4			
+hunter_charge_pct	var	25	4			
+hunter_charge_test	var	0	4			
+hunter_cheap_explosions	var	1	4			
+hunter_clamp_shots	var	1	4			
+hunter_disable_patrol	var	0	4			
+hunter_dodge_debug	var	0	4			
+hunter_dodge_warning	var	1.1	4			
+hunter_dodge_warning_cone	var	.5	4			
+hunter_dodge_warning_width	var	180	4			
+hunter_first_flechette_delay	var	0.5	4			
+hunter_flechette_delay	var	0.1	4			
+hunter_flechette_explode_delay	var	2.5	4			
+hunter_flechette_max_concurrent_volleys	var	2	4			
+hunter_flechette_max_range	var	1200	4			
+hunter_flechette_min_range	var	100	4			
+hunter_flechette_speed	var	2000	4			
+hunter_flechette_test	var	0	4			
+hunter_flechette_volley_end_max_delay	var	2	4			
+hunter_flechette_volley_end_min_delay	var	1	4			
+hunter_flechette_volley_size	var	8	4			
+hunter_flechette_volley_start_max_delay	var	.95	4			
+hunter_flechette_volley_start_min_delay	var	.25	4			
+hunter_free_knowledge	var	10.0	4			
+hunter_hate_attached_striderbusters	var	1	4			
+hunter_hate_held_striderbusters	var	1	4			
+hunter_hate_held_striderbusters_delay	var	0.5	4			
+hunter_hate_held_striderbusters_tolerance	var	2000.0	4			
+hunter_hate_thrown_striderbusters	var	1	4			
+hunter_hate_thrown_striderbusters_tolerance	var	300.0	4			
+hunter_jostle_car_max_speed	var	600	4			
+hunter_jostle_car_min_speed	var	100	4			
+hunter_melee_delay	var	2.0	4			
+hunter_plant_adjust_z	var	12	4			
+hunter_random_expressions	var	0	4			
+hunter_retreat_striderbusters	var	1	4			If true, the hunter will retreat when a buster is glued to him.
+hunter_seek_thrown_striderbusters_tolerance	var	400.0	4			
+hunter_show_weapon_los_condition	var	0	4			
+hunter_show_weapon_los_z	var	0	4			
+hunter_siege_frequency	var	12	4			
+hunter_stand_still	var	0	4			
+hurtme	cmd		16388			Hurts the player.\n\tArguments: <health to lose>
+incrementvar	cmd		0			Increment specified convar value.
+injured_help_plee_range	var	256	4			
+ip	var	localhost	0			Overrides IP for multihomed hosts
+ip_steam	var		0			Overrides IP used to bind Steam port for multihomed hosts
+jalopy_blocked_exit_max_speed	var	50	4			
+jalopy_cargo_anim_time	var	1.0	4			
+jalopy_radar_test_ent	var	none	4			
+joy_axisbutton_threshold	var	0.3	128			Analog axis range before a button press is registered.
+joy_deadzone_mode	var	0	0			0 => Cross-shaped deadzone (default), 1 => Square deadzone.
+joy_wingmanwarrior_centerhack	var	0	128			Wingman warrior centering hack.
+joy_xcontroller_found	var	1	0			Automatically set to 1 if an xcontroller has been detected.
+jpeg	cmd		0			Take a jpeg screenshot:  jpeg <filename> <quality 1-100>.
+jpeg_quality	var	90	0			jpeg screenshot quality.
+key_findbinding	cmd		0			Find key bound to specified command string.
+key_listboundkeys	cmd		0			List bound keys with bindings.
+key_updatelayout	cmd		0			Updates game keyboard layout to current windows keyboard setting.
+kick	cmd		0			Kick a player by name.
+kickall	cmd		0			Kicks everybody connected with a message.
+kickid	cmd		0			Kick a player by userid or uniqueid, with a message.
+kickid2	cmd		1207959556			Alias of kickid, do not use.
+kill	cmd		4			Kills the player with generic damage
+killserver	cmd		0			Shutdown the server.
+killvector	cmd		16388			Kills a player applying force. Usage: killvector <player> <x value> <y value> <z value>
+light_crosshair	cmd		16384			Show texture color at crosshair
+lightcache_maxmiss	var	2	16384			
+lightprobe	cmd		0			Samples the lighting environment.\nCreates a cubemap and a file indicating the local lighting in a subdirectory called 'materials/lightprobes'\n.The lightprobe command requires you specify a base file name.\n
+linefile	cmd		16384			Parses map leak data from .lin file
+listdemo	cmd		0			List demo file contents.
+listid	cmd		0			Lists banned users.
+listip	cmd		0			List IP addresses on the ban list.
+listmodels	cmd		0			List loaded models.
+listRecentNPCSpeech	cmd		4			Displays a list of the last 5 lines of speech from NPCs.
+load	cmd		0			Load a saved game.
+loader_dump_table	cmd		0			
+loader_spew_info	var	0	0			0:Off, 1:Timing, 2:Completions, 3:Late Completions, 4:Purges, -1:All 
+loader_spew_info_ex	var	0	0			(internal)
+log	cmd		0			Enables logging to file, console, and udp < on | off >.
+log_verbose_enable	var	0	4			Set to 1 to enable verbose server log on the server.
+log_verbose_interval	var	3.0	4			Determines the interval (in seconds) for the verbose server log.
+logaddress_add	cmd		0			Set address and port for remote host <ip:port>.
+logaddress_del	cmd		0			Remove address and port for remote host <ip:port>.
+logaddress_delall	cmd		0			Remove all udp addresses being logged to
+logaddress_list	cmd		0			List all addresses currently being used by logaddress.
+lservercfgfile	var	listenserver.cfg	4			
+lua_dumptimers_sv	cmd		4			Dumps all the currently active Lua timers on the server
+lua_error_url	var		139268			
+lua_filestats	cmd		4			Lua File Stats
+lua_find	cmd		1207959556			Find any variable by name on the server.
+lua_findhooks	cmd		1207959556			Find hooks by event name and hook identifier on the server.
+lua_log_sv	var	0	4			Log serverside Lua errors to lua_errors_server.txt.
+lua_networkvar_bytespertick	var	256	4			
+lua_openscript	cmd		4			Open a Lua script
+lua_refresh_file	cmd		4			Manually refresh a serverside Lua script, as if it was auto refreshed by editing it.
+lua_reloadents	cmd		4			Reload all scripted entities
+lua_run	cmd		4			Run a Lua command
+lua_run_cl	cmd		4			Run a Lua command
+lua_strict	var	0	8452			Enable extra checks for Lua API, such as argument type checking, errors that normally would be silent, etc. Useful to catch bugs in code when developing addons.
+map	cmd		0			Start playing on specified map.
+map_background	cmd		0			Runs a map as the background to the main menu.
+map_edit	cmd		0			
+map_noareas	var	0	0			Disable area to area connection testing.
+mapcyclefile	var	mapcycle.txt	4			Name of the .txt file used to cycle the maps on multiplayer servers 
+maps	cmd		0			Displays list of maps.
+mat_aaquality	var	0	0			
+mat_accelerate_adjust_exposure_down	var	3.0	16384			
+mat_ambient_light_b	var	0.0	16384			
+mat_ambient_light_g	var	0.0	16384			
+mat_ambient_light_r	var	0.0	16384			
+mat_antialias	var	0	0			
+mat_bufferprimitives	var	1	0			
+mat_bumpbasis	var	0	16384			
+mat_bumpmap	var	1	0			Enable/Disable bumpmPPINF for A/B or perf testing/debugging.
+mat_colcorrection_disableentities	var	0	0			
+mat_colcorrection_editor	var	0	16384			
+mat_color_projection	var	0	128			
+mat_colorcorrection	var	1	0			
+mat_compressedtextures	var	1	0			
+mat_configcurrent	cmd		0			show the current video control panel config for the material system
+mat_crosshair	cmd		16384			Display the name of the material under the crosshair
+mat_crosshair_printmaterial	cmd		16384			print the material under the crosshair
+mat_crosshair_reloadmaterial	cmd		16384			reload the material under the crosshair
+mat_debugalttab	var	0	16384			
+mat_debugdepth	var	0	0			
+mat_debugdepthmode	var	0	16384			
+mat_debugdepthval	var	128	16384			
+mat_debugdepthvalmax	var	256	16384			
+mat_depthbias_decal	var	-262144	16384			
+mat_depthbias_normal	var	0.0	16384			
+mat_depthbias_shadowmap	var	0.0001	0			
+mat_diffuse	var	1	16384			
+mat_disable_fancy_blending	var	0	0			
+mat_disable_lightwarp	var	0	0			
+mat_drawflat	var	0	16384			
+mat_drawTitleSafe	var	0	0			Enable title safe overlay
+mat_dumpmaterials	cmd		0			<skip0refs> Dump all materials for debugging
+mat_dumptextures	cmd		0			Dump all textures for debugging
+mat_dxlevel	var	0	0			
+mat_dynamic_tonemapping	var	1	16384			
+mat_edit	cmd		16384			Bring up the material under the crosshair in the editor
+mat_envmapsize	var	128	0			
+mat_envmaptgasize	var	32.0	0			
+mat_excludetextures	var	0	0			
+mat_fastnobump	var	0	16384			Binds 1-texel normal map for quick internal testing.
+mat_fastspecular	var	1	0			Enable/Disable specularity for visual testing.  Will not reload materials and will not affect perf.
+mat_fillrate	var	0	16384			
+mat_filterlightmaps	var	1	0			
+mat_filtertextures	var	1	0			
+mat_force_tonemap_scale	var	0.0	16384			
+mat_forceaniso	var	1	0			
+mat_forcedynamic	var	0	16384			
+mat_forcehardwaresync	var	1	0			
+mat_forcemanagedtextureintohardware	var	1	0			
+mat_fullbright	var	0	16384			Disable all lighting.
+mat_hdr_enabled	cmd		0			Report if HDR is enabled for debugging
+mat_hdr_level	var	2	128			Set to 0 for no HDR, 1 for LDR+bloom on HDR maps, and 2 for full HDR on HDR maps.
+mat_hdr_manual_tonemap_rate	var	1.0	0			
+mat_info	cmd		0			Shows material system info
+mat_leafvis	var	0	16384			Draw wireframe of current leaf
+mat_levelflush	var	1	0			
+mat_lightmap_pfms	var	0	0			Outputs .pfm files containing lightmap data for each lightmap page when a level exits.
+mat_loadtextures	var	1	16384			
+mat_luxels	var	0	16384			
+mat_managedtextures	var	1	128			If set, allows Direct3D to manage texture uploading at the cost of extra system memory
+mat_measurefillrate	var	0	16384			
+mat_mipmaptextures	var	1	0			
+mat_monitorgamma	var	2.2	128	1.600000	2.600000	monitor gamma (typically 2.2 for CRT and 1.7 for LCD)
+mat_monitorgamma_tv_enabled	var	0	128			
+mat_monitorgamma_tv_exp	var	2.5	0	1.000000	4.000000	
+mat_monitorgamma_tv_range_max	var	255	0			
+mat_monitorgamma_tv_range_min	var	16	0			
+mat_morphstats	var	0	16384			
+mat_motion_blur_enabled	var	1	0			
+mat_motion_blur_percent_of_screen_max	var	4.0	0			
+mat_normalmaps	var	0	16384			Display raw normal maps (bumpmaps) on all surfaces that have them.
+mat_normals	var	0	16384			
+mat_picmip	var	0	0	-10.000000	20.000000	
+mat_powersavingsmode	var	0	128			Power Savings Mode
+mat_proxy	var	0	16384			
+mat_queue_mode	var	-1	128			The queue/thread mode the material system should use: -1=default, 0=synchronous single thread, 2=queued multithreaded
+mat_queue_report	var	0	0			Report thread stalls.  Positive number will filter by stalls >= time in ms.  -1 reports all locks.
+mat_reducefillrate	var	0	0			
+mat_reduceparticles	var	0	0			
+mat_reloadallmaterials	cmd		16384			Reloads all materials
+mat_reloadmaterial	cmd		0			Reloads a single material
+mat_reloadtexture	cmd		0			Reloads a single texture
+mat_reloadtextures	cmd		16384			Reloads all textures
+mat_report_queue_status	var	0	0			
+mat_reporthwmorphmemory	cmd		16384			Reports the amount of size in bytes taken up by hardware morph textures.
+mat_reversedepth	var	0	16384			
+mat_savechanges	cmd		0			saves current video configuration to the registry
+mat_setvideomode	cmd		0			sets the width, height, windowed state of the material system
+mat_show_ab_hdr	var	0	16384			
+mat_show_texture_memory_usage	var	0	20480			Display the texture memory usage on the HUD.
+mat_showenvmapmask	var	0	0			
+mat_showlowresimage	var	0	16384			
+mat_showmaterials	cmd		0			Show materials.
+mat_showmaterialsverbose	cmd		0			Show materials (verbose version).
+mat_showmiplevels	var	0	16384			color-code miplevels 2: normalmaps, 1: everything else
+mat_showtextures	cmd		0			Show used textures.
+mat_slopescaledepthbias_decal	var	-0.5	16384			
+mat_slopescaledepthbias_normal	var	0.0	16384			
+mat_slopescaledepthbias_shadowmap	var	2	0			
+mat_softwarelighting	var	0	0			
+mat_softwareskin	var	0	16384			
+mat_specular	var	1	0			Enable/Disable specularity for perf testing.  Will cause a material reload upon change.
+mat_supportflashlight	var	-1	0			0 - do not support flashlight (don't load flashlight shader combos), 1 - flashlight is supported
+mat_surfacemat	var	0	16384			
++mat_texture_list	cmd		0			
+-mat_texture_list	cmd		0			
+mat_texture_list	var	0	0			For debugging, show a list of used textures per frame
+mat_texture_list_all	var	0	4096			If this is nonzero, then the texture list panel will show all currently-loaded textures.
+mat_texture_list_txlod	cmd		0			Adjust LOD of the last viewed texture +1 to inc resolution, -1 to dec resolution
+mat_texture_list_txlod_sync	cmd		0			'reset' - resets all run-time changes to LOD overrides, 'save' - saves all changes to material content files
+mat_texture_list_view	var	1	4096			If this is nonzero, then the texture list panel will render thumbnails of currently-loaded textures.
+mat_texture_save_fonts	cmd		0			Save all font textures
+mat_tonemap_algorithm	var	1	16384			0 = Original Algorithm 1 = New Algorithm
+mat_tonemapping_occlusion_use_stencil	var	0	0			
+mat_trilinear	var	0	0			
+mat_use_compressed_hdr_textures	var	1	0			
+mat_vsync	var	0	0	0.000000	1.000000	Force sync to vertical retrace
+mat_wireframe	var	0	16384			
+maxplayers	cmd		0			Change the maximum number of players allowed on this server.
+mem_compact	cmd		0			
+mem_dump	cmd		0			Dump memory stats to text file.
+mem_dumpstats	var	0	0			Dump current and max heap usage info to console at end of frame ( set to 2 for continuous output )\n
+mem_force_flush	var	0	16384			Force cache flush of unlocked resources on every alloc
+mem_incremental_compact	cmd		0			
+mem_max_heapsize	var	512	0			Maximum amount of memory to dedicate to engine hunk and datacache (in mb)
+mem_max_heapsize_dedicated	var	64	0			Maximum amount of memory to dedicate to engine hunk and datacache, for dedicated server (in mb)
+mem_min_heapsize	var	48	0			Minimum amount of memory to dedicate to engine hunk and datacache (in mb)
+mem_periodicdumps	var	0	0			Write periodic memstats dumps every n seconds.
+mem_test	cmd		0			
+mem_test_each_frame	var	0	0			Run heap check at end of every frame\n
+mem_test_every_n_seconds	var	0	0			Run heap check at a specified interval\n
+mem_vcollide	cmd		0			Dumps the memory used by vcollides
+mem_verify	cmd		0			Verify the validity of the heap
+memory	cmd		0			Print memory stats.
+metropolice_charge	var	1	4			
+metropolice_chase_use_follow	var	0	4			
+metropolice_move_and_melee	var	1	4			
+mission_list	cmd		4			List all available tactical missions
+mission_show	cmd		4			Show the given mission
+mod_forcetouchdata	var	1	0			Forces all model file data into cache on model load.
+mod_load_fakestall	var	0	16384			Forces all ANI file loading to stall for specified ms\n
+mod_load_showstall	var	0	0			1 - show hitches , 2 - show stalls
+mod_lock_mdls_on_load	var	0	0			
+mod_test_mesh_not_available	var	0	16384			
+mod_test_not_available	var	0	16384			
+mod_test_verts_not_available	var	0	16384			
+mod_touchalldata	var	1	0			Touch model data during level startup
+mod_trace_load	var	0	0			
+model_list	cmd		16384			Dump model list to file
+monk_headshot_freq	var	2	4			
+mortar_visualize	var	0	4			
+motdfile	var	motd.txt	4			The MOTD file to load.
+motdfile_text	var	motd_text.txt	4			The text-only MOTD file to use for clients that have disabled HTML MOTDs.
+movie_fixwave	cmd		0			Fixup corrupted .wav file if engine crashed during startmovie/endmovie, etc.
+mp_decals	var	1024	128			Set r_decals to this value in multiplayer.
+mp_disable_autokick	cmd		4			Prevents a userid from being auto-kicked
+mp_falldamage	var	0	260			Enables realistic fall damage.
+mp_flashlight	var	0	260			
+mp_footsteps	var	1	260			
+mp_forcecamera	var	0	8196			Restricts spectator modes for dead players
+mp_mapcycle_empty_timeout_seconds	var	0	8196			If nonzero, server will cycle to the next map if it has been empty on the current map for N seconds
+mp_restartgame	var	0	4			If non-zero, game will restart in the specified number of seconds
+mp_restartgame_immediate	var	0	4			If non-zero, game will restart immediately
+mp_show_voice_icons	var	1	8196			Show overhead player voice icons when players are speaking.\n
+mp_teamplay	var	0	260			
+mp_timelimit	var	0	8452			game time per map in minutes
+mp_weaponrespawn	var	0	260			Makes map-spawned weapons and items (Half-Life 2: Deathmatch) respawn after being picked up. See also sv_hl2mp_* convars.
+mp_weaponstay	var	0	260			Disallows players to pick up weapons that they already carry in their inventory.
+multvar	cmd		0			Multiply specified convar value.
+name	var	unnamed	268437120			Current user name
+nav_add_to_selected_set	cmd		16388			Add current area to the selected set.
+nav_add_to_selected_set_by_id	cmd		16388			Add specified area id to the selected set.
+nav_analyze	cmd		16388			Re-analyze the current Navigation Mesh and save it to disk. Requires nav_edit set to 1.
+nav_area_bgcolor	var	0 0 0 30	16388			RGBA color to draw as the background color for nav areas while editing.
+nav_area_max_size	var	50	16388			Max area size created in nav generation
+nav_avoid	cmd		16388			Toggles the 'avoid this area when possible' flag used by the AI system.
+nav_begin_area	cmd		16388			Defines a corner of a new Area or Ladder. To complete the Area or Ladder, drag the opposite corner to the desired location and issue a 'nav_end_area' command.
+nav_begin_deselecting	cmd		16388			Start continuously removing from the selected set.
+nav_begin_drag_deselecting	cmd		16388			Start dragging a selection area.
+nav_begin_drag_selecting	cmd		16388			Start dragging a selection area.
+nav_begin_selecting	cmd		16388			Start continuously adding to the selected set.
+nav_begin_shift_xy	cmd		16388			Begin shifting the Selected Set.
+nav_build_ladder	cmd		16388			Attempts to build a nav ladder on the climbable surface under the cursor.
+nav_check_file_consistency	cmd		16388			Scans the maps directory and reports any missing/out-of-date navigation files.
+nav_check_floor	cmd		4			Updates the blocked/unblocked status for every nav area.
+nav_check_stairs	cmd		16388			Update the nav mesh STAIRS attribute
+nav_chop_selected	cmd		16388			Chops all selected areas into their component 1x1 areas
+nav_clear_attribute	cmd		16388			Remove given nav attribute from all areas in the selected set.
+nav_clear_selected_set	cmd		16388			Clear the selected set.
+nav_clear_walkable_marks	cmd		16388			Erase any previously placed walkable positions.
+nav_compress_id	cmd		16388			Re-orders area and ladder ID's so they are continuous.
+nav_connect	cmd		16388			To connect two Areas, mark the first Area, highlight the second Area, then invoke the connect command. Note that this creates a ONE-WAY connection from the first to the second Area. To make a two-way connection, also connect the second area to the first.
+nav_coplanar_slope_limit	var	0.99	16388			
+nav_coplanar_slope_limit_displacement	var	0.7	16388			
+nav_corner_adjust_adjacent	var	18	16388			radius used to raise/lower corners in nearby areas when raising/lowering corners.
+nav_corner_lower	cmd		16388			Lower the selected corner of the currently marked Area.
+nav_corner_place_on_ground	cmd		16388			Places the selected corner of the currently marked Area on the ground.
+nav_corner_raise	cmd		16388			Raise the selected corner of the currently marked Area.
+nav_corner_select	cmd		16388			Select a corner of the currently marked Area. Use multiple times to access all four corners.
+nav_create_area_at_feet	var	0	16388			Anchor nav_begin_area Z to editing player's feet
+nav_create_place_on_ground	var	0	16388			If true, nav areas will be placed flush with the ground when created by hand.
+nav_crouch	cmd		16388			Toggles the 'must crouch in this area' flag used by the AI system.
+nav_debug_blocked	var	0	16388			
+nav_delete	cmd		16388			Deletes the currently highlighted Area.
+nav_delete_marked	cmd		16388			Deletes the currently marked Area (if any).
+nav_disconnect	cmd		16388			To disconnect two Areas, mark an Area, highlight a second Area, then invoke the disconnect command. This will remove all connections between the two Areas.
+nav_disconnect_outgoing_oneways	cmd		16388			For each area in the selected set, disconnect all outgoing one-way connections.
+nav_displacement_test	var	10000	16388			Checks for nodes embedded in displacements (useful for in-development maps)
+nav_dont_hide	cmd		16388			Toggles the 'area is not suitable for hiding spots' flag used by the AI system.
+nav_drag_selection_volume_zmax_offset	var	32	8196			The offset of the nav drag volume top from center
+nav_drag_selection_volume_zmin_offset	var	32	8196			The offset of the nav drag volume bottom from center
+nav_draw_limit	var	500	16388			The maximum number of areas to draw in edit mode
+nav_dump_selected_set_positions	cmd		16388			Write the (x,y,z) coordinates of the centers of all selected nav areas to a file.
+nav_edit	var	0	16388			Set to one to interactively edit the Navigation Mesh. Set to zero to leave edit mode.
+nav_end_area	cmd		16388			Defines the second corner of a new Area or Ladder and creates it.
+nav_end_deselecting	cmd		16388			Stop continuously removing from the selected set.
+nav_end_drag_deselecting	cmd		16388			Stop dragging a selection area.
+nav_end_drag_selecting	cmd		16388			Stop dragging a selection area.
+nav_end_selecting	cmd		16388			Stop continuously adding to the selected set.
+nav_end_shift_xy	cmd		16388			Finish shifting the Selected Set.
+nav_flood_select	cmd		16388			Selects the current Area and all Areas connected to it, recursively. To clear a selection, use this command again.
+nav_gen_cliffs_approx	cmd		16388			Mark cliff areas, post-processing approximation
+nav_generate	cmd		16388			Generate a Navigation Mesh for the current map and save it to disk.
+nav_generate_fencetops	var	1	16388			Autogenerate nav areas on fence and obstacle tops
+nav_generate_fixup_jump_areas	var	1	16388			Convert obsolete jump areas into 2-way connections
+nav_generate_incremental	cmd		16388			Generate a Navigation Mesh for the current map and save it to disk.
+nav_generate_incremental_range	var	2000	16388			
+nav_generate_incremental_tolerance	var	0	16388			Z tolerance for adding new nav areas.
+nav_jump	cmd		16388			Toggles the 'traverse this area by jumping' flag used by the AI system.
+nav_ladder_flip	cmd		16388			Flips the selected ladder's direction.
+nav_load	cmd		16388			Loads the Navigation Mesh for the current map.
+nav_lower_drag_volume_max	cmd		16388			Lower the top of the drag select volume.
+nav_lower_drag_volume_min	cmd		16388			Lower the bottom of the drag select volume.
+nav_make_sniper_spots	cmd		16388			Chops the marked area into disconnected sub-areas suitable for sniper spots.
+nav_mark	cmd		16388			Marks the Area or Ladder under the cursor for manipulation by subsequent editing commands.
+nav_mark_attribute	cmd		16388			Set nav attribute for all areas in the selected set.
+nav_mark_unnamed	cmd		16388			Mark an Area with no Place name. Useful for finding stray areas missed when Place Painting.
+nav_mark_walkable	cmd		16388			Mark the current location as a walkable position. These positions are used as seed locations when sampling the map to generate a Navigation Mesh.
+nav_max_view_distance	var	6000	16388			Maximum range for precomputed nav mesh visibility (0 = default 1500 units)
+nav_max_vis_delta_list_length	var	64	16388			
+nav_merge	cmd		16388			To merge two Areas into one, mark the first Area, highlight the second by pointing your cursor at it, and invoke the merge command.
+nav_merge_mesh	cmd		16388			Merges a saved selected set into the current mesh.
+nav_no_hostages	cmd		16388			Toggles the 'hostages cannot use this area' flag used by the AI system.
+nav_no_jump	cmd		16388			Toggles the 'dont jump in this area' flag used by the AI system.
+nav_place_floodfill	cmd		16388			Sets the Place of the Area under the cursor to the curent Place, and 'flood-fills' the Place to all adjacent Areas. Flood-filling stops when it hits an Area with the same Place, or a different Place than that of the initial Area.
+nav_place_list	cmd		16388			Lists all place names used in the map.
+nav_place_pick	cmd		16388			Sets the current Place to the Place of the Area under the cursor.
+nav_place_replace	cmd		16388			Replaces all instances of the first place with the second place.
+nav_place_set	cmd		16388			Sets the Place of all selected areas to the current Place.
+nav_potentially_visible_dot_tolerance	var	0.98	16388			
+nav_precise	cmd		16388			Toggles the 'dont avoid obstacles' flag used by the AI system.
+nav_quicksave	var	1	16388			Set to one to skip the time consuming phases of the analysis. Set to 2 to skip time consuming visibility calculations. Useful for data collection and testing.
+nav_raise_drag_volume_max	cmd		16388			Raise the top of the drag select volume.
+nav_raise_drag_volume_min	cmd		16388			Raise the bottom of the drag select volume.
+nav_recall_selected_set	cmd		16388			Re-selects the stored selected set.
+nav_remove_from_selected_set	cmd		16388			Remove current area from the selected set.
+nav_remove_jump_areas	cmd		16388			Removes legacy jump areas, replacing them with connections.
+nav_run	cmd		16388			Toggles the 'traverse this area by running' flag used by the AI system.
+nav_save	cmd		16388			Saves the current Navigation Mesh to disk.
+nav_save_selected	cmd		16388			Writes the selected set to disk for merging into another mesh via nav_merge_mesh.
+nav_select_blocked_areas	cmd		16388			Adds all blocked areas to the selected set
+nav_select_damaging_areas	cmd		16388			Adds all damaging areas to the selected set
+nav_select_half_space	cmd		16388			Selects any areas that intersect the given half-space.
+nav_select_invalid_areas	cmd		16388			Adds all invalid areas to the Selected Set.
+nav_select_larger_than	cmd		16388			Select nav areas where both dimensions are larger than the given size.
+nav_select_obstructed_areas	cmd		16388			Adds all obstructed areas to the selected set
+nav_select_orphans	cmd		16388			Adds all orphan areas to the selected set (highlight a valid area first).
+nav_select_overlapping	cmd		4			Selects nav areas that are overlapping others.
+nav_select_radius	cmd		16388			Adds all areas in a radius to the selection set
+nav_select_stairs	cmd		16388			Adds all stairway areas to the selected set
+nav_selected_set_border_color	var	100 100 0 255	16388			Color used to draw the selected set borders while editing.
+nav_selected_set_color	var	255 255 200 96	16388			Color used to draw the selected set background while editing.
+nav_set_place_mode	cmd		16388			Sets the editor into or out of Place mode. Place mode allows labelling of Area with Place names.
+nav_shift	cmd		16388			Shifts the selected areas by the specified amount
+nav_show_approach_points	var	0	16388			Show Approach Points in the Navigation Mesh.
+nav_show_area_info	var	0.5	16388			Duration in seconds to show nav area ID and attributes while editing
+nav_show_compass	var	0	16388			
+nav_show_continguous	var	0	16388			Highlight non-contiguous connections
+nav_show_danger	var	0	16388			Show current 'danger' levels.
+nav_show_dumped_positions	cmd		16388			Show the (x,y,z) coordinate positions of the given dump file.
+nav_show_func_nav_avoid	var	0	16388			Show areas of designer-placed bot avoidance due to func_nav_avoid entities
+nav_show_func_nav_prefer	var	0	16388			Show areas of designer-placed bot preference due to func_nav_prefer entities
+nav_show_light_intensity	var	0	16388			
+nav_show_node_grid	var	0	16388			
+nav_show_node_id	var	0	16388			
+nav_show_nodes	var	0	16388			
+nav_show_player_counts	var	0	16388			Show current player counts in each area.
+nav_show_potentially_visible	var	0	16388			Show areas that are potentially visible from the current nav area
+nav_simplify_selected	cmd		16388			Chops all selected areas into their component 1x1 areas and re-merges them together into larger areas
+nav_slope_limit	var	0.7	16388			The ground unit normal's Z component must be greater than this for nav areas to be generated.
+nav_slope_tolerance	var	0.1	16388			The ground unit normal's Z component must be this close to the nav area's Z component to be generated.
+nav_snap_to_grid	var	0	16388			Snap to the nav generation grid when creating new nav areas
+nav_solid_props	var	0	16388			Make props solid to nav generation/editing
+nav_splice	cmd		16388			To splice, mark an area, highlight a second area, then invoke the splice command to create a new, connected area between them.
+nav_split	cmd		16388			To split an Area into two, align the split line using your cursor and invoke the split command.
+nav_split_place_on_ground	var	0	16388			If true, nav areas will be placed flush with the ground when split.
+nav_stand	cmd		16388			Toggles the 'stand while hiding' flag used by the AI system.
+nav_stop	cmd		16388			Toggles the 'must stop when entering this area' flag used by the AI system.
+nav_store_selected_set	cmd		16388			Stores the current selected set for later retrieval.
+nav_strip	cmd		16388			Strips all Hiding Spots, Approach Points, and Encounter Spots from the current Area.
+nav_subdivide	cmd		16388			Subdivides all selected areas.
+nav_test_node	var	0	16388			
+nav_test_node_crouch	var	0	16388			
+nav_test_node_crouch_dir	var	4	16388			
+nav_test_stairs	cmd		16388			Test the selected set for being on stairs
+nav_toggle_deselecting	cmd		16388			Start or stop continuously removing from the selected set.
+nav_toggle_in_selected_set	cmd		16388			Remove current area from the selected set.
+nav_toggle_place_mode	cmd		16388			Toggle the editor into and out of Place mode. Place mode allows labelling of Area with Place names.
+nav_toggle_place_painting	cmd		16388			Toggles Place Painting mode. When Place Painting, pointing at an Area will 'paint' it with the current Place.
+nav_toggle_selected_set	cmd		16388			Toggles all areas into/out of the selected set.
+nav_toggle_selecting	cmd		16388			Start or stop continuously adding to the selected set.
+nav_transient	cmd		16388			Toggles the 'area is transient and may become blocked' flag used by the AI system.
+nav_unmark	cmd		16388			Clears the marked Area or Ladder.
+nav_update_blocked	cmd		4			Updates the blocked/unblocked status for every nav area.
+nav_update_lighting	cmd		16388			Recomputes lighting values
+nav_update_visibility_on_edit	var	0	16388			If nonzero editing the mesh will incrementally recompue visibility
+nav_use_place	cmd		16388			If used without arguments, all available Places will be listed. If a Place argument is given, the current Place is set.
+nav_walk	cmd		16388			Toggles the 'traverse this area by walking' flag used by the AI system.
+nav_warp_to_mark	cmd		16388			Warps the player to the marked area.
+nav_world_center	cmd		16388			Centers the nav mesh in the world
+nb_allow_avoiding	var	1	16388			
+nb_allow_climbing	var	1	16388			
+nb_allow_gap_jumping	var	1	16388			
+nb_blind	var	0	16388			Disable vision
+nb_command	cmd		16388			Sends a command string to all bots
+nb_debug	cmd		16388			Debug NextBots.  Categories are: BEHAVIOR, LOOK_AT, PATH, ANIMATION, LOCOMOTION, VISION, HEARING, EVENTS, ERRORS.
+nb_debug_climbing	var	0	16388			
+nb_debug_filter	cmd		16388			Add items to the NextBot debug filter. Items can be entindexes or part of the indentifier of one or more bots.
+nb_debug_history	var	1	16388			If true, each bot keeps a history of debug output in memory
+nb_debug_known_entities	var	0	16388			Show the 'known entities' for the bot that is the current spectator target
+nb_delete_all	cmd		16388			Delete all non-player NextBot entities.
+nb_force_look_at	cmd		16388			Force selected bot to look at the local player's position
+nb_goal_look_ahead_range	var	50	16388			
+nb_head_aim_resettle_angle	var	100	16388			After rotating through this angle, the bot pauses to 'recenter' its virtual mouse on its virtual mousepad
+nb_head_aim_resettle_time	var	0.3	16388			How long the bot pauses to 'recenter' its virtual mouse on its virtual mousepad
+nb_head_aim_settle_duration	var	0.3	16388			
+nb_head_aim_steady_max_rate	var	100	16388			
+nb_ladder_align_range	var	50	16388			
+nb_last_area_update_tolerance	var	4.0	16388			Distance a character needs to travel in order to invalidate cached area
+nb_move_to_cursor	cmd		16388			Tell all NextBots to move to the cursor position
+nb_path_draw_inc	var	100	16388			
+nb_path_draw_segment_count	var	100	16388			
+nb_path_segment_influence_radius	var	100	16388			
+nb_player_crouch	var	0	16388			Force bots to crouch
+nb_player_move	var	1	16388			Prevents bots from moving
+nb_player_move_direct	var	0	4			
+nb_player_stop	var	0	16388			Stop all NextBotPlayers from updating
+nb_player_walk	var	0	16388			Force bots to walk
+nb_saccade_speed	var	1000	16388			
+nb_saccade_time	var	0.1	16388			
+nb_select	cmd		16388			Select the bot you are aiming at for further debug operations.
+nb_speed_look_ahead_range	var	150	16388			
+nb_stop	var	0	24580			Stop all NextBots
+nb_update_debug	var	0	16388			
+nb_update_framelimit	var	15	16388			
+nb_update_frequency	var	.1	16388			
+nb_update_maxslide	var	2	16388			
+nb_warp_selected_here	cmd		16388			Teleport the selected bot to your cursor position
+net_blockmsg	var	none	16384			Discards incoming message: <0|1|name>
+net_channels	cmd		0			Shows net channel info
+net_chokeloop	var	0	0			Apply bandwidth choke to loopback packets
+net_compresspackets	var	1	0			Use compression on game packets.
+net_compresspackets_minsize	var	1024	0			Don't bother compressing packets below this size.
+net_compressvoice	var	0	0			Attempt to compress out of band voice payloads (360 only).
+net_drawslider	var	0	0			Draw completion slider during signon
+net_droppackets	var	0	16384			Drops next n packets on client
+net_fakejitter	var	0	16384			Jitter fakelag packet time
+net_fakelag	var	0	16384			Lag all incoming network data (including loopback) by this many milliseconds.
+net_fakeloss	var	0	16384			Simulate packet loss as a percentage (negative means drop 1/n packets)
+net_maxcleartime	var	4.0	0			Max # of seconds we can wait for next packets to be sent based on rate setting (0 == no limit).
+net_maxfilesize	var	16	0	0.000000	256.000000	Maximum allowed file size for uploading in MB
+net_maxfragments	var	24576	0	4096.000000	28672.000000	Max fragment bytes per packet. Will in effect be multiple of the minimum value.
+net_maxpacketdrop	var	5000	0			Ignore any packets with the sequence number more than this ahead (0 == no limit)
+net_maxroutable	var	1260	640	576.000000	1260.000000	Requested max packet size before packets are 'split'.
+net_queue_trace	var	0	0			
+net_queued_packet_thread	var	1	0			Use a high priority thread to send queued packets out instead of sending them each frame.
+net_showdrop	var	0	0			Show dropped packets in console
+net_showevents	var	0	16384			Dump game events to console (1=client only, 2=all).
+net_showfragments	var	0	0			Show netchannel fragments
+net_showmsg	var	0	0			Show incoming message: <0|1|name>
+net_showpeaks	var	0	0			Show messages for large packets only: <size>
+net_showsplits	var	0	0			Show info about packet splits
+net_showtcp	var	0	0			Dump TCP stream summary to console
+net_showudp	var	0	0			Dump UDP packets summary to console
+net_showudp_wire	var	0	0			Show incoming packet information
+net_splitpacket_maxrate	var	1048576	0	1000.000000	2097152.000000	Max bytes per second when queueing splitpacket chunks
+net_splitrate	var	1	0			Number of fragments for a splitpacket that can be sent per frame
+net_start	cmd		16384			Inits multiplayer network sockets
+net_status	cmd		0			Shows current network status
+net_udp_rcvbuf	var	131072	0	8192.000000	131072.000000	Default UDP receive buffer size
+net_usesocketsforloopback	var	0	0			Use network sockets layer even for listen server local player's packets (multiplayer only).
+next	var	0	16384			Set to 1 to advance to next frame ( when singlestep == 1 )
+nextdemo	cmd		0			Play next demo in sequence.
+nextlevel	var		260			If set to a valid map name, will change to this map during the next changelevel
+notarget	cmd		16388			Toggle. Player becomes hidden to NPCs.
+npc_ally_deathmessage	var	1	16388			
+npc_alyx_crouch	var	1	4			
+npc_alyx_force_stop_moving	var	1	4			
+npc_alyx_readiness	var	1	4			
+npc_alyx_readiness_transitions	var	1	4			
+npc_ammo_deplete	cmd		16388			Subtracts half of the target's ammo
+npc_barnacle_swallow	var	0	4			Use prototype swallow code.
+npc_bipass	cmd		16388			Displays the local movement attempts by the given NPC(s) (triangulation detours).  Failed bypass routes are displayed in red, successful bypasses are shown in green.\n\tArguments:   \t{entity_name} / {class_name} / no argument picks what player is looking at.
+npc_citizen_auto_player_squad	var	1	132			
+npc_citizen_auto_player_squad_allow_use	var	0	4			
+npc_citizen_dont_precache_all	var	1	4			
+npc_citizen_explosive_resist	var	0	4			
+npc_citizen_heal_chuck_medkit	var	1	132			Set to 1 to use new experimental healthkit-throwing medic.
+npc_citizen_insignia	var	0	4			
+npc_citizen_medic_emit_sound	var	1	4			
+npc_citizen_medic_throw_speed	var	650	4			
+npc_citizen_medic_throw_style	var	1	132			Set to 0 for a lobbier trajectory
+npc_citizen_squad_marker	var	0	4			
+npc_combat	cmd		16388			Displays text debugging information about the squad and enemy of the selected NPC  (See Overlay Text)\n\tArguments:   \t{npc_name} / {npc class_name} / no argument picks what player is looking at
+npc_conditions	cmd		16388			Displays all the current AI conditions that an NPC has in the overlay text.\n\tArguments:   \t{npc_name} / {npc class_name} / no argument picks what player is looking at
+npc_create	cmd		16388			Creates an NPC of the given type where the player is looking (if the given NPC can actually stand at that location).  Note that this only works for npc classes that are already in the world.  You can not create an entity that doesn't have an instance in the level.\n\tArguments:\t{npc_class_name}
+npc_create_aimed	cmd		16388			Creates an NPC aimed away from the player of the given type where the player is looking (if the given NPC can actually stand at that location).  Note that this only works for npc classes that are already in the world.  You can not create an entity that doesn't have an instance in the level.\n\tArguments:\t{npc_class_name}
+npc_create_equipment	var		4			
+npc_destroy	cmd		16388			Removes the given NPC(s) from the universe\nArguments:   \t{npc_name} / {npc_class_name} / no argument picks what player is looking at
+npc_destroy_unselected	cmd		16388			Removes all NPCs from the universe that aren't currently selected
+npc_enemies	cmd		16388			Shows memory of NPC.  Draws an X on top of each memory.\n\tEluded entities drawn in blue (don't know where it went)\n\tUnreachable entities drawn in green (can't get to it)\n\tCurrent enemy drawn in red\n\tCurrent target entity drawn in magenta\n\tAll other entities drawn in pink\n\tArguments:   \t{npc_name} / {npc class_name} / no argument picks what player is looking at
+npc_focus	cmd		16388			Displays red line to NPC's enemy (if has one) and blue line to NPC's target entity (if has one)\n\tArguments:   \t{npc_name} / {npc class_name} / no argument picks what player is looking at
+npc_freeze	cmd		16388			Selected NPC(s) will freeze in place (or unfreeze). If there are no selected NPCs, uses the NPC under the crosshair.\n\tArguments:\t-none-
+npc_freeze_unselected	cmd		16388			Freeze all NPCs not selected
+npc_go	cmd		16388			Selected NPC(s) will go to the location that the player is looking (shown with a purple box)\n\tArguments:\t-none-
+npc_go_do_run	var	1	4			Set whether should run on NPC go
+npc_go_random	cmd		16388			Sends all selected NPC(s) to a random node.\n\tArguments:   \t-none-
+npc_heal	cmd		16388			Heals the target back to full health
+npc_height_adjust	var	1	4			Enable test mode for ik height adjustment
+npc_kill	cmd		16388			Kills the given NPC(s)\nArguments:   \t{npc_name} / {npc_class_name} / no argument picks what player is looking at
+npc_nearest	cmd		16388			Draw's a while box around the NPC(s) nearest node\n\tArguments:   \t{entity_name} / {class_name} / no argument picks what player is looking at  
+npc_relationships	cmd		16388			Displays the relationships between this NPC and all others.\n\tArguments:   \t{entity_name} / {class_name} / no argument picks what player is looking at
+npc_reset	cmd		16388			Reloads schedules for all NPC's from their script files\n\tArguments:\t-none-
+npc_route	cmd		16388			Displays the current route of the given NPC as a line on the screen.  Waypoints along the route are drawn as small cyan rectangles.  Line is color coded in the following manner:\n\tBlue\t- path to a node\n\tCyan\t- detour around an object (triangulation)\n\tRed\t- jump\n\tMaroon - path to final target position\n\tArguments:   \t{npc_name} / {npc_class_name} / no argument picks what player is looking at 
+npc_select	cmd		16388			Select or deselects the given NPC(s) for later manipulation.  Selected NPC's are shown surrounded by a red translucent box\n\tArguments:   \t{entity_name} / {class_name} / no argument picks what player is looking at 
+npc_sentences	var	0	4			
+npc_squads	cmd		16388			Obsolete.  Replaced by npc_combat
+npc_steering	cmd		16388			Displays the steering obstructions of the NPC (used to perform local avoidance)\n\tArguments:   \t{entity_name} / {class_name} / no argument picks what player is looking at
+npc_steering_all	cmd		16388			Displays the steering obstructions of all NPCs (used to perform local avoidance)\n
+npc_strider_height_adj	var	0	4			
+npc_strider_shake_ropes_magnitude	var	150	4			
+npc_strider_shake_ropes_radius	var	1200	4			
+npc_task_text	cmd		16388			Outputs text debugging information to the console about the all the tasks + break conditions of the selected NPC current schedule\n\tArguments:   \t{npc_name} / {npc class_name} / no argument picks what player is looking at 
+npc_tasks	cmd		16388			Displays detailed text debugging information about the all the tasks of the selected NPC current schedule (See Overlay Text)\n\tArguments:   \t{npc_name} / {npc class_name} / no argument picks what player is looking at 
+npc_teleport	cmd		16388			Selected NPC will teleport to the location that the player is looking (shown with a purple box)\n\tArguments:\t-none-
+npc_thinknow	cmd		16388			Trigger NPC to think
+npc_viewcone	cmd		16388			Displays the viewcone of the NPC (where they are currently looking and what the extents of there vision is)\n\tArguments:   \t{entity_name} / {class_name} / no argument picks what player is looking at
+npc_vphysics	var	0	4			
+old_radiusdamage	var	0.0	8196			
+opt_EnumerateLeavesFastAlgorithm	var	1	0			Use the new SIMD version of CEngineBSPTree::EnumerateLeavesInBox.
+option_duck_method	var	1	8324			
+p2p_enabled	var	1	4			Allow clients to connect to your listen server via Steam's peer-to-peer API.
+p2p_force_reliable	var	0	4			Force all messages to be sent through the reliable P2P channel.
+panel_test_title_safe	var	0	16384			Test vgui panel positioning with title safe indentation
+passenger_collision_response_threshold	var	250.0	4			
+passenger_debug_entry	var	0	4			
+passenger_debug_transition	var	0	4			
+passenger_impact_response_threshold	var	-350.0	4			
+passenger_use_leaning	var	1	4			
+password	var		131200			Current server access password
+path	cmd		0			Show the engine filesystem path.
+pause	cmd		0			Toggle the server pause state.
+perfui	cmd		16384			Show/hide the level performance tools UI.
+phys_impactforcescale	var	1.0	4			
+phys_penetration_error_time	var	10	4			Controls the duration of vphysics penetration error boxes.
+phys_pushscale	var	1	8196			
+phys_speeds	var	0	4			
+phys_spinspeed	var	200	4			The sensitivity of Physics Gun rotation when using the movement keys. It's serverside.
+phys_stressbodyweights	var	5.0	4			
+phys_swap	cmd		4			Automatically swaps the current weapon for the physcannon and back again.
+phys_timescale	var	1	4			Scale time for physics
+phys_upimpactforcescale	var	0.375	4			
+physcannon_ball_cone	var	0.997	8196			
+physcannon_chargetime	var	2	8196			
+physcannon_cone	var	0.97	8196			
+physcannon_instant	var	1	8196			If set to non 0, the Gravity Gun can be used instantly after switcing to it, bypassing the deploy animation.
+physcannon_maxforce	var	1500	8196			Maximum force for Gravity Guns punts.
+physcannon_maxmass	var	250	8196			Maximum mass the Gravity Gun can pick up.
+physcannon_mega_enabled	var	0	24580			
+physcannon_minforce	var	700	8196			Minimum force for Gravity Guns punts.
+physcannon_pullforce	var	4000	8196			
+physcannon_tracelength	var	250	8196			How far the Gravity Gun can pick stuff from.
+physgun_DampingFactor	var	0.8	4			
+physgun_limited	var	0	134226304			If enabled, the Physics Gun will not be able to pick up certain map entities
+physgun_maxAngular	var	5000	4			
+physgun_maxAngularDamping	var	10000	4			
+physgun_maxrange	var	4096	8452	128.000000	32768.000000	The maximum range of the Physics gun.
+physgun_maxSpeed	var	5000	4			
+physgun_maxSpeedDamping	var	10000	4			
+physgun_teleportDistance	var	0	4			
+physgun_timeToArrive	var	0.05	4			
+physgun_timeToArriveRagdoll	var	0.1	4			
+physics_budget	cmd		16388			Times the cost of each active object
+physics_constraints	cmd		16388			Highlights constraint system graph for an entity
+physics_debug_entity	cmd		16388			Dumps debug info for an entity
+physics_highlight_active	cmd		16388			Turns on the absbox for all active physics objects
+physics_report_active	cmd		16388			Lists all active physics objects
+physics_select	cmd		16388			Dumps debug info for an entity
+physicsshadowupdate_render	var	0	4			
+picker	cmd		16388			Toggles 'picker' mode.  When picker is on, the bounding box, pivot and debugging text is displayed for whatever entity the player is looking at.\n\tArguments:\tfull - enables all debug information
+ping	cmd		0			Display ping to server.
+pipeline_static_props	var	1	0			
+play	cmd		268435456			Play a sound.
+playdemo	cmd		0			Play a recorded demo file (.dem ).
+player_debug_print_damage	var	0	16388			When true, print amount and type of all damage received by player to console.
+player_old_armor	var	0	4			
+player_showpredictedposition	var	0	4			
+player_showpredictedposition_timestep	var	1.0	4			
+player_squad_autosummon_debug	var	0	4			
+player_squad_autosummon_move_tolerance	var	20	4			
+player_squad_autosummon_player_tolerance	var	10	4			
+player_squad_autosummon_time	var	5	4			
+player_squad_autosummon_time_after_combat	var	8	4			
+player_squad_double_tap_time	var	0.25	4			
+player_squad_transient_commands	var	1	8196			
+player_throwforce	var	1000	8196	0.000000	999999.000000	How strong +use pickup throw force is.
+playflush	cmd		0			Play a sound, reloading from disk in case of changes.
+playvol	cmd		0			Play a sound at a specified volume.
+plugin_load	cmd		0			plugin_load <filename> : loads a plugin
+plugin_pause	cmd		0			plugin_pause <index> : pauses a loaded plugin
+plugin_pause_all	cmd		0			pauses all loaded plugins
+plugin_print	cmd		0			Prints details about loaded plugins
+plugin_unload	cmd		0			plugin_unload <index> : unloads a plugin
+plugin_unpause	cmd		0			plugin_unpause <index> : unpauses a disabled plugin
+plugin_unpause_all	cmd		0			unpauses all disabled plugins
+press_x360_button	cmd		0			Press the specified Xbox 360 controller button (lt, rt, st[art], ba[ck], lb, rb, a, b, x, y, l[eft], r[right], u[p], d[own])
+print_colorcorrection	cmd		16384			Display the color correction layer information.
+progress_enable	cmd		0			
+prop_active_gib_limit	var	200	4			Stop creating new gibs entirely when active gib amount is higher than this value.
+prop_active_gib_max_fade_time	var	100	4			Fade out any new gibs quickly if the active gib amount is higher than this value
+prop_crosshair	cmd		16384			Shows name for prop looking at
+prop_debug	cmd		16388			Toggle prop debug mode. If on, props will show colorcoded bounding boxes. Red means ignore all damage. White means respond physically to damage but never break. Green maps health in the range of 100 down to 1.
+prop_dynamic_create	cmd		16388			Creates a dynamic prop with a specific .mdl aimed away from where the player is looking.\n\tArguments: {.mdl name}
+prop_physics_create	cmd		16388			Creates a physics prop with a specific .mdl aimed away from where the player is looking.\n\tArguments: {.mdl name}
+props_break_max_pieces	var	-1	4			Maximum prop breakable piece count (-1 = model default)
+props_break_max_pieces_perframe	var	-1	8196			Maximum prop breakable piece count per frame (-1 = model default)
+quit	cmd		0			Exit the engine.
+r_ambientboost	var	1	128			Set to boost ambient term if it is totally swamped by local lights
+r_ambientfactor	var	5	128			Boost ambient cube by no more than this factor
+r_ambientfraction	var	0.1	16384			Fraction of direct lighting that ambient cube must be below to trigger boosting
+r_ambientlightingonly	var	0	16384			Set this to 1 to light models with only ambient lighting (and no static lighting).
+r_ambientmin	var	0.3	128			Threshold above which ambient cube will not boost (i.e. it's already sufficiently bright
+r_aspectratio	var	0	16384			
+r_avglight	var	1	16384			
+r_avglightmap	var	0	16384			
+r_bloomtintb	var	0.11	0			
+r_bloomtintexponent	var	2.2	0			
+r_bloomtintg	var	0.59	0			
+r_bloomtintr	var	0.3	0			
+r_cleardecals	cmd		1342177280			Usage r_cleardecals <permanent>.
+r_ClipAreaFrustums	var	1	16384			
+r_ClipAreaPortals	var	1	16384			
+r_colorstaticprops	var	0	16384			
+r_debugrandomstaticlighting	var	0	16384			Set to 1 to randomize static lighting for debugging.  Must restart for change to take affect.
+r_decal_cover_count	var	4	0			
+r_decal_overlap_area	var	0.4	0			
+r_decal_overlap_count	var	3	0			
+r_decals	var	2048	0			Maximum amount of decals to display. (Map reload required)
+r_decalstaticprops	var	1	0			Decal static props test
+r_DispBuildable	var	0	16384			
+r_DispDrawAxes	var	0	0			
+r_DispWalkable	var	0	16384			
+r_drawbatchdecals	var	1	0			Render decals batched.
+r_DrawBeams	var	1	16384			0=Off, 1=Normal, 2=Wireframe
+r_drawbrushmodels	var	1	16384			Render brush models. 0=Off, 1=Normal, 2=Wireframe
+r_drawclipbrushes	var	0	16384			Draw clip brushes (red=NPC+player, pink=player, purple=NPC)
+r_drawdecals	var	1	16384			Render decals.
+r_DrawDisp	var	1	16384			Toggles rendering of displacment maps
+r_drawentities	var	1	16384			
+r_drawfuncdetail	var	1	16384			Render func_detail
+r_drawleaf	var	-1	16384			Draw the specified leaf.
+r_drawlightcache	var	0	16384			0: off\n1: draw light cache entries\n2: draw rays\n
+r_drawlightinfo	var	0	16384			
+r_drawlights	var	0	16384			
+r_drawmodeldecals	var	1	0			
+r_DrawModelLightOrigin	var	0	16384			Draw model light origin for debugging. Entities can overwrite this and it will be reflected in the visualization.
+r_drawmodelstatsoverlay	var	0	16384			
+r_drawmodelstatsoverlaydistance	var	500	16384			
+r_drawmodelstatsoverlaymax	var	1.5	128			time in milliseconds beyond which a model overlay is fully red in r_drawmodelstatsoverlay 2
+r_drawmodelstatsoverlaymin	var	0.1	128			time in milliseconds that a model must take to render before showing an overlay in r_drawmodelstatsoverlay 2
+r_DrawPortals	var	0	16384			
+r_drawskybox	var	1	16384			
+r_DrawSpecificStaticProp	var	-1	0			
+r_drawstaticprops	var	1	16384			0=Off, 1=Normal, 2=Wireframe
+r_drawtranslucentworld	var	1	16384			
+r_drawworld	var	1	16384			Render the world.
+r_dscale_basefov	var	90	16384			
+r_dscale_fardist	var	2000	16384			
+r_dscale_farscale	var	4	16384			
+r_dscale_neardist	var	100	16384			
+r_dscale_nearscale	var	1	16384			
+r_dynamic	var	1	0			
+r_dynamiclighting	var	1	16384			
+r_eyeglintlodpixels	var	20.0	16384			The number of pixels wide an eyeball has to be before rendering an eyeglint.  Is a floating point value.
+r_eyemove	var	1	0			
+r_eyes	var	1	0			
+r_eyeshift_x	var	0	0			
+r_eyeshift_y	var	0	0			
+r_eyeshift_z	var	0	0			
+r_eyesize	var	0	0			
+r_fastzreject	var	0	0			Activate/deactivates a fast z-setting algorithm to take advantage of hardware with fast z reject. Use -1 to default to hardware settings
+r_flashlightclip	var	0	16384			
+r_flashlightculldepth	var	1	0			
+r_flashlightdepthtexture	var	1	0			
+r_flashlightdrawclip	var	0	16384			
+r_flashlightdrawdepth	var	0	0			
+r_flashlightdrawfrustumbbox	var	0	0			
+r_flashlightdrawsweptbbox	var	0	0			
+r_flashlightnodraw	var	0	0			
+r_flashlightrender	var	1	0			
+r_flashlightrendermodels	var	1	0			
+r_flashlightrenderworld	var	1	0			
+r_flashlightupdatedepth	var	1	0			
+r_flex	var	1	0			
+r_flushlod	cmd		0			Flush and reload LODs.
+r_frustumcullworld	var	1	0			
+r_glint_alwaysdraw	var	0	0			
+r_glint_procedural	var	0	0			
+r_hunkalloclightmaps	var	0	0			
+r_hwmorph	var	1	16384			
+r_itemblinkmax	var	.3	16384			
+r_itemblinkrate	var	4.5	16384			
+r_JeepFOV	var	0	24580			
+r_lightaverage	var	1	0			Activates/deactivate light averaging
+r_lightcache_numambientsamples	var	162	16384	1.000000	162.000000	number of random directions to fire rays when computing ambient lighting
+r_lightcache_zbuffercache	var	0	0			
+r_lightcachecenter	var	1	16384			
+r_lightcachemodel	var	-1	16384			
+r_lightinterp	var	5	16384			Controls the speed of light interpolation, 0 turns off interpolation
+r_lightmap	var	-1	16384			
+r_lightstyle	var	-1	16384			
+r_lightwarpidentity	var	0	16384			
+r_lockpvs	var	0	16384			Lock the PVS so you can fly around and inspect what is being drawn.
+r_lod	var	-1	0			Force all entities/models to use given level of detail (LOD). -1 means use distance based LOD.
+r_maxmodeldecal	var	50	0			
+r_maxnewsamples	var	6	0			
+r_maxsampledist	var	128	0			
+r_minnewsamples	var	3	0			
+r_modelwireframedecal	var	0	16384			
+r_nohw	var	0	16384			
+r_nosw	var	0	16384			
+r_novis	var	0	16384			Turn off the PVS.
+r_occludeemaxarea	var	0	0			Prevents occlusion testing for entities that take up more than X% of the screen. 0 means use whatever the level said to use.
+r_occluderminarea	var	0	0			Prevents this occluder from being used if it takes up less than X% of the screen. 0 means use whatever the level said to use.
+r_occludermincount	var	0	0			At least this many occluders will be used, no matter how big they are.
+r_occlusion	var	1	0			Activate/deactivate the occlusion system.
+r_occlusionspew	var	0	16384			Activate/deactivates spew about what the occlusion system is doing.
+r_oldlightselection	var	0	16384			Set this to revert to HL2's method of selecting lights
+r_overlayfadeenable	var	0	0			
+r_overlayfademax	var	2000	0			
+r_overlayfademin	var	1750	0			
+r_overlaywireframe	var	0	16384			
+r_partition_level	var	-1	16384			Displays a particular level of the spatial partition system. Use -1 to disable it.
+r_portalscloseall	var	0	16384			
+r_portalsopenall	var	0	16384			Open all portals
+r_printdecalinfo	cmd		0			
+r_proplightingfromdisk	var	1	0			0=Off, 1=On, 2=Show Errors
+r_proplightingpooling	var	-1.0	16384			0 - off, 1 - static prop color meshes are allocated from a single shared vertex buffer (on hardware that supports stream offset)
+r_radiosity	var	4	0			0: no radiosity\n1: radiosity with ambient cube (6 samples)\n2: radiosity with 162 samples\n3: 162 samples for static props, 6 samples for everything else\n4: compute ambient from map leafs. For static props, do same as setting 3.
+r_randomflex	var	0	16384			
+r_renderoverlaybatch	var	1	0			Enable of disable overlay batch rendering.
+r_renderoverlayfragment	var	1	0			
+r_rimlight	var	1	16384			
+r_rootlod	var	0	128			The model detail setting. Lower values = higher model detail.
+r_shadow_allowbelow	var	0	0			Allow r_shadowfromworldlights to alter shadow angles from light sources below entity's position.
+r_shadow_allowdynamic	var	0	0			Allow r_shadowfromworldlights to alter shadow angles from dynamic light sources as well.
+r_shadowids	var	0	16384			
+r_shadowrendertotexture	var	0	0			
+r_shadows	var	1	0			
+r_shadows_gamecontrol	var	-1	16384			
+r_shadowwireframe	var	0	16384			
+r_showenvcubemap	var	0	16384			
+r_ShowViewerArea	var	0	0			
+r_showz_power	var	1.0	16384			
+r_skin	var	0	16384			
+r_snapportal	var	-1	0			
+r_spray_lifetime	var	2	0			Number of rounds player sprays are visible
+r_sse2	cmd		0			Enable/disable SSE2 code
+r_staticprop_lod	var	-1	0			
+r_staticpropinfo	var	0	16384			
+r_studio_stats	var	0	16384			
+r_teeth	var	1	0			
+r_unloadlightmaps	var	0	16384			
+r_vehicleBrakeRate	var	1.5	16388			
+r_VehicleViewDampen	var	0	24836			
+r_visambient	var	0	0			Draw leaf ambient lighting samples.  Needs mat_leafvis 1 to work
+r_visocclusion	var	0	16384			Activate/deactivate wireframe rendering of what the occlusion system is doing.
+r_visualizelighttraces	var	0	16384			
+r_visualizelighttracesshowfulltrace	var	0	16384			
+r_visualizetraces	var	0	16384			Visualize active ray and hull traces. Set to 2 to also visualize hull trace sizes.
+r_waterforceexpensive	var	0	128			
+r_waterforcereflectentities	var	0	0			
+r_worldlightmin	var	0.0002	0			
+r_worldlights	var	4	0			number of world lights to use per vertex
+rate	var	1048576	512			Max bytes/sec the host can receive data
+rcon	cmd		0			Issue an rcon command.
+rcon_address	var		131072			Address of remote server if sending unconnected rcon commands (format x.x.x.x:p) 
+rcon_password	var		131072			remote console password.
+record	cmd		0			Record a demo.
+reload	cmd		0			Reload the most recent saved game (add setpos to jump to current view position on reload).
+reload_materials	var	0	0			
+removeid	cmd		0			Remove a user ID from the ban list.
+removeip	cmd		0			Remove an IP address from the ban list.
+report_entities	cmd		4			Lists all entities
+report_simthinklist	cmd		4			Lists all simulating/thinking entities
+report_soundpatch	cmd		4			reports sound patch count
+report_touchlinks	cmd		4			Lists all touchlinks
+restart	cmd		0			Restart the game on the same level (add setpos to jump to current view position on restart).
+retry	cmd		1342177280			Retry connection to last server.
+room_type	var	0	65536			
+rr_debug_qa	var	0	4			Set to 1 to see debug related to the Question & Answer system used to create conversations between allied NPCs.
+rr_debugresponses	var	0	4			Show verbose matching output (1 for simple, 2 for rule scoring). If set to 3, it will only show response success/failure for npc_selected NPCs.
+rr_debugrule	var		4			If set to the name of the rule, that rule's score will be shown whenever a concept is passed into the response rules system.
+rr_dumpresponses	var	0	4			Dump all response_rules.txt and rules (requires restart)
+rr_reloadresponsesystems	cmd		4			Reload all response system scripts.
+save	cmd		0			Saves current game.
+save_async	var	1	0			
+save_asyncdelay	var	0	0			For testing, adds this many milliseconds of delay to the save operation.
+save_console	var	0	0			Autosave on the PC behaves like it does on the consoles.
+save_disable	var	0	0			
+save_history_count	var	1	0			Keep this many old copies in history of autosaves and quicksaves.
+save_huddelayframes	var	1	0			Number of frames to defer for drawing the Saving message.
+save_noxsave	var	0	0			
+save_screenshot	var	1	0			0 = none, 1 = non-autosave, 2 = always
+save_spew	var	0	0			
+say	cmd		4			Display player message
+say_team	cmd		4			Display player message to team
+sbox_bonemanip_misc	var	0	134226304			If enabled then manipulating the bones of other entities will be allowed
+sbox_bonemanip_npc	var	1	134226304			If enabled then manipulating NPC bones will be allowed
+sbox_bonemanip_player	var	0	134226304			If enabled then manipulating Player bones will be allowed
+sbox_godmode	var	0	134218112			If enabled, all players will be invincible
+sbox_maxballoons	var	100	134226304			Maximum balloons a single player can create
+sbox_maxbuttons	var	50	134226304			Maximum buttons a single player can create
+sbox_maxcameras	var	10	134226304			Maximum cameras a single player can create
+sbox_maxconstraints	var	2000	134226304			Maximum non rope-based constraints a single player can create
+sbox_maxdynamite	var	10	134226304			Maximum dynamites a single player can create
+sbox_maxeffects	var	200	134226304			Maximum effect props a single player can create
+sbox_maxemitters	var	20	134226304			Maximum emitters a single player can create
+sbox_maxhoverballs	var	50	134226304			Maximum hoverballs a single player can create
+sbox_maxlamps	var	3	134226304			Maximum lamps a single player can create
+sbox_maxlights	var	5	134226304			Maximum lights a single player can create
+sbox_maxnpcs	var	10	134226304			Maximum NPCs a single player can create
+sbox_maxprops	var	200	134226304			Maximum props a single player can create
+sbox_maxragdolls	var	10	134226304			Maximum ragdolls a single player can create
+sbox_maxropeconstraints	var	1000	134226304			Maximum rope-based constraints a single player can create
+sbox_maxsents	var	100	134226304			Maximum entities a single player can create
+sbox_maxthrusters	var	50	134226304			Maximum thrusters a single player can create
+sbox_maxvehicles	var	4	134226304			Maximum vehicles a single player can create
+sbox_maxwheels	var	50	134226304			Maximum wheels a single player can create
+sbox_noclip	var	1	134226304			If enabled, players will be able to use noclip
+sbox_persist	var		134218112			If not empty, enables 'Make Persistent' option when you right click on props while holding C, allowing you to save them across sessions. Changing this convar will save existing persistent props, cleanup the whole map and load props from given file.
+sbox_playershurtplayers	var	1	134218112			If enabled, players will be able to hurt each other
+sbox_weapons	var	1	134218112			If enabled, each player will receive default Half-Life 2 weapons on each spawn
+sc_joystick_map	var	1	128			How to map the analog joystick deadzone and extents 0 = Scaled Cross, 1 = Concentric Mapping to Square.
+scene_async_prefetch_spew	var	0	16388			Display async .ani file loading info.
+scene_clamplookat	var	1	4			Clamp head turns to a max of 20 degrees per think.
+scene_clientflex	var	1	8196			Do client side flex animation.
+scene_flatturn	var	1	4			
+scene_flush	cmd		16388			Flush all .vcds from the cache and reload from disk.
+scene_forcecombined	var	0	4			When playing back, force use of combined .wav files even in english.
+scene_maxcaptionradius	var	1200	4			Only show closed captions if recipient is within this many units of speaking actor (0==disabled).
+scene_print	var	0	8196			When playing back a scene, print timing and event info to console.
+scene_showfaceto	var	0	16388			When playing back, show the directions of faceto events.
+scene_showlook	var	0	16388			When playing back, show the directions of look events.
+scene_showmoveto	var	0	16388			When moving, show the end location.
+scene_showunlock	var	0	16388			Show when a vcd is playing but normal AI is running.
+screenshot	cmd		1073741824			Take a screenshot.
+sensor_debugragdoll	var	0	134283524			
+sensor_stretchragdoll	var	0	134283524			
+server_game_time	cmd		4			Gives the game time in seconds (server's curtime)
+servercfgfile	var	server.cfg	4			
+setang	cmd		16388			Snap player eyes to specified pitch yaw <roll:optional> (must have sv_cheats).
+setang_exact	cmd		16388			Snap player eyes and orientation to specified pitch yaw <roll:optional> (must have sv_cheats).
+setinfo	cmd		1073741824			Adds a new user info value
+setpause	cmd		0			Set the pause state of the server.
+setpos	cmd		16388			Move player to specified origin (must have sv_cheats).
+setpos_exact	cmd		16388			Move player to an exact specified origin (must have sv_cheats).
+shake	cmd		16388			Shake the screen.
++showbudget	cmd		0			
+-showbudget	cmd		0			
+showbudget_texture	var	0	16384			Enable the texture budget panel.
++showbudget_texture	cmd		16384			
+-showbudget_texture	cmd		16384			
++showbudget_texture_global	cmd		16384			
+-showbudget_texture_global	cmd		16384			
+showbudget_texture_global_sum	var	0	0			
+showconsole	cmd		0			Show the console.
+showsniperdist	var	0	4			
+showsniperlines	var	0	4			
+showtriggers	var	0	16388			Shows trigger brushes
+showtriggers_toggle	cmd		16388			Toggle show triggers
++showvprof	cmd		0			
+-showvprof	cmd		0			
+singlestep	var	0	16384			Run engine in single step mode ( set next to 1 to advance a frame )
+sk_advisor_health	var	0	4			
+sk_agrunt_dmg_punch	var	20	4			
+sk_agrunt_health	var	90	4			
+sk_airboat_drain_rate	var	10	4			
+sk_airboat_max_ammo	var	100	4			
+sk_airboat_recharge_rate	var	15	4			
+sk_allow_autoaim	var	1	8196			
+sk_ally_regen_time	var	0.3003	4	0.010000		Time taken for an ally to regenerate a point of health.
+sk_ammo_qty_scale1	var	1.20	8196			
+sk_ammo_qty_scale2	var	1.00	8196			
+sk_ammo_qty_scale3	var	0.60	8196			
+sk_antlion_air_attack_dmg	var	0	4			
+sk_antlion_health	var	0	4			
+sk_antlion_jump_damage	var	0	4			
+sk_antlion_swipe_damage	var	0	4			
+sk_antlion_worker_burst_damage	var	50	4			How much damage is inflicted by an antlion worker's death explosion.
+sk_antlion_worker_burst_radius	var	160	4			Effect radius of an antlion worker's death explosion.
+sk_antlion_worker_health	var	60	4			Hitpoints of an antlion worker. If 0, will use base antlion hitpoints.
+sk_antlion_worker_spit_grenade_dmg	var	20	4			Total damage done by an individual antlion worker loogie.
+sk_antlion_worker_spit_grenade_poison_ratio	var	0.3	4			Percentage of an antlion worker's spit damage done as poison (which regenerates)
+sk_antlion_worker_spit_grenade_radius	var	40	4			Radius of effect for an antlion worker spit grenade.
+sk_antlion_worker_spit_speed	var	600	4			Speed at which an antlion spit grenade travels.
+sk_antlionguard_dmg_charge	var	0	4			
+sk_antlionguard_dmg_shove	var	0	4			
+sk_antlionguard_health	var	0	4			
+sk_apache_health	var	250	4			
+sk_apc_health	var	750	4			
+sk_apc_missile_damage	var	15	4			
+sk_auto_reload_time	var	3	8196			Delay in seconds after which a stowed away weapon is automatically reloaded. Requires gmod_suit set to 1. Set to 0 to disable.
+sk_autoaim_mode	var	1	8324			
+sk_autoaim_scale1	var	1.0	8196			
+sk_autoaim_scale2	var	1.0	8196			
+sk_barnacle_health	var	0	4			
+sk_barney_health	var	0	4			
+sk_battery	var	0	4			
+sk_bigmomma_dmg_blast	var	120	4			
+sk_bigmomma_dmg_slash	var	60	4			
+sk_bigmomma_health_factor	var	1.5	4			
+sk_bigmomma_radius_blast	var	250	4			
+sk_bullseye_health	var	0	4			
+sk_bullsquid_dmg_bite	var	25	4			
+sk_bullsquid_dmg_spit	var	10	4			
+sk_bullsquid_dmg_whip	var	35	4			
+sk_bullsquid_health	var	40	4			
+sk_citizen_giveammo_player_delay	var	10	4			
+sk_citizen_heal_ally	var	30	4			
+sk_citizen_heal_ally_delay	var	20	4			
+sk_citizen_heal_ally_min_pct	var	0.90	4			
+sk_citizen_heal_player	var	25	4			
+sk_citizen_heal_player_delay	var	25	4			
+sk_citizen_heal_player_min_forced	var	10.0	4			
+sk_citizen_heal_player_min_pct	var	0.60	4			
+sk_citizen_heal_toss_player_delay	var	26	4			how long between throwing healthkits
+sk_citizen_health	var	0	4			
+sk_citizen_player_stare_dist	var	72	4			
+sk_citizen_player_stare_time	var	1.0	4			
+sk_citizen_stare_heal_time	var	5	4			
+sk_combine_ball_search_radius	var	512	8196			
+sk_combine_guard_health	var	0	4			
+sk_combine_guard_kick	var	0	4			
+sk_combine_s_health	var	0	4			
+sk_combine_s_kick	var	0	4			
+sk_combineball_guidefactor	var	0.5	8196			
+sk_combineball_seek_angle	var	15.0	8196			
+sk_combineball_seek_kill	var	0	8196			
+sk_controller_dmgball	var	3	4			
+sk_controller_dmgzap	var	15	4			
+sk_controller_health	var	60	4			
+sk_controller_speedball	var	650	4			
+sk_crow_health	var	1	4			
+sk_crow_melee_dmg	var	0	4			
+sk_crowbar_lead_time	var	0.9	4			
+sk_dmg_homer_grenade	var	0	4			
+sk_dmg_inflict_scale1	var	1.50	8196			
+sk_dmg_inflict_scale2	var	1.00	8196			
+sk_dmg_inflict_scale3	var	0.75	8196			
+sk_dmg_pathfollower_grenade	var	0	4			
+sk_dmg_sniper_penetrate_npc	var	10	8196			
+sk_dmg_sniper_penetrate_plr	var	10	8196			
+sk_dmg_take_scale1	var	0.50	8196			
+sk_dmg_take_scale2	var	1.00	8196			
+sk_dmg_take_scale3	var	1.50	8196			
+sk_dropship_container_health	var	750	4			
+sk_dynamic_resupply_modifier	var	1.0	4			
+sk_env_headcrabcanister_shake_amplitude	var	50	4			
+sk_env_headcrabcanister_shake_radius	var	1024	4			
+sk_env_headcrabcanister_shake_radius_vehicle	var	2500	4			
+sk_fraggrenade_radius	var	0	4			
+sk_gargantua_dmg_fire	var	3	4			
+sk_gargantua_dmg_slash	var	10	4			
+sk_gargantua_dmg_stomp	var	50	4			
+sk_gargantua_health	var	800	4			
+sk_grubnugget_enabled	var	1	4			
+sk_grubnugget_health_large	var	6	4			
+sk_grubnugget_health_medium	var	4	4			
+sk_grubnugget_health_small	var	1	4			
+sk_gunship_burst_dist	var	768	4			
+sk_gunship_burst_min	var	800	4			
+sk_gunship_burst_size	var	15	4			
+sk_gunship_health_increments	var	0	4			
+sk_hassassin_health	var	50	4			
+sk_headcrab_dmg_bite	var	10	4			
+sk_headcrab_fast_health	var	0	4			
+sk_headcrab_health	var	0	4			
+sk_headcrab_melee_dmg	var	0	4			
+sk_headcrab_poison_health	var	0	4			
+sk_headcrab_poison_npc_damage	var	0	4			
+sk_healthcharger	var	0	4			
+sk_healthkit	var	0	4			
+sk_healthvial	var	0	4			
+sk_helicopter_burstcount	var	12	4			How many shot bursts to fire after charging up. The bigger the number, the longer the firing is
+sk_helicopter_drone_speed	var	450.0	4			How fast does the zapper drone move?
+sk_helicopter_firingcone	var	20.0	4			The angle in degrees of the cone in which the shots will be fired
+sk_helicopter_grenade_puntscale	var	1.5	4			When physpunting a chopper's grenade, scale its velocity by this much.
+sk_helicopter_grenadedamage	var	25.0	4			The amount of damage the helicopter grenade deals.
+sk_helicopter_grenadeforce	var	55000.0	4			The physics force that the helicopter grenade exerts.
+sk_helicopter_grenaderadius	var	275.0	4			The damage radius of the helicopter grenade.
+sk_helicopter_health	var	5600	4			
+sk_helicopter_num_bombs1	var	3	4			
+sk_helicopter_num_bombs2	var	5	4			
+sk_helicopter_num_bombs3	var	5	4			
+sk_helicopter_roundsperburst	var	5	4			How many shots to fire in a single burst
+sk_hgrunt_gspeed	var	600	4			
+sk_hgrunt_health	var	50	4			
+sk_hgrunt_kick	var	10	4			
+sk_hgrunt_pellets	var	5	4			
+sk_hl1barnacle_health	var	25	4			
+sk_hl1barney_health	var	35	4			
+sk_hl1headcrab_health	var	20	4			
+sk_hl1ichthyosaur_health	var	200	4			
+sk_hl1zombie_dmg_both_slash	var	40	4			
+sk_hl1zombie_dmg_one_slash	var	20	4			
+sk_hl1zombie_health	var	50	4			
+sk_homer_grenade_radius	var	0	4			
+sk_houndeye_dmg_blast	var	15	4			
+sk_houndeye_health	var	20	4			
+sk_hunter_buckshot_damage_scale	var	0.5	4			
+sk_hunter_bullet_damage_scale	var	0.6	4			
+sk_hunter_charge_damage_scale	var	2.0	4			
+sk_hunter_citizen_damage_scale	var	0.3	4			
+sk_hunter_dmg_charge	var	20	4			
+sk_hunter_dmg_flechette	var	4.0	4			
+sk_hunter_dmg_from_striderbuster	var	150	4			
+sk_hunter_dmg_one_slash	var	20	4			
+sk_hunter_flechette_explode_dmg	var	12.0	4			
+sk_hunter_flechette_explode_radius	var	128.0	4			
+sk_hunter_health	var	210	4			
+sk_hunter_vehicle_damage_scale	var	2.2	4			
+sk_ichthyosaur_health	var	0	4			
+sk_ichthyosaur_melee_dmg	var	0	4			
+sk_ichthyosaur_shake	var	35	4			
+sk_islave_dmg_claw	var	8	4			
+sk_islave_dmg_clawrake	var	25	4			
+sk_islave_dmg_zap	var	10	4			
+sk_islave_health	var	30	4			
+sk_jeep_gauss_damage	var	15	4			
+sk_leech_dmg_bite	var	2	4			
+sk_leech_health	var	2	4			
+sk_manhack_health	var	0	4			
+sk_manhack_melee_dmg	var	0	4			
+sk_manhack_v2	var	1	4			
+sk_max_357	var	0	8196			
+sk_max_357_bullet	var	36	8196			
+sk_max_9mm_bullet	var	250	8196			
+sk_max_alyxgun	var	0	8196			
+sk_max_ar2	var	0	8196			
+sk_max_ar2_altfire	var	0	8196			
+sk_max_buckshot	var	0	8196			
+sk_max_crossbow	var	0	8196			
+sk_max_gauss_round	var	0	8196			
+sk_max_grenade	var	0	8196			
+sk_max_hl1buckshot	var	125	8196			
+sk_max_hl1grenade	var	10	8196			
+sk_max_hl1satchel	var	5	8196			
+sk_max_hl1tripmine	var	5	8196			
+sk_max_hornet	var	8	8196			
+sk_max_mp5_grenade	var	10	8196			
+sk_max_pistol	var	0	8196			
+sk_max_rpg_rocket	var	5	8196			
+sk_max_rpg_round	var	0	8196			
+sk_max_smg1	var	0	8196			
+sk_max_smg1_grenade	var	0	8196			
+sk_max_snark	var	15	8196			
+sk_max_sniper_round	var	0	8196			
+sk_max_uranium	var	100	8196			
+sk_max_xbow_bolt	var	50	8196			
+sk_metropolice_health	var	0	4			
+sk_metropolice_simple_health	var	26	4			
+sk_metropolice_stitch_along_hitcount	var	2	4			
+sk_metropolice_stitch_at_hitcount	var	1	4			
+sk_metropolice_stitch_behind_hitcount	var	3	4			
+sk_metropolice_stitch_distance	var	1000	4			
+sk_metropolice_stitch_reaction	var	1.0	4			
+sk_metropolice_stitch_tight_hitcount	var	2	4			
+sk_miniturret_health	var	40	4			
+sk_mp5_grenade_radius	var	100	8196			
+sk_nihilanth_health	var	800	4			
+sk_nihilanth_zap	var	30	4			
+sk_npc_arm	var	1	4			
+sk_npc_chest	var	1	4			
+sk_npc_dmg_12mm_bullet	var	10	8196			
+sk_npc_dmg_357	var	0	8196			
+sk_npc_dmg_9mm_bullet	var	5	8196			
+sk_npc_dmg_9mmAR_bullet	var	4	8196			
+sk_npc_dmg_airboat	var	10	8196			
+sk_npc_dmg_alyxgun	var	0	8196			
+sk_npc_dmg_ar2	var	0	8196			
+sk_npc_dmg_buckshot	var	0	8196			
+sk_npc_dmg_combineball	var	15	8196			
+sk_npc_dmg_crossbow	var	0	8196			
+sk_npc_dmg_crowbar	var	0	4			
+sk_npc_dmg_dropship	var	5	4			Dropship container cannon damage.
+sk_npc_dmg_fraggrenade	var	0	4			
+sk_npc_dmg_grenade	var	0	8196			
+sk_npc_dmg_gunship	var	5	8196			
+sk_npc_dmg_gunship_to_plr	var	5	8196			
+sk_npc_dmg_helicopter	var	6	4			Damage helicopter shots deal to everything but the player
+sk_npc_dmg_helicopter_to_plr	var	3	4			Damage helicopter shots deal to the player
+sk_npc_dmg_hornet	var	5	8196			
+sk_npc_dmg_pistol	var	0	8196			
+sk_npc_dmg_rpg_round	var	0	8196			
+sk_npc_dmg_satchel	var	0	4			
+sk_npc_dmg_smg1	var	0	8196			
+sk_npc_dmg_smg1_grenade	var	0	8196			
+sk_npc_dmg_sniper_round	var	0	8196			
+sk_npc_dmg_stunstick	var	0	4			
+sk_npc_dmg_tripmine	var	0	4			
+sk_npc_head	var	2	4			
+sk_npc_leg	var	1	4			
+sk_npc_stomach	var	1	4			
+sk_pathfollower_grenade_radius	var	0	4			
+sk_player_arm	var	1	4			
+sk_player_chest	var	1	4			
+sk_player_head	var	2	4			
+sk_player_leg	var	1	4			
+sk_player_stomach	var	1	4			
+sk_plr_dmg_357	var	0	8196			
+sk_plr_dmg_357_bullet	var	40	8196			
+sk_plr_dmg_9mm_bullet	var	8	8196			
+sk_plr_dmg_airboat	var	10	8196			
+sk_plr_dmg_alyxgun	var	0	8196			
+sk_plr_dmg_ar2	var	0	8196			
+sk_plr_dmg_buckshot	var	0	8196			
+sk_plr_dmg_crossbow	var	0	8196			
+sk_plr_dmg_crowbar	var	0	4			
+sk_plr_dmg_egon_narrow	var	6	8196			
+sk_plr_dmg_egon_wide	var	14	8196			
+sk_plr_dmg_fraggrenade	var	0	4			
+sk_plr_dmg_gauss	var	20	8196			
+sk_plr_dmg_grenade	var	0	8196			
+sk_plr_dmg_hl1buckshot	var	5	8196			
+sk_plr_dmg_hl1crowbar	var	10	8196			
+sk_plr_dmg_hl1grenade	var	100	8196			
+sk_plr_dmg_hl1satchel	var	150	8196			
+sk_plr_dmg_hl1tripmine	var	150	8196			
+sk_plr_dmg_hornet	var	7	8196			
+sk_plr_dmg_mp5_grenade	var	100	8196			
+sk_plr_dmg_pistol	var	0	8196			
+sk_plr_dmg_rpg	var	100	8196			
+sk_plr_dmg_rpg_round	var	0	8196			
+sk_plr_dmg_satchel	var	0	4			
+sk_plr_dmg_smg1	var	0	8196			
+sk_plr_dmg_smg1_grenade	var	0	8196			
+sk_plr_dmg_sniper_round	var	0	8196			
+sk_plr_dmg_stunstick	var	0	4			
+sk_plr_dmg_tripmine	var	0	4			
+sk_plr_dmg_xbow_bolt_npc	var	50	8196			
+sk_plr_dmg_xbow_bolt_plr	var	10	8196			
+sk_plr_grenade_drop_time	var	30	8196			
+sk_plr_health_drop_time	var	30	8196			
+sk_plr_num_shotgun_pellets	var	7	8196			
+sk_rollermine_shock	var	0	4			
+sk_rollermine_stun_delay	var	1	4			
+sk_rollermine_vehicle_intercept	var	1	4			
+sk_satchel_radius	var	0	4			
+sk_scanner_dmg_dive	var	0	4			
+sk_scanner_health	var	0	4			
+sk_scientist_heal	var	25	4			
+sk_scientist_health	var	20	4			
+sk_sentry_health	var	40	4			
+sk_smg1_grenade_radius	var	0	4			
+sk_snark_dmg_bite	var	10	4			
+sk_snark_dmg_pop	var	5	4			
+sk_snark_health	var	2	4			
+sk_stalker_health	var	0	4			
+sk_stalker_melee_dmg	var	0	4			
+sk_strider_health	var	350	4			
+sk_strider_num_missiles1	var	5	4			
+sk_strider_num_missiles2	var	7	4			
+sk_strider_num_missiles3	var	7	4			
+sk_striderbuster_magnet_multiplier	var	2.25	4			
+sk_suitcharger	var	0	4			
+sk_suitcharger_citadel	var	0	4			
+sk_suitcharger_citadel_maxarmor	var	0	4			
+sk_tripmine_radius	var	0	4			
+sk_turret_health	var	50	4			
+sk_vortigaunt_armor_charge	var	30	4			
+sk_vortigaunt_armor_charge_per_token	var	5	4			
+sk_vortigaunt_dmg_claw	var	0	4			
+sk_vortigaunt_dmg_rake	var	0	4			
+sk_vortigaunt_dmg_zap	var	0	4			
+sk_vortigaunt_health	var	0	4			
+sk_vortigaunt_vital_antlion_worker_dmg	var	0.2	4			Vital-ally vortigaunts scale damage taken from antlion workers by this amount.
+sk_vortigaunt_zap_range	var	100	4			Range of vortigaunt's ranged attack (feet)
+sk_weapon_ar2_alt_fire_duration	var	4	4			
+sk_weapon_ar2_alt_fire_mass	var	150	4			
+sk_weapon_ar2_alt_fire_radius	var	10	4			
+sk_zombie_dmg_both_slash	var	0	4			
+sk_zombie_dmg_one_slash	var	0	4			
+sk_zombie_health	var	0	4			
+sk_zombie_poison_dmg_spit	var	0	4			
+sk_zombie_poison_health	var	0	4			
+sk_zombie_soldier_health	var	0	4			
+skill	var	2	128	1.000000	3.000000	Controls the Half-Life campaign & content difficulty. 1 - easy, 2 - normal, 3 - hard
+smoke_trail	var	1	4			
+smoothstairs	var	1	8196			Smooth player eye z coordinate when traversing stairs.
+snd_async_flush	cmd		0			Flush all unlocked async audio data
+snd_async_fullyasync	var	0	0			All playback is fully async (sound doesn't play until data arrives).
+snd_async_minsize	var	262144	0			
+snd_async_showmem	cmd		0			Show async memory stats
+snd_async_spew_blocking	var	0	0			Spew message to console any time async sound loading blocks on file i/o.
+snd_async_stream_spew	var	0	0			Spew streaming info ( 0=Off, 1=streams, 2=buffers
+snd_buildcache	cmd		0			<directory or VPK filename>  Rebulds sound cache for a given search path.\n
+snd_cull_duplicates	var	0	0			If nonzero, aggressively cull duplicate sounds during mixing. The number specifies the number of duplicates allowed to be played.
+snd_defer_trace	var	1	0			
+snd_delay_sound_shift	var	0.01	0			
+snd_disable_mixer_duck	var	0	0			
+snd_duckerattacktime	var	0.5	128			
+snd_duckerreleasetime	var	2.5	128			
+snd_duckerthreshold	var	0.15	128			
+snd_ducktovolume	var	0.55	128			
+snd_dumpclientsounds	cmd		0			Dump sounds to VXConsole
+snd_fixed_rate	var	0	0			
+snd_foliage_db_loss	var	4	16384			
+snd_gain	var	1	16384			
+snd_gain_max	var	1	16384			
+snd_gain_min	var	0.01	16384			
+snd_legacy_surround	var	0	128			
+snd_lockpartial	var	1	0			
+snd_mixahead	var	0.1	128			
+snd_musicvolume	var	1.0	128	0.000000	1.000000	Music volume
+snd_mute_losefocus	var	1	128			
+snd_noextraupdate	var	0	0			
+snd_obscured_gain_dB	var	-2.70	16384			
+snd_pitchquality	var	1	128			
+snd_profile	var	0	65536			
+snd_refdb	var	60	16384			
+snd_refdist	var	36	16384			
+snd_restart	cmd		0			Restart sound system.
+snd_show	var	0	16384			Show sounds info
+snd_showclassname	var	0	0			
+snd_showmixer	var	0	0			
+snd_showstart	var	0	16384			
+snd_ShowThreadFrameTime	var	0	0			
+snd_soundmixer	var	Default_Mix	0			
+snd_spatialize_roundrobin	var	0	0			Lowend optimization: if nonzero, spatialize only a fraction of sound channels each frame. 1/2^x of channels will be spatialized per frame.
+snd_surround_speakers	var	-1	0			
+snd_visualize	var	0	16384			Show sounds location in world
+snd_vox_captiontrace	var	0	0			Shows sentence name for sentences which are set not to show captions.
+snd_vox_globaltimeout	var	300	0			
+snd_vox_sectimetout	var	300	0			
+snd_vox_seqtimetout	var	300	0			
+sndplaydelay	cmd		268435456			Usage:  sndplaydelay delay_in_sec (negative to skip ahead) soundname
+sniperspeak	var	0	4			
+sniperviewdist	var	35	4			
+soundfade	cmd		268435456			Fade client volume.
+soundinfo	cmd		0			Describe the current sound device.
+soundlist	cmd		0			List all known sounds.
+soundpatch_captionlength	var	2.0	8196			How long looping soundpatch captions should display for.
+soundscape_debug	var	0	16388			When on, draws lines to all env_soundscape entities. Green lines show the active soundscape, red lines show soundscapes that aren't in range, and white lines show soundscapes that are in range, but not the active soundscape.
+soundscape_flush	cmd		4			Flushes the server & client side soundscapes
+speak	cmd		0			Play a constructed sentence.
+spec_freeze_time	var	4.0	24580			Time spend frozen in observer freeze cam.
+spec_freeze_traveltime	var	0.4	24580	0.010000		Time taken to zoom in to frame a target in observer freeze cam.
+spew_consolelog_to_debugstring	var	0	0			Send console log to PLAT_DebugString()
+spike	cmd		16384			generates a fake spike
+star_memory	cmd		0			Dump memory stats
+startdemos	cmd		0			Play demos in demo sequence.
+startmovie	cmd		0			Start recording movie frames.
+startupmenu	cmd		0			Opens initial menu screen and loads the background bsp, but only if no other level is being loaded, and we're not in developer mode.
+stats	cmd		0			Prints server performance variables
+status	cmd		0			Display map and connection status.
+steam_controller_status	cmd		0			Spew report of steam controller status
+step_spline	var	0	4			
+stop	cmd		0			Finish recording demo.
+stopdemo	cmd		0			Stop playing back a demo.
+stopsound	cmd		0			
+strider_always_use_procedural_height	var	0	4			
+strider_ar2_altfire_dmg	var	25	4			
+strider_distributed_fire	var	1	4			
+strider_eyepositions	var	0	4			
+strider_free_knowledge	var	0.5	4			
+strider_free_pass_after_escorts_dead	var	2.5	4			
+strider_free_pass_cover_dist	var	120	4			
+strider_free_pass_duration	var	2	4			
+strider_free_pass_move_tolerance	var	320	4			
+strider_free_pass_refill_rate	var	0.5	4			
+strider_free_pass_start_time	var	3	4			
+strider_free_pass_tolerance_after_escorts_dead	var	600	4			
+strider_idle_test	var	0	4			
+strider_immolate	var	0	4			
+strider_missile_suppress_dist	var	240	4			
+strider_missile_suppress_time	var	3	4			
+strider_pct_height_no_crouch_move	var	90	4			
+strider_peek_eye_dist	var	1.75	4			
+strider_peek_eye_dist_z	var	4.0	4			
+strider_peek_time	var	0.75	4			
+strider_peek_time_after_damage	var	4.0	4			
+strider_show_cannonlos	var	0	4			
+strider_show_focus	var	0	4			
+strider_show_weapon_los_condition	var	0	4			
+strider_show_weapon_los_z	var	0	4			
+strider_test_height	var	0	4			
+striderbuster_allow_all_damage	var	0	4			If set to '1' the bomb will detonate on any damage taken.  Otherwise only the player may trigger it.
+striderbuster_autoaim_radius	var	64.0	4			
+striderbuster_debugseek	var	0	16388			
+striderbuster_die_detach	var	1	4			
+striderbuster_dive_force	var	-200	4			
+striderbuster_falloff_power	var	4	4			Order of the distance falloff. 1 = linear 2 = quadratic
+striderbuster_health	var	14	4			
+striderbuster_leg_stick_dist	var	80.0	4			If the buster hits a strider's leg, the max distance from the head at which it sticks anyway.
+striderbuster_magnetic_force_strider	var	750000.0	4			Intensity of magnade's attraction to a strider.
+striderbuster_shot_velocity	var	2500.0	4			Speed at which launch the bomb from the physcannon
+striderbuster_use_particle_flare	var	1	4			
+stringtabletotals	cmd		4			Size of all string tables
+studio_queue_mode	var	1	0			
+stuffcmds	cmd		0			Parses and stuffs command line + commands to command buffer.
+suitvolume	var	0.25	132			
+surfaceprop	cmd		16388			Reports the surface properties at the cursor
+sv_accelerate	var	10	8452			
+sv_airaccelerate	var	10	8452			
+sv_allow_color_correction	var	1	8192			Allow or disallow clients to use color correction on this server.
+sv_allow_voice_from_file	var	1	8192			Allow or disallow clients from using voice_inputfromfile on this server.
+sv_allowcslua	var	0	8580			Allow clients to run clientside addons. This will override any gamemode setting!
+sv_allowdownload	var	1	0			Allow clients to download files
+sv_allowupload	var	1	0			Allow clients to upload customizations files
+sv_alltalk	var	0	260			Players can hear all other players, no team restrictions
+sv_alternateticks	var	0	64			If set, server only simulates entities on even numbered ticks.\n
+sv_autoladderdismount	var	1	8196			Automatically dismount from ladders when you reach the end (don't have to +USE).
+sv_autosave	var	1	0			Set to 1 to autosave game on level transition. Does not affect autosave triggers.
+sv_cacheencodedents	var	1	0			If set to 1, does an optimization to prevent extra SendTable_Encode calls.
+sv_cheats	var	0	8448			Allow cheats on server
+sv_client_cmdrate_difference	var	20	8192			cl_cmdrate is moved to within sv_client_cmdrate_difference units of cl_updaterate before it is clamped between sv_mincmdrate and sv_maxcmdrate.
+sv_client_max_interp_ratio	var	5	8192			This can be used to limit the value of cl_interp_ratio for connected clients (only while they are connected). If sv_client_min_interp_ratio is -1, then this cvar has no effect.
+sv_client_min_interp_ratio	var	1	8192			This can be used to limit the value of cl_interp_ratio for connected clients (only while they are connected).\n              -1 = let clients set cl_interp_ratio to anything\n any other value = set minimum value for cl_interp_ratio
+sv_client_predict	var	-1	8192			This can be used to force the value of cl_predict for connected clients (only while they are connected).\n   -1 = let clients set cl_predict to anything\n    0 = force cl_predict to 0\n    1 = force cl_predict to 1
+sv_clockcorrection_msecs	var	60	4			The server tries to keep each player's m_nTickBase withing this many msecs of the server absolute tickcount
+sv_crazyphysics_defuse	var	1	8196			Reset the physics objects of entities when we detect their physics are going crazy. Turning this off should be a LAST RESORT - turning it off will allow people to crash sandbox mode using various physics exploits!
+sv_crazyphysics_remove	var	1	8196			Remove entities when we detect their physics are going crazy. Turning this off should be a LAST RESORT - turning it off will allow people to crash sandbox mode using various physics exploits!
+sv_crazyphysics_vehicles	var	1	8196			Enable crazy physics detection for vehicles.
+sv_crazyphysics_warning	var	1	8196			Print warnings to the console when entities with crazy physics are encountered.
+sv_crazyphysics_wheels	var	0	8196			Enable crazy physics detection for vehicles' wheels.
+sv_debug_player_use	var	0	8196			Visualizes +use logic. Green cross=trace success, Red cross=trace too far, Green box=radius success
+sv_debugmanualmode	var	0	0			Make sure entities correctly report whether or not their network data has changed.
+sv_debugtempentities	var	0	0			Show temp entity bandwidth usage.
+sv_defaultdeployspeed	var	4	8196	0.100000	10.000000	
+sv_deltaprint	var	0	0			Print accumulated CalcDelta profiling data (only if sv_deltatime is on)
+sv_deltatime	var	0	0			Enable profiling of CalcDelta calls
+sv_disable_querycache	var	0	16388			debug - disable trace query cache
+sv_downloadurl	var		8192			Location from which clients can download missing files
+sv_enableoldqueries	var	0	0			Enable support for old style (HL1) server queries
+sv_filterban	var	1	0			Set packet filtering by IP mode
+sv_footsteps	var	1	8452			Play footstep sound for players
+sv_forcepreload	var	0	128			Force server side preloading.
+sv_friction	var	8	8452			World friction.
+sv_gamename_override	var		4			If not empty, overrides the gamemode name reported by the server to Steam.
+sv_gravity	var	600	8452			World gravity.
+sv_hibernate_drop_bots	var	1	0			Kicks bots when the server enters hibernation
+sv_hibernate_think	var	0	0			Forces the server to think even when hibernating
+sv_hl2mp_item_respawn_time	var	30	260			
+sv_hl2mp_weapon_respawn_time	var	20	260			
+sv_infinite_aux_power	var	0	16388			
+sv_kickerrornum	var	0	132			Kick clients if they have this many Lua errors. Set to 0 to never kick.
+sv_ladder_useonly	var	0	8196			If set, ladders can only be mounted by pressing +USE
+sv_ladderautomountdot	var	0.4	8196			When auto-mounting a ladder by looking up its axis, this is the tolerance for looking now directly along the ladder axis.
+sv_lagcompensateself	var	0	16388			Player can lag compensate themselves.
+sv_lagcompensationforcerestore	var	1	16388			Don't test validity of a lag comp restore, just do it.
+sv_lan	var	0	0			Server is a lan server. ( no authentication, no non-class C addresses ) Use 'hide_server' cvar to hide the server from the server browser.
+sv_loadingurl	var		0			URL to show to clients while joining the server. Must start with http:// or https://
+sv_location	var		0			The location of the server to be displayed in the server browser. Format is ISO 3166-1 alpha-2 country codes, all possible icons are in the materials/flags16/ folder.
+sv_log_client_errors	var	1	4			Above 0 = log clientside errors to 'clientside_errors.txt'. 0 = Log to console only. Below 0 = do not even print those errors on console.
+sv_log_onefile	var	0	128			Log server information to only one file.
+sv_log_storetime	var	0	0			If set, amount of hours to keep server logs before deleting them automatically. (8760 for a year, 730 for a month. 0=don't delete)
+sv_logbans	var	0	128			Log server bans in the server logs.
+sv_logblocks	var	0	0			If true when log when a query is blocked (can cause very large log files)
+sv_logdownloadlist	var	0	0			Log precached files for each map into DownloadLists/<mapname>.lst
+sv_logecho	var	1	128			Echo log information to the console.
+sv_logfile	var	1	128			Log server information in the log file.
+sv_logfilecompress	var	0	128			Gzip compress logfile and rename to logfilename.log.gz on close.
+sv_logfilename_format	var		128			Log filename format. See strftime for formatting codes.
+sv_logflush	var	0	128			Flush the log file to disk on each write (slow).
+sv_logsdir	var	logs	128			Folder in the game directory where server logs will be stored. Must start with 'logs/'.
+sv_logsecret	var	0	0			If set then include this secret when doing UDP logging (will use 0x53 as packet type, not usual 0x52)
+sv_lowedict_action	var	0	0	0.000000	4.000000	0 - no action, 1 - warn to log file, 2 - attempt to restart the game, if applicable, 3 - restart the map, 4 - go to the next map in the map cycle.
+sv_lowedict_threshold	var	8	0	0.000000	8192.000000	When only this many edicts are free, take the action specified by sv_lowedict_action.
+sv_massreport	var	0	16388			Draw mass of every object.
+sv_master_share_game_socket	var	1	0			Use the game's socket to communicate to the master server. If this is 0, then it will create a socket on -steamport + 1 to communicate to the master server on.
+sv_max_connects_sec	var	2.0	0			Maximum connections per second to respond to from a single IP address.
+sv_max_connects_sec_global	var	0	0			Maximum connections per second to respond to from anywhere.
+sv_max_connects_window	var	4	0			Window over which to average connections per second averages.
+sv_max_queries_sec	var	3.0	0			Maximum queries per second to respond to from a single IP address.
+sv_max_queries_sec_global	var	3000	0			Maximum queries per second to respond to from anywhere.
+sv_max_queries_window	var	30	0			Window over which to average queries per second averages.
+sv_max_usercmd_move_magnitude	var	10000	4			Maximum move magnitude that can be requested by client.
+sv_max_userinfo	var	4096	0			The max amount of userinfo ConVars clients are allowed to send to the server. Setting this too high may result in loss of performance.
+sv_max_userinfo_rate	var	1500	0	0.000000	60000.000000	The max amount of userinfo ConVars clients are allowed to send to the server in 1 second.
+sv_maxcmdrate	var	66	8192			(If sv_mincmdrate is > 0), this sets the maximum value for cl_cmdrate.
+sv_maxrate	var	0	8192			Max bandwidth rate allowed on server, 0 == unlimited
+sv_maxreplay	var	0	0	0.000000	15.000000	Maximum replay time in seconds
+sv_maxroutable	var	1260	0	576.000000	1260.000000	Server upper bound on net_maxroutable that a client can use.
+sv_maxspeed	var	10000	8452			
+sv_maxunlag	var	1.0	4	0.000000	1.000000	Maximum lag compensation in seconds
+sv_maxupdaterate	var	66	8192			Maximum updates per second that the server will allow
+sv_maxusrcmdprocessticks	var	24	260			Maximum number of client-issued usrcmd ticks that can be replayed in packet loss conditions, 0 to allow no restrictions
+sv_maxusrcmdprocessticks_holdaim	var	1	16388			Hold client aim for multiple server sim ticks when client-issued usrcmd contains multiple actions (0: off; 1: hold this server tick; 2+: hold multiple ticks)
+sv_maxusrcmdprocessticks_warning	var	-1	4			Print a warning when user commands get dropped due to insufficient usrcmd ticks allocated, number of seconds to throttle, negative disabled
+sv_maxvelocity	var	3500	8196			Maximum speed any ballistically moving object is allowed to attain per axis.
+sv_maxvoicepacketsperframe	var	48	4			How many voice packets the server will accept from a single client per frame/tick, before the client is kicked. 0 to disable. Higher values will make the server more vulnerable to DoS attacks.
+sv_memlimit	var	0	16384			If set, whenever the server is empty, if the total memory used by the server is greater than this # of megabytes, the server will exit.
+sv_mincmdrate	var	10	8192			This sets the minimum value for cl_cmdrate. 0 == unlimited.
+sv_minrate	var	3500	8192			Min bandwidth rate allowed on server, 0 == unlimited
+sv_minupdaterate	var	10	8192			Minimum updates per second that the server will allow
+sv_namechange_cooldown_seconds	var	20.0	0			When a client name change is received, wait N seconds allowing another name change
+sv_netspike	cmd		0			Write network trace if amount of data sent to client exceeds N bytes.  Use zero to disable tracing.\nNote that having this enabled, even if never triggered, impacts performance.  Set to zero when not in use.\nFor compatibility reasons, this command can be initialized on the command line with the -netspike option.
+sv_netspike_on_reliable_snapshot_overflow	var	0	0			If nonzero, the server will dump a netspike trace if a client is dropped due to reliable snapshot overflow
+sv_netspike_output	var	1	0			Where the netspike data be written?  Sum of the following values: 1=netspike.txt, 2=ordinary server log
+sv_netspike_sendtime_ms	var	0	0			If nonzero, the server will dump a netspike trace if it takes more than N ms to prepare a snapshot to a single client.  This feature does take some CPU cycles, so it should be left off when not in use.
+sv_noclipaccelerate	var	5	8580			
+sv_noclipduringpause	var	0	24580			If cheats are enabled, then you can noclip with the game paused (for doing screenshots, etc.).
+sv_noclipspeed	var	5	8580			
+sv_nomap_timeout	var	0	0			Amount of seconds to wait without a map running before the dedicated server will close. Values of 0 or below disable this behavior.
+sv_npc_full_pvs_checks	var	1	4			If set, do full PVS checks for NPCs, so they do not flicker in multiplayer with more than 1 player. This could be expensive.
+sv_npc_talker_maxdist	var	1024	4			NPCs over this distance from the player won't attempt to speak.
+sv_parallel_packentities	var	1	0			
+sv_parallel_sendsnapshot	var	0	0			
+sv_password	var		131360			Server password for entry into multiplayer games
+sv_pausable	var	0	256			Is the server pausable.
+sv_player_display_usercommand_errors	var	0	16388			1 = Display warning when command values are out-of-range. 2 = Spew invalid ranges.
+sv_playerforcedupdate	var	10	4			
+sv_playerperfhistorycount	var	60	4	1.000000	128.000000	Number of samples to maintain in player perf history
+sv_playerpickupallowed	var	1	4			Allow the player to pick things up using the USE key
+sv_precacheinfo	cmd		0			Show precache info.
+sv_pure	cmd		0			Show user data.
+sv_pure_consensus	var	5	0			Minimum number of file hashes to agree to form a consensus.
+sv_pure_kick_clients	var	1	0			If set to 1, the server will kick clients with mismatching files. Otherwise, it will issue a warning to the client.
+sv_pure_retiretime	var	900	0			Seconds of server idle time to flush the sv_pure file hash cache.
+sv_pure_trace	var	0	0			If set to 1, the server will print a message whenever a client is verifying a CRC for a file.
+sv_pvsskipanimation	var	1	132			Skips SetupBones when npc's are outside the PVS
+sv_querycache_stats	cmd		4			Display status of the query cache (client only)
+sv_quota_stringcmd_kick	var	0	0			If set to above 0, kick the player if they exceed sv_quota_stringcmdspersecond
+sv_quota_stringcmdspersecond	var	256	0			How many string commands per second clients are allowed to submit, 0 to disallow all string commands
+sv_rcon_banpenalty	var	0	0	0.000000		Number of minutes to ban users who fail rcon authentication
+sv_rcon_log	var	1	0			Enable/disable rcon logging.
+sv_rcon_maxfailures	var	10	0	1.000000	20.000000	Max number of times a user can fail rcon authentication before being banned
+sv_rcon_maxpacketbans	var	1	0	0.000000	1.000000	Ban IPs for sending RCON packets exceeding the value specified in sv_rcon_maxpacketsize
+sv_rcon_maxpacketsize	var	1024	0	0.000000		The maximum number of bytes to allow in a command packet
+sv_rcon_minfailures	var	5	0	1.000000	20.000000	Number of times a user can fail rcon authentication in sv_rcon_minfailuretime before being banned
+sv_rcon_minfailuretime	var	30	0	1.000000		Number of seconds to track failed rcon authentications
+sv_rcon_whitelist_address	var		0			When set, rcon failed authentications will never ban this address, e.g. '127.0.0.1'
+sv_region	var	-1	0			The region of the world to report this server in.
+sv_restrict_aspect_ratio_fov	var	1	8192	0.000000	2.000000	This can be used to limit the effective FOV of users using wide-screen\nresolutions with aspect ratios wider than 1.85:1 (slightly wider than 16:9).\n    0 = do not cap effective FOV\n    1 = limit the effective FOV on windowed mode users using resolutions\n        greater than 1.85:1\n    2 = limit the effective FOV on both windowed mode and full-screen users\n
+sv_robust_explosions	var	1	8196			
+sv_rollangle	var	0	8452			Max view roll angle
+sv_rollspeed	var	200	8452			
+sv_setsteamaccount	cmd		0			token\nSet game server account token to use for logging in to a persistent game server account
+sv_show_crosshair_target	var	0	16388			
+sv_showhitboxes	var	-1	16388			Send server-side hitboxes for specified entity to client (NOTE:  this uses lots of bandwidth, use on listen server only).
+sv_showimpacts	var	0	8196			Shows client (red) and server (blue) bullet impact point (1=both, 2=client-only, 3=server-only)
+sv_showladders	var	0	4			Show bbox and dismount points for all ladders (must be set before level load.)\n
+sv_showlagcompensation	var	0	16388			Show lag compensated hitboxes whenever a player is lag compensated.
+sv_showlagcompensation_duration	var	4.0	16388	0.000000	10.000000	Duration to show lag-compensated hitboxes
+sv_shutdown	cmd		0			Sets the server to shutdown next time it's empty
+sv_shutdown_timeout_minutes	var	360	8192			If sv_shutdown is pending, wait at most N minutes for server to drain before forcing shutdown.
+sv_signon_dos_disconnect	var	20	0			Number of extra signon state confirmations required to disconnect a misbehaving client. 0 = unlimited
+sv_skyname	var	sky_urb01	8196			Current name of the skybox texture
+sv_soundemitter_trace	var	0	8196			Show all EmitSound calls including their symbolic name and the actual wave file they resolved to\n
+sv_soundscape_printdebuginfo	cmd		16388			print soundscapes
+sv_specaccelerate	var	5	8580			
+sv_specnoclip	var	1	8580			
+sv_specspeed	var	3	8580			
+sv_standable_normal	var	0.7	8196	0.000000		Dictates default standable and walkable normal. Lower values mean steeper surfaces can be walked and stood on without sliding off. Values above 1 mean no surface can be stood on.
+sv_startup_time	var	0	0			Sets the starting CurTime of the server (in seconds). This is used for finding issues on a server that has been running for a long time. You don't need to change this.
+sv_stats	var	1	0			Collect CPU usage stats
+sv_steamblockingcheck	var	0	0			Check each new player for Steam blocking compatibility, 1 = message only, 2 >= drop if any member of owning clan blocks,3 >= drop if any player has blocked, 4 >= drop if player has blocked anyone on server
+sv_steamgroup	var		256			The ID of the steam group that this server belongs to. You can find your group's ID on the admin profile page in the steam community.
+sv_sticktoground	var	1	8196			Fixes flying up in the air off of slopes.
+sv_stickysprint	var	0	132			
+sv_stopspeed	var	10	8452			Minimum stopping speed when on ground.
+sv_stressbots	var	0	16384			If set to 1, the server calculates data and fills packets to bots. Used for perf testing.
+sv_strict_notarget	var	0	4			If set, notarget will cause entities to never think they are in the pvs
+sv_test_scripted_sequences	var	0	4			Tests for scripted sequences that are embedded in the world. Run through your map with this set to check for NPCs falling through the world.
+sv_teststepsimulation	var	1	4			
+sv_thinktimecheck	var	0	4			Check for thinktimes all on same timestamp.
+sv_timeout	var	65	0			After this many seconds without a message from a client, the client is dropped
+sv_timeout_signon	var	300	0			After this many seconds without a message from a client, the client is dropped (while connecting)
+sv_turbophysics	var	0	8196			Turns on turbo physics
+sv_use_steam_voice	var	1	8192			Enable/disable using Steam Voice instead of the old voice codec (if enabled, voice_inputfromfile will no longer function).
+sv_usercmd_custom_random_seed	var	0	4			When enabled server will populate an additional random seed independent of the client
+sv_usermessage_maxsize	var	1024	4			The max number of bytes to output per tick
+sv_vehicle_autoaim_scale	var	8	4			
+sv_visiblemaxplayers	var	-1	0	-1.000000	128.000000	Overrides the max players reported to prospective clients
+sv_voiceenable	var	1	256			
+sv_wateraccelerate	var	10	8452			
+sv_waterfriction	var	1	8452			
+sys_minidumpexpandedspew	var	1	0			
+sys_minidumpspewlines	var	500	0			Lines of crash dump console spew to keep.
+template_debug	var	0	16388			
+test_massive_dmg	var	30	4			
+test_massive_dmg_clip	var	0.5	4			
+testscript_debug	var	0	16384			Debug test scripts.
+texture_budget_background_alpha	var	128	128			how translucent the budget panel is
+texture_budget_panel_bottom_of_history_fraction	var	.25	128			number between 0 and 1
+texture_budget_panel_global	var	0	0			Show global times in the texture budget panel.
+texture_budget_panel_height	var	284	128			height in pixels of the budget panel
+texture_budget_panel_width	var	512	128			width in pixels of the budget panel
+texture_budget_panel_x	var	0	128			number of pixels from the left side of the game screen to draw the budget panel
+texture_budget_panel_y	var	450	128			number of pixels from the top side of the game screen to draw the budget panel
+think_limit	var	10	8196			Maximum think time in milliseconds, warning is printed if this is exceeded.
+threadpool_affinity	var	1	0			Enable setting affinity
+thumper_show_radius	var	0	16388			If true, advisor will use her custom impact damage table.
+timedemo	cmd		0			Play a demo and report performance info.
+timedemo_runcount	var	0	0			Runs time demo X number of times.
+timedemoquit	cmd		0			Play a demo, report performance info, and then exit
+timerefresh	cmd		16384			Profile the renderer.
+toggle	cmd		0			Toggles a convar on or off, or cycles through a set of values.
+toggle_duck	cmd		4			Toggles duck
+toggle_zoom	cmd		4			Toggles zoom display
+toggleconsole	cmd		0			Show/hide the console.
+toolmode_allow_axis	var	1	134291716			Set to 0 to disallow players being able to use the "axis" tool.
+toolmode_allow_balloon	var	1	134291716			Set to 0 to disallow players being able to use the "balloon" tool.
+toolmode_allow_ballsocket	var	1	134291716			Set to 0 to disallow players being able to use the "ballsocket" tool.
+toolmode_allow_button	var	1	134291716			Set to 0 to disallow players being able to use the "button" tool.
+toolmode_allow_camera	var	1	134291716			Set to 0 to disallow players being able to use the "camera" tool.
+toolmode_allow_colour	var	1	134291716			Set to 0 to disallow players being able to use the "colour" tool.
+toolmode_allow_creator	var	1	134291716			Set to 0 to disallow players being able to use the "creator" tool.
+toolmode_allow_duplicator	var	1	134291716			Set to 0 to disallow players being able to use the "duplicator" tool.
+toolmode_allow_dynamite	var	1	134291716			Set to 0 to disallow players being able to use the "dynamite" tool.
+toolmode_allow_editentity	var	1	134291716			Set to 0 to disallow players being able to use the "editentity" tool.
+toolmode_allow_elastic	var	1	134291716			Set to 0 to disallow players being able to use the "elastic" tool.
+toolmode_allow_emitter	var	1	134291716			Set to 0 to disallow players being able to use the "emitter" tool.
+toolmode_allow_example	var	1	134291716			Set to 0 to disallow players being able to use the "example" tool.
+toolmode_allow_eyeposer	var	1	134291716			Set to 0 to disallow players being able to use the "eyeposer" tool.
+toolmode_allow_faceposer	var	1	134291716			Set to 0 to disallow players being able to use the "faceposer" tool.
+toolmode_allow_finger	var	1	134291716			Set to 0 to disallow players being able to use the "finger" tool.
+toolmode_allow_hoverball	var	1	134291716			Set to 0 to disallow players being able to use the "hoverball" tool.
+toolmode_allow_hydraulic	var	1	134291716			Set to 0 to disallow players being able to use the "hydraulic" tool.
+toolmode_allow_inflator	var	1	134291716			Set to 0 to disallow players being able to use the "inflator" tool.
+toolmode_allow_lamp	var	1	134291716			Set to 0 to disallow players being able to use the "lamp" tool.
+toolmode_allow_leafblower	var	1	134291716			Set to 0 to disallow players being able to use the "leafblower" tool.
+toolmode_allow_light	var	1	134291716			Set to 0 to disallow players being able to use the "light" tool.
+toolmode_allow_material	var	1	134291716			Set to 0 to disallow players being able to use the "material" tool.
+toolmode_allow_motor	var	1	134291716			Set to 0 to disallow players being able to use the "motor" tool.
+toolmode_allow_muscle	var	1	134291716			Set to 0 to disallow players being able to use the "muscle" tool.
+toolmode_allow_nocollide	var	1	134291716			Set to 0 to disallow players being able to use the "nocollide" tool.
+toolmode_allow_paint	var	1	134291716			Set to 0 to disallow players being able to use the "paint" tool.
+toolmode_allow_physprop	var	1	134291716			Set to 0 to disallow players being able to use the "physprop" tool.
+toolmode_allow_pulley	var	1	134291716			Set to 0 to disallow players being able to use the "pulley" tool.
+toolmode_allow_remover	var	1	134291716			Set to 0 to disallow players being able to use the "remover" tool.
+toolmode_allow_rope	var	1	134291716			Set to 0 to disallow players being able to use the "rope" tool.
+toolmode_allow_slider	var	1	134291716			Set to 0 to disallow players being able to use the "slider" tool.
+toolmode_allow_thruster	var	1	134291716			Set to 0 to disallow players being able to use the "thruster" tool.
+toolmode_allow_trails	var	1	134291716			Set to 0 to disallow players being able to use the "trails" tool.
+toolmode_allow_weld	var	1	134291716			Set to 0 to disallow players being able to use the "weld" tool.
+toolmode_allow_wheel	var	1	134291716			Set to 0 to disallow players being able to use the "wheel" tool.
+toolmode_allow_winch	var	1	134291716			Set to 0 to disallow players being able to use the "winch" tool.
+trace	cmd		1207959556			
+trace_report	var	0	16388			
+ttt_allow_discomb_jump	var	0	134226304			
+ttt_credits_starting	var	2	134226304			
+ttt_debug_preventwin	var	0	134226304			
+ttt_det_credits_starting	var	1	134226304			
+ttt_detective_hats	var	1	134226304			
+ttt_detective_karma_min	var	600	134226304			
+ttt_detective_max	var	32	134226304			
+ttt_detective_min_players	var	8	134226304			
+ttt_detective_pct	var	0.130000	134226304			
+ttt_firstpreptime	var	60	134226304			
+ttt_haste	var	1	134226304			
+ttt_haste_minutes_per_death	var	0.500000	134226304			
+ttt_haste_starting_minutes	var	5	134226304			
+ttt_karma	var	1	134226304			
+ttt_namechange_bantime	var	10	134226304			
+ttt_namechange_kick	var	1	134226304			
+ttt_no_nade_throw_during_prep	var	1	134226304			
+ttt_postround_dm	var	0	134226304			
+ttt_posttime_seconds	var	30	134226304			
+ttt_preptime_seconds	var	30	134226304			
+ttt_ragdoll_pinning	var	1	134226304			
+ttt_ragdoll_pinning_innocents	var	0	134226304			
+ttt_round_limit	var	6	134226304			
+ttt_roundtime_minutes	var	10	134226304			
+ttt_teleport_telefrags	var	1	134226304			
+ttt_time_limit_minutes	var	75	134226304			
+ttt_traitor_max	var	32	134226304			
+ttt_traitor_pct	var	0.250000	134226304			
+tv_allow_camera_man	var	1	4			Auto director allows spectators to become camera man
+tv_allow_static_shots	var	1	4			Auto director uses fixed level cameras for shots
+tv_autorecord	var	0	0			Automatically records all games as SourceTV demos.
+tv_autoretry	var	1	0			Relay proxies retry connection after network timeout
+tv_chatgroupsize	var	0	0			Set the default chat group size
+tv_chattimelimit	var	8	0			Limits spectators to chat only every n seconds
+tv_clients	cmd		0			Shows list of connected SourceTV clients.
+tv_debug	var	0	0			SourceTV debug info.
+tv_delay	var	30	4	0.000000	120.000000	SourceTV broadcast delay in seconds
+tv_delaymapchange	var	0	4			Delays map change until broadcast is complete
+tv_deltacache	var	2	0			Enable delta entity bit stream cache
+tv_dispatchmode	var	1	0			Dispatch clients to relay proxies: 0=never, 1=if appropriate, 2=always
+tv_enable	var	0	256			Activates SourceTV on server.
+tv_maxclients	var	64	0	0.000000	255.000000	Maximum client number on SourceTV server.
+tv_maxrate	var	8000	0			Max SourceTV spectator bandwidth rate allowed, 0 == unlimited
+tv_msg	cmd		0			Send a screen message to all clients.
+tv_name	var	SourceTV	0			SourceTV host name
+tv_nochat	var	0	640			Don't receive chat messages from other SourceTV spectators
+tv_overridemaster	var	0	0			Overrides the SourceTV master root address.
+tv_password	var		131360			SourceTV password for all clients
+tv_port	var	27020	0			Host SourceTV port
+tv_record	cmd		0			Starts SourceTV demo recording.
+tv_relay	cmd		0			Connect to SourceTV server and relay broadcast.
+tv_relaypassword	var		131360			SourceTV password for relay proxies
+tv_relayvoice	var	1	0			Relay voice data: 0=off, 1=on
+tv_retry	cmd		0			Reconnects the SourceTV relay proxy.
+tv_snapshotrate	var	16	0			Snapshots broadcasted per second
+tv_status	cmd		0			Show SourceTV server status.
+tv_stop	cmd		0			Stops the SourceTV broadcast.
+tv_stoprecord	cmd		0			Stops SourceTV demo recording.
+tv_timeout	var	30	0			SourceTV connection timeout in seconds.
+tv_title	var	SourceTV	0			Set title for SourceTV spectator UI
+tv_transmitall	var	0	8192			Transmit all entities (not only director view)
+unbind	cmd		0			Unbind a key.
+unbind_mac	cmd		0			Unbind a key on the Mac only.
+unbindall	cmd		0			Unbind all keys.
+undo	cmd		1207959556			
+unpause	cmd		0			Unpause the game.
+use	cmd		4			Use a particular weapon\t\nArguments: <weapon_name>
+user	cmd		0			Show user data.
+users	cmd		0			Show user info for players on server.
+vcr_verbose	var	0	16384			Write extra information into .vcr file.
+vehicle_flushscript	cmd		4			Flush and reload all vehicle scripts
+version	cmd		0			Print version info string.
+vgui_drawfocus	var	0	16384			Report which panel is under the mouse.
++vgui_drawtree	cmd		16384			
+-vgui_drawtree	cmd		0			
+vgui_drawtree	var	0	16384			Draws the vgui panel hiearchy to the specified depth level.
+vgui_drawtree_bounds	var	0	0			Show panel bounds.
+vgui_drawtree_clear	cmd		0			
+vgui_drawtree_draw_selected	var	0	0			Highlight the selected panel
+vgui_drawtree_freeze	var	0	0			Set to 1 to stop updating the vgui_drawtree view.
+vgui_drawtree_hidden	var	0	0			Draw the hidden panels.
+vgui_drawtree_panelalpha	var	0	0			Show the panel alpha values in the vgui_drawtree view.
+vgui_drawtree_popupsonly	var	0	0			Draws the vgui popup list in hierarchy(1) or most recently used(2) order.
+vgui_drawtree_render_order	var	0	0			List the vgui_drawtree panels in render order.
+vgui_drawtree_visible	var	1	0			Draw the visible panels.
+vgui_spew_fonts	cmd		0			
+vgui_togglepanel	cmd		16384			show/hide vgui panel by name.
+violence_ablood	var	1	0			Draw alien blood
+violence_agibs	var	1	0			Show alien gib entities
+violence_hblood	var	1	0			Draw human blood
+violence_hgibs	var	1	0			Show human gib entities
+voice_debugfeedbackfrom	var	0	0			
+voice_enable	var	1	128			
+voice_fadeouttime	var	0.1	0			
+voice_forcemicrecord	var	1	128			
+voice_gain_downward_multiplier	var	100.0	0			How quickly it will lower gain when it detects that the current gain value will cause clipping
+voice_gain_max	var	5	0	0.100000	10.000000	Maximum multiplier for voice chat volume.
+voice_gain_rate	var	1.0	0			
+voice_gain_target	var	32000	0			
+voice_inputfromfile	var	0	0			Get voice input from 'voice_input.wav' rather than from the microphone.
+voice_loopback	var	0	512			
+voice_overdrive	var	2	0			
+voice_overdrivefadetime	var	0.4	0			
+voice_profile	var	0	0			
+voice_recordtofile	var	0	0			Record mic data and decompressed voice data into 'voice_micdata.wav' and 'voice_decompressed.wav'
+voice_scale	var	1	128			
+voice_serverdebug	var	0	4			
+voice_showchannels	var	0	0			
+voice_showincoming	var	0	0			
+voice_steal	var	2	0			
+voice_writevoices	var	0	0			Saves each speaker's voice data into separate .wav files\n
++voicerecord	cmd		0			
+-voicerecord	cmd		0			
+volume	var	1.0	128	0.000000	1.000000	Sound volume
+volume_sfx	var	1.0	128	0.000000	1.000000	Adjusts the volume of sound effects & NPC voices, but does not affect player voice chat or music, both of which have their own console variables.
+vox_reload	cmd		16384			Reload sentences.txt file
+vphys_sleep_timeout	cmd		0			set sleep timeout: large values mean stuff won't ever sleep
+vprof	cmd		0			Toggle VProf profiler
+vprof_adddebuggroup1	cmd		0			add a new budget group dynamically for debugging
+vprof_cachemiss	cmd		0			Toggle VProf cache miss checking
+vprof_cachemiss_off	cmd		0			Turn off VProf cache miss checking
+vprof_cachemiss_on	cmd		0			Turn on VProf cache miss checking
+vprof_child	cmd		0			
+vprof_collapse_all	cmd		0			Collapse the whole vprof tree
+vprof_counters	var	0	0			
+vprof_dump_groupnames	cmd		0			Write the names of all of the vprof groups to the console.
+vprof_dump_oninterval	var	0	0			Interval (in seconds) at which vprof will batch up data and dump it to the console.
+vprof_dump_spikes	var	0	0			Framerate at which vprof will begin to dump spikes to the console. 0 = disabled, negative to reset after dump
+vprof_dump_spikes_budget_group	var		0			Budget gtNode to start report from when doing a dump spikes
+vprof_dump_spikes_node	var		0			Node to start report from when doing a dump spikes
+vprof_expand_all	cmd		0			Expand the whole vprof tree
+vprof_expand_group	cmd		0			Expand a budget group in the vprof tree by name
+vprof_generate_report	cmd		0			Generate a report to the console.
+vprof_generate_report_AI	cmd		0			Generate a report to the console.
+vprof_generate_report_AI_only	cmd		0			Generate a report to the console.
+vprof_generate_report_budget	cmd		0			Generate a report to the console based on budget group.
+vprof_generate_report_hierarchy	cmd		0			Generate a report to the console.
+vprof_generate_report_map_load	cmd		0			Generate a report to the console.
+vprof_graph	var	0	0			Draw the vprof graph.
+vprof_graphheight	var	256	128			
+vprof_graphwidth	var	512	128			
+vprof_nextsibling	cmd		0			
+vprof_off	cmd		0			Turn off VProf profiler
+vprof_on	cmd		0			Turn on VProf profiler
+vprof_parent	cmd		0			
+vprof_playback_average	cmd		0			Average the next N frames.
+vprof_playback_start	cmd		0			Start playing back a recorded .vprof file.
+vprof_playback_step	cmd		0			While playing back a .vprof file, step to the next tick.
+vprof_playback_stepback	cmd		0			While playing back a .vprof file, step to the previous tick.
+vprof_playback_stop	cmd		0			Stop playing back a recorded .vprof file.
+vprof_prevsibling	cmd		0			
+vprof_remote_start	cmd		0			Request a VProf data stream from the remote server (requires authentication)
+vprof_remote_stop	cmd		0			Stop an existing remote VProf data request
+vprof_reset	cmd		0			Reset the stats in VProf profiler
+vprof_reset_peaks	cmd		0			Reset just the peak time in VProf profiler
+vprof_scope	var		0			Set a specific scope to start showing vprof tree
+vprof_scope_entity_gamephys	var	0	4			
+vprof_scope_entity_thinks	var	0	4			
+vprof_unaccounted_limit	var	0.3	128			number of milliseconds that a node must exceed to turn red in the vprof panel
+vprof_verbose	var	1	128			Set to one to show average and peak times
+vprof_vtune_group	cmd		0			enable vtune for a particular vprof group ("disable" to disable)
+vprof_warningmsec	var	10	128			Above this many milliseconds render the label red to indicate slow code.
+vtune	cmd		0			Controls VTune's sampling.
+wc_air_edit_further	cmd		16388			When in WC edit mode and editing air nodes,  moves position of air node crosshair and placement location further away from player
+wc_air_edit_nearer	cmd		16388			When in WC edit mode and editing air nodes,  moves position of air node crosshair and placement location nearer to from player
+wc_air_node_edit	cmd		16388			When in WC edit mode, toggles laying down or air nodes instead of ground nodes
+wc_create	cmd		16388			When in WC edit mode, creates a node where the player is looking if a node is allowed at that location for the currently selected hull size (see ai_next_hull)
+wc_destroy	cmd		16388			When in WC edit mode, destroys the node that the player is nearest to looking at.  (The node will be highlighted by a red box).
+wc_destroy_undo	cmd		16388			When in WC edit mode restores the last deleted node
+wc_link_edit	cmd		16388			
+weapon_showproficiency	var	0	4			
+windows_speaker_config	var	-1	128			
+wipe_nav_attributes	cmd		16388			Clear all nav attributes of selected area.
+writeid	cmd		0			Writes a list of permanently-banned user IDs to banned_user.cfg.
+writeip	cmd		0			Save the ban list to banned_ip.cfg.
+xbox_autothrottle	var	1	132			
+xbox_steering_deadzone	var	0.0	4			
+xbox_throttlebias	var	100	132			
+xbox_throttlespoof	var	200	132			
+xc_crouch_debounce	var	0	4			
+xc_crouch_range	var	0.85	132			Percentarge [1..0] of joystick range to allow ducking within
+xc_uncrouch_on_jump	var	1	132			Uncrouch when jump occurs
+xc_use_crouch_limiter	var	0	132			Use the crouch limiting logic on the controller
+zombie_ambushdist	var	16000	4			
+zombie_basemax	var	100	4			
+zombie_basemin	var	100	4			
+zombie_changemax	var	0	4			
+zombie_changemin	var	0	4			
+zombie_decaymax	var	0.4	4			
+zombie_decaymin	var	0.1	4			
+zombie_moanfreq	var	1	4			
+zombie_stepfreq	var	4	4			

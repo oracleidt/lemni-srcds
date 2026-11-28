@@ -1,0 +1,58 @@
+[package]
+name = "lemni"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lemni"
+path = "src/main.rs"
+
+[dependencies]
+rustc-hash = "2"
+bitbuf.workspace = true
+proto.workspace = true
+a2s.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+parking_lot.workspace = true
+crossbeam-channel.workspace = true
+rand = "0.8"
+cvar.workspace = true
+netchan.workspace = true
+stringtable.workspace = true
+world.workspace = true
+gmod.workspace = true
+movement.workspace = true
+glua.workspace = true
+vfs.workspace = true
+mlua = { version = "0.10", features = ["luajit", "vendored", "send"] }
+sha2 = "0.10"
+rayon = "1"
+sendtable.workspace = true
+soundscript.workspace = true
+tempent.workspace = true
+physics.workspace = true
+mdl.workspace = true
+nav.workspace = true
+ainet.workspace = true
+bsp.workspace = true
+steamcontent.workspace = true
+md-5 = "0.10"
+socket2 = { version = "0.5", features = ["all"] }
+steam.workspace = true
+lzma-rust2 = { version = "0.23", default-features = false, features = ["std"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+mimalloc = "0.1"
+ureq = "3"
+core_affinity = "0.8"
+flate2 = "1"
+backtrace = { version = "0.3", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Networking_WinSock", "Win32_Foundation", "Win32_System_IO", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_Console", "Win32_Media"] }
+
+[features]
+memprof = ["dep:backtrace"]
+sysalloc = []

@@ -1,0 +1,15 @@
+[package]
+name = "physics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rustc-hash = "2"
+bsp.workspace = true
+thiserror.workspace = true
+rapier3d = { version = "0.36" }
+
+[dev-dependencies]
+vfs.workspace = true
+mdl.workspace = true

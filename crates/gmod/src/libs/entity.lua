@@ -1,0 +1,4223 @@
+local E = __ge
+__ge = nil
+local V = __lemni_vec
+local A = __lemni_ang
+local metas = __lemni_metas
+local rawtype = rawtype or type
+local dsetmt = debug.setmetatable
+local floor = math.floor
+
+local EntityMeta = metas.Entity
+local PlayerMeta = metas.Player
+local WeaponMeta = metas.Weapon
+local NPCMeta = metas.NPC
+local VehicleMeta = metas.Vehicle
+local NextBotMeta = metas.NextBot
+
+local IDX = setmetatable({}, { __mode = "k" })
+local SERIAL = setmetatable({}, { __mode = "k" })
+local TABLES = setmetatable({}, { __mode = "k" })
+local CLASSES = setmetatable({}, { __mode = "k" })
+local cache = {}
+
+local function kind_for(class)
+	if class == "player" then return "Player" end
+	if class:sub(1, 7) == "weapon_" or class == "gmod_tool" or class == "gmod_camera" then return "Weapon" end
+	if weapons and weapons.GetStored and weapons.GetStored(class) then return "Weapon" end
+	if class:sub(1, 4) == "npc_" then return "NPC" end
+	if class:sub(1, 13) == "prop_vehicle_" then return "Vehicle" end
+	return "Entity"
+end
+
+local function lookup(meta, self, k)
+	local v = rawget(meta, k)
+	if v ~= nil then return v end
+	if meta ~= EntityMeta then
+		v = rawget(EntityMeta, k)
+		if v ~= nil then return v end
+	end
+	local t = TABLES[self]
+	if t then return t[k] end
+end
+
+local proxymt = {}
+for _, name in ipairs({ "Entity", "Player", "Weapon", "NPC", "Vehicle", "NextBot" }) do
+	local meta = metas[name]
+	meta.MetaName = name
+	meta.MetaID = 9
+	if meta ~= EntityMeta then meta.MetaBaseClass = EntityMeta end
+	meta.__index = function(self, k) return lookup(meta, self, k) end
+	meta.__newindex = function(self, k, v)
+		local t = TABLES[self]
+		if t then t[k] = v end
+	end
+	meta.__eq = function(a, b) return IDX[a] == IDX[b] and SERIAL[a] == SERIAL[b] end
+	meta.__tostring = function(self)
+		local i = IDX[self]
+		if not i or i < 0 then return "[NULL Entity]" end
+		if name == "Player" then
+			local n = E.pinfo(i)
+			return "Player [" .. i .. "][" .. tostring(n) .. "]"
+		end
+		return name .. " [" .. ((i < 8192) and i or 0) .. "][" .. tostring(CLASSES[self]) .. "]"
+	end
+	meta.__concat = function(...)
+		local a, b = ...
+		if type(a) ~= "string" then __lemni_argerr(1, "string", a, true, 2, "__concat") end
+		__lemni_argerr(2, "string", b, select("#", ...) >= 2, 2, "__concat")
+	end
+	proxymt[name] = meta
+end
+
+NULL = newproxy(false)
+dsetmt(NULL, proxymt.Entity)
+IDX[NULL] = -1
+SERIAL[NULL] = -1
+TABLES[NULL] = nil
+
+function __lemni_set_serp(addr) E.SERP = __lemni_u32ptr(addr) E.HOTP = __lemni_i32ptr(E.hot_ptr()) E.HOTD = __lemni_f64ptr(E.hot_ptr()) E.HOTF = __lemni_f64ptr(E.hotf_ptr()) end
+E.HSLOT = { m_fFlags = 1, movetype = 2, m_iHealth = 3, m_lifeState = 4, m_fEffects = 5, m_PlayerClass = 6, m_nModelIndex = 7, m_Driving = 8, m_iClip1 = 9, m_iClip2 = 10, m_iPrimaryAmmoType = 11, m_iSecondaryAmmoType = 12, m_nSequence = 13, m_iObserverMode = 14, m_bIsTyping = 15 }
+E.HDSLOT = { m_flNextPrimaryAttack = 0, m_flNextSecondaryAttack = 1, m_flTimeWeaponIdle = 2, m_flNextAttack = 3 }
+function __lemni_hprop(i, k)
+	local hp, sl = E.HOTP, E.HSLOT[k]
+	if hp and i >= 0 and i < 8192 then
+		local m = hp[i * 32]
+		if m ~= 0 then
+			if sl then
+				if bit.band(m, bit.lshift(1, sl)) == 0 then return nil end
+				return hp[i * 32 + sl]
+			end
+			local d = E.HDSLOT[k]
+			if d then
+				if bit.band(hp[i * 32 + 19], bit.lshift(1, d)) == 0 then return nil end
+				return E.HOTD[i * 16 + 10 + d]
+			end
+		end
+	end
+	return E.get(i, "prop:" .. k)
+end
+__lemni_set_serp(E.serial_ptr())
+function E.alive_i(i)
+	local hp = E.HOTP
+	if hp and i >= 0 and i < 8192 then
+		local m = hp[i * 32]
+		if m ~= 0 then return bit.band(m, 16) == 0 or hp[i * 32 + 4] == 0 end
+	end
+	return E.get(i, "alive") == true
+end
+local function wrap(idx, serial, class)
+	if not idx or idx < 0 then return NULL end
+	local p = cache[idx]
+	if p and SERIAL[p] == serial then return p end
+	if not serial then
+		local sp = E.SERP
+		if sp then
+			local s1 = sp[idx]
+			if s1 == 0 then return NULL end
+			serial = s1 - 1
+		else
+			serial = E.serial(idx)
+		end
+		if not serial then return NULL end
+		p = cache[idx]
+		if p and SERIAL[p] == serial then return p end
+	end
+	class = class or select(2, E.info(idx)) or "unknown"
+	p = newproxy(false)
+	dsetmt(p, proxymt[kind_for(class)])
+	IDX[p] = idx
+	SERIAL[p] = serial
+	CLASSES[p] = class
+	TABLES[p] = {}
+	cache[idx] = p
+	return p
+end
+
+__lemni_ent = wrap
+
+local function idx_of(e)
+	return IDX[e]
+end
+
+local function valid(e)
+	local i = IDX[e]
+	if not i or i < 0 then return false end
+	local sp = E.SERP
+	if sp then
+		local s1 = sp[i]
+		return s1 ~= 0 and s1 == SERIAL[e] + 1
+	end
+	local s = E.serial(i)
+	return s ~= nil and s == SERIAL[e]
+end
+
+local function vec(e, key)
+	local i = IDX[e]
+	if not i or i < 0 then return V(0, 0, 0) end
+	local x, y, z = E.get(i, key)
+	return V(x or 0, y or 0, z or 0)
+end
+
+local function ang(e, key)
+	local i = IDX[e]
+	if not i or i < 0 then return A(0, 0, 0) end
+	local x, y, z = E.get(i, key)
+	return A(x or 0, y or 0, z or 0)
+end
+
+local function num(e, key, def)
+	local i = IDX[e]
+	if not i or i < 0 then return def or 0 end
+	local v = E.get(i, key)
+	if v == nil then return def or 0 end
+	return v
+end
+
+function Entity(i)
+	i = tonumber(i)
+	if not i then return NULL end
+	i = floor(i)
+	if i < 0 or i >= 8192 then return NULL end
+	return wrap(i)
+end
+
+function Player(userid)
+	userid = tonumber(userid)
+	for _, i in ipairs(E.players()) do
+		local _, _, uid = E.pinfo(i)
+		if uid == userid then return wrap(i) end
+	end
+	return NULL
+end
+
+function EntityMeta:IsValid() return IDX[self] ~= 0 and valid(self) end
+function EntityMeta:EntIndex() local i = IDX[self] return (i and i >= 0 and i < 8192) and i or 0 end
+function EntityMeta:GetClass() local c = CLASSES[self] or "" if c == "ai_hint" then return "hint" end return c end
+function EntityMeta:GetTable() return TABLES[self] end
+function EntityMeta:SetTable(t) TABLES[self] = t end
+function EntityMeta:GetPos()
+	local i = IDX[self]
+	if not i or i < 0 then return V(0, 0, 0) end
+	local x, y, z = E.pos(i)
+	return V(x or 0, y or 0, z or 0)
+end
+function EntityMeta:SetPos(v) local i = IDX[self] if i and i >= 0 then E.setvec(i, "origin", v.x, v.y, v.z) end end
+function EntityMeta:GetAngles() return ang(self, "angles") end
+function EntityMeta:SetAngles(a) local i = IDX[self] if i and i >= 0 then E.setvec(i, "angles", a.p, a.y, a.r) end end
+function EntityMeta:GetLocalPos() return self:GetPos() end
+function EntityMeta:SetLocalPos(v) self:SetPos(v) end
+function EntityMeta:GetLocalAngles() return self:GetAngles() end
+function EntityMeta:SetLocalAngles(a) self:SetAngles(a) end
+function EntityMeta:GetNetworkOrigin() return self:GetPos() end
+function EntityMeta:GetNetworkAngles() return self:GetAngles() end
+function EntityMeta:GetVelocity()
+	local i, hp = IDX[self], E.HOTP
+	if i and hp and i > 0 and i < 8192 then
+		local b = i * 32
+		local m = hp[b]
+		if m ~= 0 and bit.band(m, 64) ~= 0 and bit.band(hp[b + 30], 7) == 7 then
+			local f, o = E.HOTF, i * 8
+			return V(f[o], f[o + 1], f[o + 2])
+		end
+	end
+	return vec(self, "velocity")
+end
+function EntityMeta:SetVelocity(v) local i = IDX[self] if i and i >= 0 then if self:IsPlayer() then E.setvec(i, "velimpulse", v.x, v.y, v.z) else E.setvec(i, "velocity", v.x, v.y, v.z) end end end
+function EntityMeta:GetAbsVelocity() return self:GetVelocity() end
+function EntityMeta:GetForward() return self:GetAngles():Forward() end
+function EntityMeta:GetRight() return self:GetAngles():Right() end
+function EntityMeta:GetUp() return self:GetAngles():Up() end
+function EntityMeta:EyePos() return self:GetPos() + V(0, 0, num(self, "viewoffset_z", 0)) end
+function EntityMeta:EyeAngles() return self:GetAngles() end
+function EntityMeta:WorldSpaceCenter() return self:GetPos() end
+function EntityMeta:LocalToWorld(v) return LocalToWorld(v, Angle(0, 0, 0), self:GetPos(), self:GetAngles()) end
+function EntityMeta:WorldToLocal(v) return WorldToLocal(v, Angle(0, 0, 0), self:GetPos(), self:GetAngles()) end
+function EntityMeta:LocalToWorldAngles(a) local _, r = LocalToWorld(V(0, 0, 0), a, self:GetPos(), self:GetAngles()) return r end
+function EntityMeta:WorldToLocalAngles(a) local _, r = WorldToLocal(V(0, 0, 0), a, self:GetPos(), self:GetAngles()) return r end
+E.MSTR = {}
+function EntityMeta:GetModel()
+	local i = IDX[self]
+	if not i or i < 0 then return nil end
+	local hp = E.HOTP
+	if hp and i < 8192 then
+		local m = hp[i * 32]
+		if m ~= 0 then
+			if bit.band(m, 128) == 0 then return nil end
+			local mi = hp[i * 32 + 7]
+			local c = E.MSTR[mi]
+			if c ~= nil then return c end
+			c = E.get(i, "model")
+			if c ~= nil then E.MSTR[mi] = c end
+			return c
+		end
+	end
+	return E.get(i, "model")
+end
+function EntityMeta:SetModel(m) local i = IDX[self] if i and i >= 0 then E.setstr(i, "model", tostring(m)) end end
+function EntityMeta:Health()
+	local i, hp = IDX[self], E.HOTP
+	if hp and i and i >= 0 and i < 8192 then
+		local m = hp[i * 32]
+		if m ~= 0 then if bit.band(m, 8) ~= 0 then return hp[i * 32 + 3] end return 0 end
+	end
+	return num(self, "health")
+end
+function EntityMeta:SetHealth(h) local i = IDX[self] if i and i >= 0 then E.setint(i, "health", floor(tonumber(h) or 0)) end end
+function EntityMeta:GetMaxHealth() return num(self, "maxhealth", 100) end
+function EntityMeta:SetMaxHealth(h) local i = IDX[self] if i and i >= 0 then E.setint(i, "maxhealth", floor(tonumber(h) or 0)) end end
+function EntityMeta:GetMoveType()
+	local i, hp = IDX[self], E.HOTP
+	if hp and i and i >= 0 and i < 8192 then
+		local m = hp[i * 32]
+		if m ~= 0 then if bit.band(m, 4) ~= 0 then return hp[i * 32 + 2] end return 0 end
+	end
+	return num(self, "movetype")
+end
+function EntityMeta:SetMoveType(m) local i = IDX[self] if i and i >= 0 then E.setint(i, "movetype", floor(m)) end end
+function EntityMeta:GetCollisionGroup() return num(self, "collisiongroup") end
+function EntityMeta:SetCollisionGroup(m) local i = IDX[self] if i and i >= 0 then E.setint(i, "collisiongroup", floor(m)) end end
+function EntityMeta:GetFlags() return num(self, "flags") end
+function EntityMeta:AddFlags(f) local i = IDX[self] if i and i >= 0 then E.setint(i, "flags", bit.bor(num(self, "flags"), f)) end end
+function EntityMeta:RemoveFlags(f) local i = IDX[self] if i and i >= 0 then E.setint(i, "flags", bit.band(num(self, "flags"), bit.bnot(f))) end end
+function EntityMeta:IsFlagSet(f) return bit.band(num(self, "flags"), f) ~= 0 end
+function EntityMeta:IsOnGround() return bit.band(num(self, "flags"), 1) ~= 0 end
+EntityMeta.OnGround = EntityMeta.IsOnGround
+function EntityMeta:GetSkin() return num(self, "skin") end
+function EntityMeta:SetSkin(s) local i = IDX[self] if i and i >= 0 then E.setint(i, "skin", floor(s)) end end
+function EntityMeta:GetColor()
+	local c = num(self, "color", 0xffffffff)
+	return Color(c % 256, floor(c / 256) % 256, floor(c / 65536) % 256, floor(c / 16777216) % 256)
+end
+function EntityMeta:GetColor4Part()
+	local c = num(self, "color", 0xffffffff)
+	return c % 256, floor(c / 256) % 256, floor(c / 65536) % 256, floor(c / 16777216) % 256
+end
+function EntityMeta:SetColor(c)
+	local i = IDX[self]
+	if not i or i < 0 or not c then return end
+	local v = (c.r or 255) + (c.g or 255) * 256 + (c.b or 255) * 65536 + (c.a or 255) * 16777216
+	E.setint(i, "color", floor(v))
+end
+function EntityMeta:GetRenderMode() return num(self, "rendermode") end
+function EntityMeta:SetRenderMode(m) local i = IDX[self] if i and i >= 0 then E.setint(i, "rendermode", floor(m)) end end
+function EntityMeta:GetOwner() local i = IDX[self] if not i or i < 0 then return NULL end local o = E.get(i, "owner") return o and wrap(o) or NULL end
+function EntityMeta:SetOwner(o) local i = IDX[self] if i and i >= 0 then E.setint(i, "owner", (o and IDX[o] and IDX[o] >= 0) and IDX[o] or -1) end end
+function EntityMeta:Team() return num(self, "team") end
+function EntityMeta:IsPlayer() return getmetatable(self) == PlayerMeta or rawequal(debug.getmetatable(self), proxymt.Player) end
+function EntityMeta:IsNPC() return rawequal(debug.getmetatable(self), proxymt.NPC) end
+function EntityMeta:IsWeapon() return rawequal(debug.getmetatable(self), proxymt.Weapon) end
+function EntityMeta:IsVehicle() return rawequal(debug.getmetatable(self), proxymt.Vehicle) end
+function EntityMeta:IsNextBot() return rawequal(debug.getmetatable(self), proxymt.NextBot) end
+function EntityMeta:IsRagdoll() return CLASSES[self] == "prop_ragdoll" end
+function EntityMeta:IsWorld() local i = IDX[self] return i == 0 or (i ~= nil and i >= 8192) end
+function EntityMeta:IsDormant() return false end
+function EntityMeta:IsSolid() return true end
+function EntityMeta:GetCreationID() return (IDX[self] or 0) * 1024 + (SERIAL[self] or 0) end
+function EntityMeta:MapCreationID() local v = num(self, "prop:m_iMapCreatedID", -1) if v == nil then return -1 end return v end
+function EntityMeta:CreatedByMap() return self:MapCreationID() >= 0 end
+function EntityMeta:GetWorkshopID() return nil end
+function EntityMeta:Remove() local i = IDX[self] if i and i > 0 and valid(self) then __lemni_hrun("EntityRemoved", self) E.remove(i) end end
+function EntityMeta:GetParent() return NULL end
+function EntityMeta:GetChildren() return {} end
+function EntityMeta:GetNoDraw() return bit.band(num(self, "effects"), 32) ~= 0 end
+function EntityMeta:SetNoDraw(b)
+	local i = IDX[self]
+	if not i or i < 0 then return end
+	local f = num(self, "effects")
+	f = b and bit.bor(f, 32) or bit.band(f, bit.bnot(32))
+	E.setint(i, "effects", f)
+end
+function EntityMeta:WaterLevel() return 0 end
+function EntityMeta:GetModelScale() return num(self, "modelscale", 1) end
+function EntityMeta:SetModelScale(s) local i = IDX[self] if i and i >= 0 then E.setnum(i, "modelscale", s) end end
+
+local function dtkey(kind, i) return "dt:" .. kind .. ":" .. tostring(math.floor(tonumber(i) or 0)) end
+function EntityMeta:SetDTBool(i, v) local x = IDX[self] if x and x >= 0 then E.setbool(x, dtkey("bool", i), v and true or false) end end
+function EntityMeta:GetDTBool(i) local x = IDX[self] if not x or x < 0 then return false end return E.get(x, dtkey("bool", i)) == true end
+function EntityMeta:SetDTInt(i, v) local x = IDX[self] if x and x >= 0 then E.setint(x, dtkey("int", i), math.floor(tonumber(v) or 0)) end end
+function EntityMeta:GetDTInt(i) local x = IDX[self] if not x or x < 0 then return 0 end return E.get(x, dtkey("int", i)) or 0 end
+function EntityMeta:SetDTFloat(i, v) local x = IDX[self] if x and x >= 0 then E.setnum(x, dtkey("float", i), tonumber(v) or 0) end end
+function EntityMeta:GetDTFloat(i) local x = IDX[self] if not x or x < 0 then return 0 end return E.get(x, dtkey("float", i)) or 0 end
+function EntityMeta:SetDTVector(i, v) local x = IDX[self] if x and x >= 0 and v then E.setvec(x, dtkey("vector", i), v.x, v.y, v.z) end end
+function EntityMeta:GetDTVector(i) local x = IDX[self] if not x or x < 0 then return V(0, 0, 0) end local a, b, c = E.get(x, dtkey("vector", i)) return V(a or 0, b or 0, c or 0) end
+function EntityMeta:SetDTAngle(i, v) local x = IDX[self] if x and x >= 0 and v then E.setvec(x, dtkey("angle", i), v.p, v.y, v.r) end end
+function EntityMeta:GetDTAngle(i) local x = IDX[self] if not x or x < 0 then return A(0, 0, 0) end local a, b, c = E.get(x, dtkey("angle", i)) return A(a or 0, b or 0, c or 0) end
+function EntityMeta:SetDTEntity(i, e) local x = IDX[self] if x and x >= 0 then E.setint(x, dtkey("entity", i), (e and IDX[e] and IDX[e] >= 0 and valid(e)) and IDX[e] or -1) end end
+function EntityMeta:GetDTEntity(i) local x = IDX[self] if not x or x < 0 then return NULL end local v = E.get(x, dtkey("entity", i)) if not v or v < 0 then return NULL end return wrap(v) end
+function EntityMeta:SetDTString(i, v) local x = IDX[self] if x and x >= 0 then E.setstr(x, dtkey("string", i), tostring(v or "")) end end
+function EntityMeta:GetDTString(i) local x = IDX[self] if not x or x < 0 then return "" end return E.get(x, dtkey("string", i)) or "" end
+
+local NWVARS = setmetatable({}, { __mode = "k" })
+local GLOBALS = {}
+local function nw(self)
+	local t = NWVARS[self]
+	if not t then t = {} NWVARS[self] = t end
+	return t
+end
+for _, kind in ipairs({ "Angle", "Bool", "Entity", "Float", "Int", "String", "Vector", "Var" }) do
+	local defaults = { Angle = Angle(0, 0, 0), Bool = false, Float = 0, Int = 0, String = "", Vector = Vector(0, 0, 0) }
+	EntityMeta["GetNW" .. kind] = function(self, k, def)
+		local v = nw(self)[k]
+		if v == nil then
+			if def ~= nil then return def end
+			if kind == "Entity" then return NULL elseif kind == "Angle" then return Angle(0, 0, 0) elseif kind == "Vector" then return Vector(0, 0, 0) end
+			return defaults[kind]
+		end
+		if kind == "Entity" and not IsValid(v) then return def or NULL end
+		return v
+	end
+	EntityMeta["SetNW" .. kind] = function(self, k, v)
+		local t = nw(self)
+		local old = t[k]
+		t[k] = v
+		if old ~= v and __lemni_send_nwvar and IDX[self] and IDX[self] >= 0 then
+			__lemni_send_nwvar(nil, self, kind, k, v)
+		end
+	end
+	EntityMeta["GetNW2" .. kind] = EntityMeta["GetNW" .. kind]
+	EntityMeta["SetNW2" .. kind] = EntityMeta["SetNW" .. kind]
+	EntityMeta["GetNetworked" .. kind] = EntityMeta["GetNW" .. kind]
+	EntityMeta["SetNetworked" .. kind] = EntityMeta["SetNW" .. kind]
+end
+function EntityMeta:GetNWVarTable() return table.Copy(nw(self)) end
+function EntityMeta:GetSerialNumber() return SERIAL[self] or 0 end
+function __lemni_sync_nwvars(ply)
+	local target = ply:EntIndex()
+	for e, vars in pairs(NWVARS) do
+		if valid(e) then
+			for k, v in pairs(vars) do __lemni_send_nwvar(target, e, nil, k, v) end
+		end
+	end
+	for k, v in pairs(GLOBALS) do __lemni_send_nwvar(target, nil, nil, k, v) end
+end
+function EntityMeta:GetNW2VarTable() local out = {} for k, v in pairs(nw(self)) do out[k] = { type = TypeID(v), value = v } end return out end
+function EntityMeta:SetNWVarProxy(k, fn) end
+function EntityMeta:SetNW2VarProxy(k, fn) end
+
+for _, kind in ipairs({ "Angle", "Bool", "Entity", "Float", "Int", "String", "Vector", "Var" }) do
+	local defaults = { Angle = Angle(0, 0, 0), Bool = false, Float = 0, Int = 0, String = "", Vector = Vector(0, 0, 0) }
+	_G["GetGlobal" .. kind] = function(k, def)
+		local v = GLOBALS[k]
+		if v == nil then if def ~= nil then return def end return defaults[kind] end
+		return v
+	end
+	_G["SetGlobal" .. kind] = function(k, v)
+		local old = GLOBALS[k]
+		GLOBALS[k] = v
+		if old ~= v and __lemni_send_nwvar then __lemni_send_nwvar(nil, nil, kind, k, v) end
+	end
+	_G["GetGlobal2" .. kind] = _G["GetGlobal" .. kind]
+	_G["SetGlobal2" .. kind] = _G["SetGlobal" .. kind]
+end
+
+local function pinfo(self)
+	local i = IDX[self]
+	if not i or i < 1 then return end
+	return E.pinfo(i)
+end
+
+function PlayerMeta:Nick() local n = pinfo(self) return n or "" end
+PlayerMeta.Name = PlayerMeta.Nick
+PlayerMeta.GetName = PlayerMeta.Nick
+function PlayerMeta:SteamID64() local _, s = pinfo(self) if s == "1" then return "0" end if not s or s == "0" then return nil end return s end
+function PlayerMeta:SteamID()
+	local _, s, _, _, bot = pinfo(self)
+	if bot then return "BOT" end
+	if s == "1" then return "STEAM_ID_LAN" end
+	if not s or s == "0" then return "STEAM_ID_PENDING" end
+	return util.SteamIDFrom64(s)
+end
+function PlayerMeta:AccountID()
+	local _, s, _, _, bot = pinfo(self)
+	if s == "1" and not bot then return -1 end
+	if bot or not s or s == "0" then return nil end
+	local y, z = string.match(util.SteamIDFrom64(s), "^STEAM_%d+:(%d+):(%d+)$")
+	if not y then return nil end
+	return tonumber(z) * 2 + tonumber(y)
+end
+function PlayerMeta:OwnerSteamID64()
+	local _, s, _, _, bot, _, _, _, _, owner = pinfo(self)
+	if bot or s == "1" then return "0" end
+	if owner and owner ~= "0" then return owner end
+	return s or "0"
+end
+function PlayerMeta:UniqueID()
+	local sid = self:SteamID()
+	if sid == "STEAM_ID_LAN" then return util.CRC("gm_" .. self:IPAddress() .. "_gm") end
+	return util.CRC("gm_" .. sid .. "_gm")
+end
+function PlayerMeta:UserID() local _, _, u = pinfo(self) return u or -1 end
+function PlayerMeta:IPAddress() local _, _, _, ip = pinfo(self) return ip or "" end
+E.ISBOT = setmetatable({}, { __mode = "k" })
+function PlayerMeta:IsBot()
+	local c = E.ISBOT[self]
+	if c ~= nil then return c end
+	local _, _, _, _, b = pinfo(self)
+	if b == nil then return false end
+	c = b == true
+	E.ISBOT[self] = c
+	return c
+end
+function PlayerMeta:IsListenServerHost() return false end
+function PlayerMeta:Ping() local _, _, _, _, _, p = pinfo(self) return p or 0 end
+function PlayerMeta:TimeConnected() local _, _, _, _, _, _, t = pinfo(self) return t and (SysTime() - t) or 0 end
+function PlayerMeta:IsConnected() return valid(self) end
+function PlayerMeta:IsFullyAuthenticated() local _, _, _, _, bot, _, _, _, authed = pinfo(self) return bot == true or authed == true end
+function PlayerMeta:IsTyping() return false end
+function PlayerMeta:InVehicle() return false end
+function PlayerMeta:GetVehicle() return NULL end
+function PlayerMeta:GetActiveWeapon() return NULL end
+function PlayerMeta:GetWeapons() return {} end
+function PlayerMeta:HasWeapon(c) return false end
+function PlayerMeta:GetWeapon(c) return NULL end
+function PlayerMeta:Alive() return num(self, "lifestate") == 0 and num(self, "health") > 0 end
+function PlayerMeta:Armor() return num(self, "armor") end
+function PlayerMeta:SetArmor(a) local i = IDX[self] if i and i >= 0 then E.setint(i, "armor", floor(a)) end end
+function PlayerMeta:SetTeam(t) local i = IDX[self] if i and i >= 0 then E.setint(i, "team", floor(t)) end end
+function PlayerMeta:Frags() return num(self, "frags") end
+function PlayerMeta:SetFrags(n) local i = IDX[self] if i and i > 0 then E.setint(i, "frags", floor(tonumber(n) or 0)) end end
+function PlayerMeta:AddFrags(n) self:SetFrags(self:Frags() + (tonumber(n) or 0)) end
+function PlayerMeta:Deaths() return num(self, "deaths") end
+function PlayerMeta:SetDeaths(n) local i = IDX[self] if i and i > 0 then E.setint(i, "deaths", floor(tonumber(n) or 0)) end end
+function PlayerMeta:AddDeaths(n) self:SetDeaths(self:Deaths() + (tonumber(n) or 0)) end
+function PlayerMeta:GetInfo(k) local i = IDX[self] if not i or i < 1 then return nil end return E.cvar(i, k) or "" end
+function PlayerMeta:GetInfoNum(k, def) local v = tonumber(self:GetInfo(k) or "") if v == nil then return def end return v end
+function PlayerMeta:ChatPrint(msg) local i = IDX[self] if i and i > 0 then E.print(i, 3, tostring(msg)) end end
+function PlayerMeta:PrintMessage(kind, msg) local i = IDX[self] if i and i > 0 then E.print(i, kind, tostring(msg)) end end
+function PlayerMeta:Kick(reason) local i = IDX[self] if i and i > 0 then E.kick(i, reason) end end
+function PlayerMeta:Ban(minutes, kick) if kick then self:Kick("Banned") end end
+function PlayerMeta:SendLua(code) local i = IDX[self] if i and i > 0 then E.sendlua(i, code) end end
+function PlayerMeta:ConCommand(cmd) local i = IDX[self] if i and i > 0 then E.clientcmd(i, cmd) end end
+function PlayerMeta:Kill() self:SetHealth(0) __lemni_hrun("PlayerDeath", self, self, self) end
+function PlayerMeta:KillSilent() self:SetHealth(0) hook.Run("PlayerSilentDeath", self) end
+function PlayerMeta:GetShootPos() return self:EyePos() end
+function PlayerMeta:EyeAngles()
+	local i, hp = IDX[self], E.HOTP
+	if i and hp and i >= 0 and i < 8192 then
+		local b = i * 32
+		if hp[b] ~= 0 then
+			local fm, f, o = hp[b + 30], E.HOTF, i * 8
+			return A(bit.band(fm, 8) ~= 0 and f[o + 3] or 0, bit.band(fm, 16) ~= 0 and f[o + 4] or 0, 0)
+		end
+	end
+	return ang(self, "eyeangles")
+end
+function PlayerMeta:EyePos() return self:GetPos() + V(0, 0, self:Crouching() and 28 or 64) end
+function PlayerMeta:GetAimVector() return self:EyeAngles():Forward() end
+function PlayerMeta:SetEyeAngles(a) local i = IDX[self] if i and i >= 0 then E.setvec(i, "eyeangles", a.p, a.y, a.r) end end
+function PlayerMeta:Crouching() return bit.band(num(self, "flags"), 2) ~= 0 end
+function PlayerMeta:KeyDown(k) return bit.band(num(self, "buttons"), k) ~= 0 end
+function PlayerMeta:KeyDownLast(k) return false end
+function PlayerMeta:KeyPressed(k) return false end
+function PlayerMeta:KeyReleased(k) return false end
+function PlayerMeta:Freeze(b) if b then self:AddFlags(FL_FROZEN or 64) else self:RemoveFlags(FL_FROZEN or 64) end end
+function PlayerMeta:IsFrozen() return self:IsFlagSet(FL_FROZEN or 64) end
+function PlayerMeta:Lock() self:AddFlags(bit.bor(FL_FROZEN or 64, FL_GODMODE or 32768)) self:SetMoveType(MOVETYPE_NONE or 0) end
+function PlayerMeta:UnLock() self:RemoveFlags(bit.bor(FL_FROZEN or 64, FL_GODMODE or 32768)) self:SetMoveType(MOVETYPE_WALK or 2) end
+function PlayerMeta:GodEnable() TABLES[self].__god = true end
+function PlayerMeta:GodDisable() TABLES[self].__god = false end
+function PlayerMeta:HasGodMode() return TABLES[self].__god == true end
+for _, f in ipairs({ "WalkSpeed", "RunSpeed", "CrouchedWalkSpeed", "DuckSpeed", "UnDuckSpeed", "JumpPower", "SlowWalkSpeed", "LadderClimbSpeed", "MaxSpeed", "StepSize" }) do
+	local defaults = { WalkSpeed = 200, RunSpeed = 400, CrouchedWalkSpeed = 0.3, DuckSpeed = 0.3, UnDuckSpeed = 0.3, JumpPower = 200, SlowWalkSpeed = 100, LadderClimbSpeed = 200, MaxSpeed = 400, StepSize = 18 }
+	PlayerMeta["Get" .. f] = function(self) local t = TABLES[self] local v = t and t["__" .. f] if v == nil then return defaults[f] end return v end
+	PlayerMeta["Set" .. f] = function(self, v) local t = TABLES[self] if t then t["__" .. f] = v end end
+end
+function PlayerMeta:Give(class) return NULL end
+function PlayerMeta:StripWeapons() end
+function PlayerMeta:StripWeapon(c) end
+function PlayerMeta:StripAmmo() end
+function PlayerMeta:SelectWeapon(c) end
+function PlayerMeta:SetActiveWeapon(w) end
+function PlayerMeta:GetViewModel() return NULL end
+function PlayerMeta:Spectate(m) end
+function PlayerMeta:UnSpectate() end
+function PlayerMeta:SpectateEntity(e) end
+function PlayerMeta:GetObserverMode() return 0 end
+function PlayerMeta:GetObserverTarget() return NULL end
+function PlayerMeta:Spawn() __lemni_hrun("PlayerSpawn", self) end
+function PlayerMeta:SetPData(k, v) end
+function PlayerMeta:GetPData(k, def) return def end
+function PlayerMeta:IsSpeaking() return false end
+function PlayerMeta:VoiceVolume() return 0 end
+function PlayerMeta:IsMuted() return false end
+function PlayerMeta:PacketLoss() return 0 end
+function PlayerMeta:LastHitGroup() return 0 end
+function PlayerMeta:GetHull() return V(-16, -16, 0), V(16, 16, 72) end
+function PlayerMeta:GetHullDuck() return V(-16, -16, 0), V(16, 16, 36) end
+function PlayerMeta:GetViewOffset() return V(0, 0, 64) end
+function PlayerMeta:GetViewOffsetDucked() return V(0, 0, 28) end
+function PlayerMeta:GetUserGroup() return self:GetNWString("UserGroup", "user") end
+
+ents = ents or {}
+local function allents()
+	local list = E.list()
+	local out = {}
+	for i = 1, #list, 3 do
+		out[#out + 1] = wrap(list[i], list[i + 1], list[i + 2])
+	end
+	return out
+end
+function ents.GetAll() return allents() end
+function ents.GetCount() return #E.list() / 3 end
+function ents.GetEdictCount() local l, n = E.list(), 0 for i = 1, #l, 3 do if l[i] < 8192 then n = n + 1 end end return n end
+function ents.GetByIndex(i) return Entity(i) end
+function ents.FindByClass(pattern)
+	local out = {}
+	local pat = "^" .. string.PatternSafe(pattern):gsub("%%%*", ".*") .. "$"
+	local list = E.list()
+	for i = 1, #list, 3 do
+		if list[i + 2]:match(pat) then out[#out + 1] = wrap(list[i], list[i + 1], list[i + 2]) end
+	end
+	return out
+end
+function ents.FindByName(name)
+	local out = {}
+	for _, e in ipairs(allents()) do if e:GetName() == name then out[#out + 1] = e end end
+	return out
+end
+function ents.FindByModel(model)
+	local out = {}
+	for _, e in ipairs(allents()) do if e:GetModel() == model then out[#out + 1] = e end end
+	return out
+end
+function ents.FindInSphere(pos, radius)
+	local out = {}
+	local r2 = radius * radius
+	for _, e in ipairs(allents()) do
+		if e:GetPos():DistToSqr(pos) <= r2 then out[#out + 1] = e end
+	end
+	return out
+end
+function ents.FindInBox(mins, maxs)
+	local out = {}
+	for _, e in ipairs(allents()) do
+		if e:GetPos():WithinAABox(mins, maxs) then out[#out + 1] = e end
+	end
+	return out
+end
+function ents.FindInCone(pos, dir, dist, cos)
+	local out = {}
+	for _, e in ipairs(allents()) do
+		local d = e:GetPos() - pos
+		local l = d:Length()
+		if l <= dist and (l == 0 or d:GetNormalized():Dot(dir) >= cos) then out[#out + 1] = e end
+	end
+	return out
+end
+function ents.FindAlongRay(a, b) return {} end
+function ents.FindInPVS(v) return allents() end
+local STATE = setmetatable({}, { __mode = "k" })
+local SCRIPTED = {}
+local FIRES = {}
+
+local function state(e)
+	local s = STATE[e]
+	if not s then
+		s = { kv = {}, name = "" }
+		STATE[e] = s
+	end
+	return s
+end
+
+local function sent_info(class)
+	local st = scripted_ents and scripted_ents.Get and scripted_ents.Get(class)
+	if st then
+		local t = st.Type or "anim"
+		local sc = "CSENT_point"
+		if t == "anim" then sc = "CSENT_anim"
+		elseif t == "ai" then sc = "CSENT_AI"
+		elseif t == "nextbot" then sc = "CLuaNextBot" end
+		return st, sc, t
+	end
+	local sw = weapons and weapons.Get and weapons.Get(class)
+	if sw then return sw, "CWeaponSWEP", "weapon" end
+end
+
+__lemni_sent_info = sent_info
+
+local function call_ent(e, name, ...)
+	local t = TABLES[e]
+	local f = t and rawget(t, name)
+	if type(f) == "function" then
+		local ok, a, b = pcall(f, e, ...)
+		if not ok then ErrorNoHalt(tostring(a) .. "\n") return nil end
+		return a, b
+	end
+end
+
+local CLASS_ALIAS = {
+	ai_ally_manager = "ally_manager", ai_battle_line = "battle_line", ai_changehintgroup = "changehintgroup", ai_changetarget = "changetarget",
+	ai_citizen_response_system = "citizen_response_system", ai_goal_actbusy = "goal_actbusy", ai_goal_actbusy_queue = "goal_actbusy_queue",
+	ai_goal_assault = "goal_assault", ai_goal_follow = "goal_follow", ai_goal_injured_follow = "goal_injured_follow", ai_goal_lead = "goal_lead",
+	ai_goal_lead_weapon = "goal_lead_weapon", ai_goal_operator = "goal_operator", ai_goal_police = "goal_police", ai_goal_standoff = "goal_standoff",
+	ai_npc_eventresponsesystem = "npc_eventresponsesystem", ai_relationship = "relationship", ai_script_conditions = "script_conditions",
+	ai_sound = "sound", ai_speechfilter = "speechfilter",
+}
+function ents.Create(class)
+	class = tostring(class or "")
+	if class == "" or class == "player" or class == "worldspawn" then return NULL end
+	if class == "instanced_scripted_scene" then return nil end
+	local st, sc, kind = sent_info(class)
+	local idx, serial = E.create(class, sc, st and class or nil)
+	if not idx then return NULL end
+	cache[idx] = nil
+	local e = wrap(idx, serial, (not st and CLASS_ALIAS[class]) or class)
+	if st then
+		if kind == "weapon" then dsetmt(e, proxymt.Weapon)
+		elseif kind == "nextbot" then dsetmt(e, proxymt.NextBot)
+		elseif kind == "ai" then dsetmt(e, proxymt.NPC) end
+		local t = TABLES[e]
+		for k, v in pairs(st) do t[k] = v end
+		t.ClassName = class
+		t.Entity = e
+		t.Weapon = kind == "weapon" and e or nil
+		SCRIPTED[idx] = e
+		if e.InstallDataTable then pcall(e.InstallDataTable, e) end
+		call_ent(e, "SetupDataTables")
+	end
+	hook.Run("OnEntityCreated", e)
+	return e
+end
+
+function EntityMeta:Spawn()
+	local s = state(self)
+	if s.spawned then return end
+	s.spawned = true
+	local i = IDX[self]
+	if not SCRIPTED[i or -1] then
+		local c = CLASSES[self] or ""
+		if c:sub(1, 5) == "prop_" or c:sub(1, 5) == "item_" or c:sub(1, 7) == "weapon_" then
+			local solid = tonumber(s.kv.solid or "")
+			if solid == nil then solid = 6 end
+			if self:GetSolid() == 0 then self:SetSolid(solid) end
+			if c:sub(1, 12) == "prop_physics" or c:sub(1, 7) == "weapon_" or c:sub(1, 5) == "item_" then self:SetMoveType(MOVETYPE_VPHYSICS or 6) end
+		end
+	end
+	call_ent(self, "Initialize")
+end
+function EntityMeta:Activate() end
+function EntityMeta:GetName() local s = STATE[self] local n = s and s.name if n then return n end if CLASSES[self] == "network" then return "BigNet" end return "" end
+function EntityMeta:SetName(n) state(self).name = tostring(n or "") end
+function EntityMeta:GetKeyValues()
+	local out = {}
+	local s = STATE[self]
+	if s then for k, v in pairs(s.kv) do out[k] = v end end
+	return out
+end
+function EntityMeta:GetInternalVariable(k)
+	k = tostring(k)
+	local i = IDX[self]
+	if i and i >= 0 then
+		local a, b, c = E.get(i, "prop:" .. k)
+		if c ~= nil then
+			if k:sub(1, 5) == "m_ang" then return A(a, b, c) end
+			return V(a, b, c)
+		end
+		if a ~= nil then
+			if type(a) == "number" and (k:match("^m_b%u") or k:match("^m_fIs%u")) then return a ~= 0 end
+			return a
+		end
+	end
+	local s = STATE[self]
+	return s and s.kv[k]
+end
+function EntityMeta:SetSaveValue(k, v) state(self).kv[k] = v return true end
+function EntityMeta:GetSaveTable()
+	local out = self:GetKeyValues()
+	out.m_iName = self:GetName()
+	out.classname = self:GetClass()
+	return out
+end
+
+local function apply_kv(e, k, v)
+	local lk = string.lower(k)
+	if lk == "origin" then
+		local x, y, z = string.match(v, "^%s*(%S+)%s+(%S+)%s+(%S+)")
+		if x then e:SetPos(V(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0)) end
+	elseif lk == "angles" then
+		local x, y, z = string.match(v, "^%s*(%S+)%s+(%S+)%s+(%S+)")
+		if x then e:SetAngles(A(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0)) end
+	elseif lk == "targetname" then
+		e:SetName(v)
+	elseif lk == "model" then
+		if v ~= "" then e:SetModel(v) end
+	elseif lk == "skin" then
+		e:SetSkin(tonumber(v) or 0)
+	elseif lk == "rendercolor" then
+		local r, g, b = string.match(v, "^%s*(%S+)%s+(%S+)%s+(%S+)")
+		if r then local c = e:GetColor() e:SetColor(Color(tonumber(r) or 255, tonumber(g) or 255, tonumber(b) or 255, c.a)) end
+	elseif lk == "renderamt" then
+		local c = e:GetColor() c.a = tonumber(v) or 255 e:SetColor(c)
+	elseif lk == "modelscale" then
+		e:SetModelScale(tonumber(v) or 1)
+	end
+end
+
+function EntityMeta:SetKeyValue(k, v)
+	k = tostring(k) v = tostring(v)
+	local r = hook.Run("EntityKeyValue", self, k, v)
+	if r ~= nil then
+		if r == true then return end
+		v = tostring(r)
+	end
+	state(self).kv[k] = v
+	if call_ent(self, "KeyValue", k, v) == true then return end
+	apply_kv(self, k, v)
+end
+
+function EntityMeta:Fire(input, param, delay, activator, caller)
+	local i = IDX[self]
+	if not i or i < 0 then return end
+	FIRES[#FIRES + 1] = { i, tostring(input or ""), tostring(param or ""), tonumber(delay) or 0, activator, caller }
+end
+EntityMeta.Input = function(self, input, activator, caller, param) return __lemni_accept_input(IDX[self] or -1, input, param, activator, caller, true) end
+
+function __lemni_take_fires()
+	if #FIRES == 0 then return nil end
+	local out = {}
+	for i, f in ipairs(FIRES) do out[i] = { f[1], f[2], f[3], f[4] } end
+	FIRES = {}
+	return out
+end
+
+function __lemni_accept_input(idx, input, param, activator, caller, direct)
+	local e = wrap(idx)
+	if not IsValid(e) and idx ~= 0 then return false end
+	activator = activator or NULL
+	caller = caller or NULL
+	if hook.Run("AcceptInput", e, input, activator, caller, param) == true then return true end
+	if call_ent(e, "AcceptInput", input, activator, caller, param) == true then return true end
+	if string.lower(input) == "kill" or string.lower(input) == "killhierarchy" then
+		if SCRIPTED[idx] then e:Remove() return true end
+	end
+	return false
+end
+
+function __lemni_spawn_map_ent(class, kv)
+	local e = ents.Create(class)
+	if not IsValid(e) then return -1 end
+	for _, p in ipairs(kv) do e:SetKeyValue(p[1], p[2]) end
+	e:Spawn()
+	e:Activate()
+	return e:EntIndex()
+end
+
+function __lemni_map_ent_created(idx, kv)
+	local e = wrap(idx)
+	if not IsValid(e) then return end
+	local s = state(e)
+	for _, p in ipairs(kv) do
+		local k, v = p[1], p[2]
+		local r = hook.Run("EntityKeyValue", e, k, v)
+		if r ~= nil and r ~= true then v = tostring(r) end
+		s.kv[k] = v
+		if string.lower(k) == "targetname" then s.name = v end
+	end
+	hook.Run("OnEntityCreated", e)
+end
+
+function __lemni_ent_removed(idx)
+	SCRIPTED[idx] = nil
+end
+
+local THINK_NEXT = {}
+function EntityMeta:NextThink(t) local i = IDX[self] if i then THINK_NEXT[i] = t end end
+function __lemni_ent_think(now)
+	local sn = (E.sweep_n or 0) + 1
+	if sn >= 66 then
+		sn = 0
+		for e in pairs(TABLES) do if not valid(e) then TABLES[e] = nil end end
+		for e in pairs(STATE) do if not valid(e) then STATE[e] = nil end end
+		for i, e in pairs(cache) do if not valid(e) then cache[i] = nil end end
+	end
+	E.sweep_n = sn
+	for idx, e in pairs(SCRIPTED) do
+		if not valid(e) then
+			SCRIPTED[idx] = nil
+			THINK_NEXT[idx] = nil
+		else
+			local nt = THINK_NEXT[idx]
+			if not nt or nt <= now then
+				THINK_NEXT[idx] = nil
+				local t = TABLES[e]
+				local f = t and rawget(t, "Think")
+				if type(f) == "function" then
+					local ok, r = pcall(f, e)
+					if not ok then ErrorNoHalt(tostring(r) .. "\n") end
+					if not (ok and r == true and THINK_NEXT[idx]) then
+						THINK_NEXT[idx] = (ok and r == true) and now or now + 0.2
+					end
+				else
+					THINK_NEXT[idx] = now + 1
+				end
+			end
+		end
+	end
+end
+
+function EntityMeta:Remove()
+	local i = IDX[self]
+	if not i or i <= 0 or not valid(self) then return end
+	local s = state(self)
+	if s.removing then return end
+	s.removing = true
+	__lemni_hrun("EntityRemoved", self)
+	call_ent(self, "OnRemove")
+	SCRIPTED[i] = nil
+	THINK_NEXT[i] = nil
+	E.remove(i)
+end
+
+function ents.CreateClientProp() return NULL end
+
+player = player or {}
+local function allplayers()
+	local out = {}
+	for _, i in ipairs(E.players()) do out[#out + 1] = wrap(i) end
+	return out
+end
+function player.GetAll() return allplayers() end
+function player.GetHumans() local out = {} for _, p in ipairs(allplayers()) do if not p:IsBot() then out[#out + 1] = p end end return out end
+function player.GetBots() local out = {} for _, p in ipairs(allplayers()) do if p:IsBot() then out[#out + 1] = p end end return out end
+function player.GetCount() return #E.players() end
+function player.GetByID(i) local p = Entity(i) if IsValid(p) and p:IsPlayer() then return p end return NULL end
+function player.GetBySteamID(s) for _, p in ipairs(allplayers()) do if p:SteamID() == s then return p end end return false end
+function player.GetBySteamID64(s) s = tostring(s) for _, p in ipairs(allplayers()) do if p:SteamID64() == s then return p end end return false end
+function player.GetByUniqueID(s) for _, p in ipairs(allplayers()) do if tostring(p:UniqueID()) == tostring(s) then return p end end return false end
+function player.GetByAccountID(s) for _, p in ipairs(allplayers()) do if p:AccountID() == tonumber(s) then return p end end return false end
+function player.CreateNextBot(name) return NULL end
+
+game = game or {}
+function game.GetWorld() return Entity(0) end
+
+function PrintMessage(kind, msg) E.print(-1, kind, tostring(msg)) end
+function BroadcastLua(code) E.sendlua(-1, code) end
+
+function util.PrecacheModel(m) return E.precache_model(tostring(m)) end
+function util.PrecacheSound(s) return E.precache_sound(tostring(s)) end
+
+local AMMO = {}
+local AMMO_BY_NAME = {}
+do
+local STOCK_AMMO = {
+	{ name = "AR2", dmgtype = 2, tracer = 4, plydmg = "sk_plr_dmg_ar2", npcdmg = "sk_npc_dmg_ar2", maxcarry = "sk_max_ar2", force = 667.97302246094, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "AR2AltFire", dmgtype = 67108864, tracer = 0, plydmg = 0, npcdmg = 0, maxcarry = "sk_max_ar2_altfire", force = 0, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "Pistol", dmgtype = 2, tracer = 4, plydmg = "sk_plr_dmg_pistol", npcdmg = "sk_npc_dmg_pistol", maxcarry = "sk_max_pistol", force = 667.97302246094, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "SMG1", dmgtype = 2, tracer = 4, plydmg = "sk_plr_dmg_smg1", npcdmg = "sk_npc_dmg_smg1", maxcarry = "sk_max_smg1", force = 667.97302246094, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "357", dmgtype = 2, tracer = 4, plydmg = "sk_plr_dmg_357", npcdmg = "sk_npc_dmg_357", maxcarry = "sk_max_357", force = 10905.681640625, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "XBowBolt", dmgtype = 2, tracer = 1, plydmg = "sk_plr_dmg_crossbow", npcdmg = "sk_npc_dmg_crossbow", maxcarry = "sk_max_crossbow", force = 17449.08984375, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "Buckshot", dmgtype = 536870914, tracer = 1, plydmg = "sk_plr_dmg_buckshot", npcdmg = "sk_npc_dmg_buckshot", maxcarry = "sk_max_buckshot", force = 1308.6817626953, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "RPG_Round", dmgtype = 8, tracer = 0, plydmg = "sk_plr_dmg_rpg_round", npcdmg = "sk_npc_dmg_rpg_round", maxcarry = "sk_max_rpg_round", force = 0, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "SMG1_Grenade", dmgtype = 8, tracer = 0, plydmg = "sk_plr_dmg_smg1_grenade", npcdmg = "sk_npc_dmg_smg1_grenade", maxcarry = "sk_max_smg1_grenade", force = 0, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "Grenade", dmgtype = 8, tracer = 0, plydmg = "sk_plr_dmg_grenade", npcdmg = "sk_npc_dmg_grenade", maxcarry = "sk_max_grenade", force = 0, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "slam", dmgtype = 8, tracer = 0, plydmg = 0, npcdmg = 0, maxcarry = 5, force = 0, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "AlyxGun", dmgtype = 2, tracer = 1, plydmg = "sk_plr_dmg_alyxgun", npcdmg = "sk_npc_dmg_alyxgun", maxcarry = "sk_max_alyxgun", force = 667.97302246094, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "SniperRound", dmgtype = 1073741826, tracer = 0, plydmg = "sk_plr_dmg_sniper_round", npcdmg = "sk_npc_dmg_sniper_round", maxcarry = "sk_max_sniper_round", force = 10633.0390625, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "SniperPenetratedRound", dmgtype = 1073741826, tracer = 0, plydmg = "sk_dmg_sniper_penetrate_plr", npcdmg = "sk_dmg_sniper_penetrate_npc", maxcarry = "sk_max_sniper_round", force = 2453.7783203125, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "Thumper", dmgtype = 512, tracer = 0, plydmg = 10, npcdmg = 10, maxcarry = 2, force = 0, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "Gravity", dmgtype = 128, tracer = 0, plydmg = 0, npcdmg = 0, maxcarry = 8, force = 0, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "Battery", dmgtype = 128, tracer = 0, plydmg = 0, npcdmg = 0, maxcarry = 0, force = 0, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "GaussEnergy", dmgtype = 256, tracer = 0, plydmg = "sk_jeep_gauss_damage", npcdmg = "sk_jeep_gauss_damage", maxcarry = "sk_max_gauss_round", force = 14177.385742188, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "CombineCannon", dmgtype = 2, tracer = 1, plydmg = "sk_npc_dmg_gunship_to_plr", npcdmg = "sk_npc_dmg_gunship", maxcarry = 0, force = 13500, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "AirboatGun", dmgtype = 33554432, tracer = 1, plydmg = "sk_plr_dmg_airboat", npcdmg = "sk_npc_dmg_airboat", maxcarry = 0, force = 16.358522415161, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "StriderMinigun", dmgtype = 2, tracer = 1, plydmg = 5, npcdmg = 5, maxcarry = 15, force = 9000, flags = 1, minsplash = 4, maxsplash = 8 },
+	{ name = "HelicopterGun", dmgtype = 2, tracer = 4, plydmg = "sk_npc_dmg_helicopter_to_plr", npcdmg = "sk_npc_dmg_helicopter", maxcarry = "sk_max_smg1", force = 1335.9460449219, flags = 3, minsplash = 4, maxsplash = 8 },
+	{ name = "9mmRound", dmgtype = 4098, tracer = 1, plydmg = "sk_plr_dmg_9mm_bullet", npcdmg = "sk_npc_dmg_9mm_bullet", maxcarry = "sk_max_9mm_bullet", force = 1806.2535400391, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "357Round", dmgtype = 4098, tracer = 0, plydmg = "sk_plr_dmg_357_bullet", npcdmg = "sk_plr_dmg_357_bullet", maxcarry = "sk_max_357_bullet", force = 10633.0390625, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "BuckshotHL1", dmgtype = 536870914, tracer = 1, plydmg = "sk_plr_dmg_hl1buckshot", npcdmg = "sk_plr_dmg_hl1buckshot", maxcarry = "sk_max_hl1buckshot", force = 654.34088134766, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "XBowBoltHL1", dmgtype = 4098, tracer = 1, plydmg = "sk_plr_dmg_xbow_bolt_plr", npcdmg = 0, maxcarry = "sk_max_xbow_bolt", force = 654.34088134766, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "MP5_Grenade", dmgtype = 72, tracer = 0, plydmg = "sk_plr_dmg_mp5_grenade", npcdmg = 0, maxcarry = "sk_max_mp5_grenade", force = 0, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "RPG_Rocket", dmgtype = 72, tracer = 0, plydmg = "sk_plr_dmg_rpg", npcdmg = 0, maxcarry = "sk_max_rpg_rocket", force = 0, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "Uranium", dmgtype = 1024, tracer = 0, plydmg = 0, npcdmg = 0, maxcarry = "sk_max_uranium", force = 0, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "GrenadeHL1", dmgtype = 72, tracer = 0, plydmg = "sk_plr_dmg_hl1grenade", npcdmg = 0, maxcarry = "sk_max_hl1grenade", force = 0, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "Hornet", dmgtype = 2, tracer = 0, plydmg = "sk_plr_dmg_hornet", npcdmg = "sk_npc_dmg_hornet", maxcarry = "sk_max_hornet", force = 327.17044067383, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "Snark", dmgtype = 4, tracer = 0, plydmg = "sk_snark_dmg_bite", npcdmg = 0, maxcarry = "sk_max_snark", force = 0, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "TripMine", dmgtype = 72, tracer = 0, plydmg = "sk_plr_dmg_hl1tripmine", npcdmg = 0, maxcarry = "sk_max_hl1tripmine", force = 0, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "Satchel", dmgtype = 72, tracer = 0, plydmg = "sk_plr_dmg_hl1satchel", npcdmg = 0, maxcarry = "sk_max_hl1satchel", force = 0, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "12mmRound", dmgtype = 4098, tracer = 1, plydmg = 0, npcdmg = "sk_npc_dmg_12mm_bullet", maxcarry = 0, force = 981.51135253906, flags = 0, minsplash = 4, maxsplash = 8 },
+	{ name = "StriderMinigunDirect", dmgtype = 2, tracer = 1, plydmg = 2, npcdmg = 2, maxcarry = 15, force = 9000, flags = 1, minsplash = 4, maxsplash = 8 },
+	{ name = "CombineHeavyCannon", dmgtype = 2, tracer = 1, plydmg = 40, npcdmg = 40, maxcarry = 0, force = 90000, flags = 1, minsplash = 4, maxsplash = 8 },
+}
+for i, a in ipairs(STOCK_AMMO) do
+	AMMO[i] = a
+	AMMO_BY_NAME[string.lower(a.name)] = i
+end
+local function ammo_num(v)
+	if type(v) == "string" then return GetConVarNumber and GetConVarNumber(v) or 0 end
+	return tonumber(v) or 0
+end
+
+game = game or {}
+function game.AddAmmoType(t)
+	if not istable(t) or not t.name then return end
+	local key = string.lower(t.name)
+	if AMMO_BY_NAME[key] then return end
+	local id = #AMMO + 1
+	if id > 255 then return end
+	AMMO[id] = { name = t.name, maxcarry = t.maxcarry or -2, dmgtype = tonumber(t.dmgtype) or 2, tracer = tonumber(t.tracer) or 0, plydmg = t.plydmg or 0, npcdmg = t.npcdmg or 0, force = tonumber(t.force) or 1000, flags = tonumber(t.flags) or 0, minsplash = tonumber(t.minsplash) or 4, maxsplash = tonumber(t.maxsplash) or 8 }
+	AMMO_BY_NAME[key] = id
+end
+function game.GetAmmoID(name)
+	if type(name) == "number" then return name end
+	return AMMO_BY_NAME[string.lower(tostring(name or ""))] or -1
+end
+function game.GetAmmoName(id) local a = AMMO[tonumber(id) or -1] return a and a.name or nil end
+function game.GetAmmoMax(id)
+	local a = AMMO[tonumber(id) or -1]
+	if not a then return -2 end
+	if a.maxcarry == -2 then return 9999 end
+	return ammo_num(a.maxcarry)
+end
+function game.GetAmmoData(id)
+	local a = AMMO[tonumber(id) or -1]
+	if not a then return nil end
+	return { name = a.name, dmgtype = a.dmgtype, tracer = a.tracer, plydmg = a.plydmg, npcdmg = a.npcdmg, maxcarry = a.maxcarry, force = a.force, flags = a.flags, minsplash = a.minsplash, maxsplash = a.maxsplash }
+end
+function game.GetAmmoTypes() local out = {} for i, a in ipairs(AMMO) do out[i] = a.name end return out end
+function game.BuildAmmoTypes() return game.GetAmmoTypes() end
+function game.GetAmmoDamageType(id) local a = AMMO[tonumber(id) or -1] return a and a.dmgtype or 0 end
+function game.GetAmmoForce(id) local a = AMMO[tonumber(id) or -1] return a and a.force or 0 end
+function game.GetAmmoPlayerDamage(id) local a = AMMO[tonumber(id) or -1] return a and ammo_num(a.plydmg) or 0 end
+function game.GetAmmoNPCDamage(id) local a = AMMO[tonumber(id) or -1] return a and ammo_num(a.npcdmg) or 0 end
+end
+
+local function eidx(e) local i = e and IDX[e] if i and i >= 0 then return i end end
+
+local function weapon_list(ply)
+	local i = eidx(ply)
+	if not i then return {} end
+	local s = E.get(i, "weapons") or ""
+	local out = {}
+	for w in string.gmatch(s, "%d+") do
+		local e = wrap(tonumber(w))
+		if IsValid(e) then out[#out + 1] = e end
+	end
+	return out
+end
+
+function PlayerMeta:GetWeapons() return weapon_list(self) end
+function PlayerMeta:GetWeapon(class)
+	for _, w in ipairs(weapon_list(self)) do if w:GetClass() == class then return w end end
+	return NULL
+end
+function PlayerMeta:HasWeapon(class) return IsValid(self:GetWeapon(class)) end
+function PlayerMeta:GetActiveWeapon()
+	local i = eidx(self)
+	if not i then return NULL end
+	local hp = E.HOTP
+	if hp and i <= 255 and hp[i * 32] ~= 0 then
+		local a = hp[i * 32 + 17]
+		if a == 0 then return NULL end
+		return wrap(a - 1)
+	end
+	local w = E.get(i, "activeweapon")
+	if not w or w < 0 then return NULL end
+	return wrap(w)
+end
+function PlayerMeta:GetViewModel(n)
+	local i = eidx(self)
+	if not i then return NULL end
+	local v = E.get(i, "viewmodel:" .. tostring(math.floor(tonumber(n) or 0)))
+	if not v or v < 0 then return NULL end
+	return wrap(v)
+end
+function PlayerMeta:GetHands()
+	local i = eidx(self)
+	if not i then return NULL end
+	local v = E.get(i, "hands")
+	if not v or v < 0 then return NULL end
+	return wrap(v)
+end
+function PlayerMeta:SetHands(e) local i = eidx(self) if i then E.setint(i, "hands", eidx(e) or -1) end end
+
+function PlayerMeta:GetAmmoCount(t)
+	local i = eidx(self)
+	local id = type(t) == "number" and math.floor(t) or game.GetAmmoID(t)
+	if not i or id < 0 then return 0 end
+	return E.get(i, "ammo:" .. id) or 0
+end
+function PlayerMeta:SetAmmo(n, t)
+	local i = eidx(self)
+	local id = type(t) == "number" and math.floor(t) or game.GetAmmoID(t)
+	if not i or id < 0 then return end
+	E.setint(i, "ammo:" .. id, math.floor(tonumber(n) or 0))
+end
+function PlayerMeta:GiveAmmo(n, t, hidden)
+	local id = type(t) == "number" and math.floor(t) or game.GetAmmoID(t)
+	n = math.floor(tonumber(n) or 0)
+	if n <= 0 then return 0 end
+	if id < 1 or id > #AMMO then return 0 end
+	local over = GetConVarNumber and GetConVarNumber("gmod_maxammo") or 0
+	local max = over > 0 and over or game.GetAmmoMax(id)
+	local old = self:GetAmmoCount(id)
+	local add = math.min(n, max - old)
+	if add < 1 then return 0 end
+	if not hidden then self:EmitSound("BaseCombatCharacter.AmmoPickup") end
+	self:SetAmmo(old + add, id)
+	hook.Run("PlayerAmmoChanged", self, id, old, old + add)
+	return add
+end
+function PlayerMeta:RemoveAmmo(n, t) self:SetAmmo(math.max(0, self:GetAmmoCount(t) - (tonumber(n) or 0)), t) end
+function PlayerMeta:RemoveAllAmmo() for id = 1, #AMMO do if self:GetAmmoCount(id) > 0 then self:SetAmmo(0, id) end end end
+function PlayerMeta:StripAmmo() self:RemoveAllAmmo() end
+function PlayerMeta:GetAmmo() local out = {} for id = 1, #AMMO do local c = self:GetAmmoCount(id) if c > 0 then out[id] = c end end return out end
+
+local function wprop(w, k, def) local i = eidx(w) if not i then return def end local v = __lemni_hprop(i, k) if v == nil then return def end return v end
+local function wset(w, k, v) local i = eidx(w) if i then E.setint(i, "prop:" .. k, math.floor(tonumber(v) or 0)) end end
+function WeaponMeta:Clip1()
+	local i, hp = eidx(self), E.HOTP
+	if hp and i and i < 8192 then
+		local m = hp[i * 32]
+		if m ~= 0 then if bit.band(m, 512) ~= 0 then return hp[i * 32 + 9] - 1 end return -1 end
+	end
+	return wprop(self, "m_iClip1", 0) - 1
+end
+function WeaponMeta:Clip2()
+	local i, hp = eidx(self), E.HOTP
+	if hp and i and i < 8192 then
+		local m = hp[i * 32]
+		if m ~= 0 then if bit.band(m, 1024) ~= 0 then return hp[i * 32 + 10] - 1 end return -1 end
+	end
+	return wprop(self, "m_iClip2", 0) - 1
+end
+function WeaponMeta:SetClip1(n) wset(self, "m_iClip1", math.min(math.max(math.floor(tonumber(n) or 0), -1), 65534) + 1) end
+function WeaponMeta:SetClip2(n) wset(self, "m_iClip2", math.min(math.max(math.floor(tonumber(n) or 0), -1), 65534) + 1) end
+function WeaponMeta:GetPrimaryAmmoType()
+	local t = TABLES[self]
+	if t and t.Primary and t.Primary.Ammo then return game.GetAmmoID(t.Primary.Ammo) end
+	return wprop(self, "m_iPrimaryAmmoType", -1)
+end
+function WeaponMeta:GetSecondaryAmmoType()
+	local t = TABLES[self]
+	if t and t.Secondary and t.Secondary.Ammo then return game.GetAmmoID(t.Secondary.Ammo) end
+	return wprop(self, "m_iSecondaryAmmoType", -1)
+end
+function WeaponMeta:GetMaxClip1() local t = TABLES[self] return t and t.Primary and t.Primary.ClipSize or -1 end
+function WeaponMeta:GetMaxClip2() local t = TABLES[self] return t and t.Secondary and t.Secondary.ClipSize or -1 end
+function WeaponMeta:IsScripted() return SCRIPTED[eidx(self) or -1] ~= nil end
+function WeaponMeta:IsWeapon() return true end
+function WeaponMeta:GetSlot() local t = TABLES[self] return t and t.Slot or 0 end
+function WeaponMeta:GetSlotPos() local t = TABLES[self] return t and t.SlotPos or 0 end
+function WeaponMeta:GetPrintName() local t = TABLES[self] return t and t.PrintName or self:GetClass() end
+function WeaponMeta:GetWeaponViewModel() local t = TABLES[self] return t and t.ViewModel or "" end
+function WeaponMeta:GetWeaponWorldModel() local t = TABLES[self] return t and t.WorldModel or "" end
+function WeaponMeta:HasAmmo()
+	local o = self:GetOwner()
+	if self:Clip1() > 0 or self:Clip2() > 0 then return true end
+	if IsValid(o) and o:IsPlayer() then return o:GetAmmoCount(self:GetPrimaryAmmoType()) > 0 or o:GetAmmoCount(self:GetSecondaryAmmoType()) > 0 end
+	return false
+end
+function WeaponMeta:SetNextPrimaryFire(t) local i = IDX[self] t = tonumber(t) or 0 state(self).npf = t if i then E.setnum(i, "prop:m_flNextPrimaryAttack", t) end end
+function WeaponMeta:SetNextSecondaryFire(t) local i = IDX[self] t = tonumber(t) or 0 state(self).nsf = t if i then E.setnum(i, "prop:m_flNextSecondaryAttack", t) end end
+function WeaponMeta:GetNextPrimaryFire() local i = IDX[self] local v = i and E.get(i, "prop:m_flNextPrimaryAttack") if type(v) == "number" then return v end return state(self).npf or 0 end
+function WeaponMeta:GetNextSecondaryFire() local i = IDX[self] local v = i and E.get(i, "prop:m_flNextSecondaryAttack") if type(v) == "number" then return v end return state(self).nsf or 0 end
+function WeaponMeta:SetHoldType(h) state(self).holdtype = h end
+function WeaponMeta:GetHoldType() local t = TABLES[self] return state(self).holdtype or (t and t.HoldType) or "normal" end
+function WeaponMeta:SetLastShootTime(t) state(self).lastshoot = t or CurTime() end
+function WeaponMeta:LastShootTime() return state(self).lastshoot or 0 end
+function WeaponMeta:SetDeploySpeed(s) state(self).deployspeed = s end
+function WeaponMeta:GetDeploySpeed() return state(self).deployspeed or math.Clamp(GetConVarNumber and GetConVarNumber("sv_defaultdeployspeed") or 4, 0.1, 10) end
+function WeaponMeta:AllowsAutoSwitchFrom() local t = TABLES[self] if t and t.AutoSwitchFrom ~= nil then return t.AutoSwitchFrom end return true end
+function WeaponMeta:AllowsAutoSwitchTo() local t = TABLES[self] if t and t.AutoSwitchTo ~= nil then return t.AutoSwitchTo end return true end
+function WeaponMeta:IsWeaponVisible() return not self:GetNoDraw() end
+function WeaponMeta:SendWeaponAnim(act) state(self).activity = act end
+function WeaponMeta:SetActivity(act) state(self).activity = act end
+function WeaponMeta:GetActivity() return state(self).activity or 0 end
+function WeaponMeta:GetWeight() local t = TABLES[self] return t and t.Weight or 0 end
+function WeaponMeta:CallOnClient(name, arg)
+	local o = self:GetOwner()
+	if IsValid(o) and o:IsPlayer() then o:SendLua("local w = Entity(" .. self:EntIndex() .. ") if IsValid(w) and w[" .. string.format("%q", tostring(name)) .. "] then w[" .. string.format("%q", tostring(name)) .. "](w, " .. string.format("%q", tostring(arg or "")) .. ") end") end
+end
+function WeaponMeta:DefaultReload(act)
+	local o = self:GetOwner()
+	if not IsValid(o) or not o:IsPlayer() then return false end
+	local max = self:GetMaxClip1()
+	local clip = self:Clip1()
+	if max <= 0 or clip >= max then return false end
+	local id = self:GetPrimaryAmmoType()
+	local have = o:GetAmmoCount(id)
+	if have <= 0 then return false end
+	local take = math.min(max - clip, have)
+	self:SetClip1(clip + take)
+	o:RemoveAmmo(take, id)
+	self:SendWeaponAnim(act)
+	return true
+end
+
+function PlayerMeta:SelectWeapon(class)
+	local w = class
+	if type(class) == "string" then w = self:GetWeapon(class) end
+	if not IsValid(w) then return end
+	local old = self:GetActiveWeapon()
+	if old == w then return end
+	if __lemni_can_switch and not __lemni_can_switch(self, old, w) then return end
+	if hook.Run("PlayerSwitchWeapon", self, old, w) == true then return end
+	if IsValid(old) then
+		if __lemni_holster then
+			if __lemni_holster(self, old, w) == false then return end
+		else
+			local r = call_ent(old, "Holster", w)
+			if r == false then return end
+		end
+	end
+	E.setint(IDX[self], "activeweapon", IDX[w])
+	call_ent(w, "Deploy")
+end
+function PlayerMeta:SetActiveWeapon(w) local i = eidx(self) if i then E.setint(i, "activeweapon", eidx(w) or -1) end end
+function PlayerMeta:SwitchToDefaultWeapon()
+	local list = self:GetWeapons()
+	if list[1] then self:SelectWeapon(list[1]) end
+end
+
+function PlayerMeta:Give(class, noAmmo)
+	local i = eidx(self)
+	if not i then return NULL end
+	class = tostring(class or "")
+	if self:HasWeapon(class) then
+		return NULL
+	end
+	local w = ents.Create(class)
+	if not IsValid(w) then return NULL end
+	local t = TABLES[w]
+	if t and (t.ViewModel or t.WorldModel) then
+		E.setstr(IDX[w], "weaponmodels", tostring(t.ViewModel or "") .. "|" .. tostring(t.WorldModel or ""))
+		if t.WorldModel and t.WorldModel ~= "" then w:SetModel(t.WorldModel) end
+	end
+	w:SetPos(self:GetPos())
+	w:Spawn()
+	if hook.Run("PlayerCanPickupWeapon", self, w) == false then w:Remove() return NULL end
+	if not E.setint(i, "give", IDX[w]) then w:Remove() return NULL end
+	if t and t.Primary then
+		local id = game.GetAmmoID(t.Primary.Ammo or "")
+		if id > 0 then E.setint(IDX[w], "prop:m_iPrimaryAmmoType", id) end
+		local cs, dc = tonumber(t.Primary.ClipSize) or -1, tonumber(t.Primary.DefaultClip) or 0
+		if not noAmmo and dc > 0 then
+			if cs > 0 then
+				w:SetClip1(math.min(dc, cs))
+				if dc > cs and id > 0 then self:GiveAmmo(dc - cs, id, true) end
+			elseif id > 0 then
+				self:GiveAmmo(dc, id, true)
+			end
+		else
+			w:SetClip1(cs > 0 and 0 or -1)
+		end
+	end
+	if t and t.Secondary then
+		local id = game.GetAmmoID(t.Secondary.Ammo or "")
+		if id > 0 then E.setint(IDX[w], "prop:m_iSecondaryAmmoType", id) end
+		local cs = tonumber(t.Secondary.ClipSize) or -1
+		w:SetClip2(cs > 0 and (noAmmo and 0 or math.min(tonumber(t.Secondary.DefaultClip) or 0, cs)) or -1)
+	end
+	if __lemni_engine_equip then __lemni_engine_equip(w, self, noAmmo) end
+	call_ent(w, "Equip", self)
+	call_ent(w, "OwnerChanged")
+	hook.Run("WeaponEquip", w, self)
+	local cur = self:GetActiveWeapon()
+	if not IsValid(cur) or (__lemni_should_autoswitch and __lemni_should_autoswitch(cur, w)) then __lemni_select_weapon_raw(self, w) end
+	return w
+end
+
+function PlayerMeta:StripWeapon(class)
+	local w = self:GetWeapon(class)
+	if IsValid(w) then
+		E.setint(IDX[self], "strip", IDX[w])
+		w:Remove()
+	end
+end
+function PlayerMeta:StripWeapons()
+	for _, w in ipairs(self:GetWeapons()) do
+		E.setint(IDX[self], "strip", IDX[w])
+		w:Remove()
+	end
+end
+function PlayerMeta:DropWeapon(w, target, vel)
+	w = w or self:GetActiveWeapon()
+	if not IsValid(w) then return end
+	E.setint(IDX[self], "strip", IDX[w])
+	call_ent(w, "OnDrop")
+	w:SetPos(self:GetShootPos() + self:GetAimVector() * 32)
+	if not IsValid(self:GetActiveWeapon()) then self:SwitchToDefaultWeapon() end
+end
+function PlayerMeta:DropNamedWeapon(class) self:DropWeapon(self:GetWeapon(class)) end
+function PlayerMeta:PickupWeapon(w)
+	if not IsValid(w) then return false end
+	if hook.Run("PlayerCanPickupWeapon", self, w) == false then return false end
+	if E.setint(IDX[self], "give", IDX[w]) then if __lemni_engine_equip then __lemni_engine_equip(w, self, false) end call_ent(w, "Equip", self) hook.Run("WeaponEquip", w, self) return true end
+	return false
+end
+
+function __lemni_select_weapon(pidx, widx)
+	local p = wrap(pidx)
+	local w = wrap(widx)
+	if not IsValid(p) or not IsValid(w) then return end
+	if w:GetOwner() ~= p then return end
+	__lemni_select_weapon_raw(p, w)
+end
+
+function EntityMeta:SetParent(p, att)
+	local i = eidx(self)
+	if not i then return end
+	E.setint(i, "parent", eidx(p) or -1)
+	if att then E.setint(i, "prop:m_iParentAttachment", math.max(0, math.floor(tonumber(att) or 0))) end
+end
+function EntityMeta:GetParent()
+	local i = eidx(self)
+	if not i then return NULL end
+	local p = E.get(i, "parent")
+	if not p or p < 0 then return NULL end
+	return wrap(p)
+end
+function EntityMeta:GetChildren()
+	local out = {}
+	local me = eidx(self)
+	if not me then return out end
+	for _, e in ipairs(ents.GetAll()) do
+		if eidx(e) ~= me and E.get(eidx(e), "parent") == me then out[#out + 1] = e end
+	end
+	return out
+end
+function EntityMeta:GetEffects()
+	local i, hp = IDX[self], E.HOTP
+	if hp and i and i >= 0 and i < 8192 then
+		local m = hp[i * 32]
+		if m ~= 0 then if bit.band(m, 32) ~= 0 then return hp[i * 32 + 5] end return 0 end
+	end
+	return num(self, "effects")
+end
+function EntityMeta:AddEffects(f) local i = eidx(self) if i then E.setint(i, "effects", bit.bor(num(self, "effects"), f)) end end
+function EntityMeta:RemoveEffects(f) local i = eidx(self) if i then E.setint(i, "effects", bit.band(num(self, "effects"), bit.bnot(f))) end end
+function EntityMeta:IsEffectActive(f) return bit.band(num(self, "effects"), f) ~= 0 end
+function EntityMeta:SetEffects(f) local i = eidx(self) if i then E.setint(i, "effects", math.floor(f)) end end
+function EntityMeta:DrawShadow(b) if b then self:RemoveEffects(16) else self:AddEffects(16) end end
+function EntityMeta:SetTransmitWithParent(b) state(self).twp = b end
+function EntityMeta:DeleteOnRemove(e)
+	local s = state(self)
+	s.dor = s.dor or {}
+	s.dor[#s.dor + 1] = e
+end
+function EntityMeta:DontDeleteOnRemove(e)
+	local s = STATE[self]
+	if not s or not s.dor then return end
+	for k, v in ipairs(s.dor) do if v == e then table.remove(s.dor, k) return end end
+end
+
+local base_remove = EntityMeta.Remove
+function EntityMeta:Remove()
+	local s = STATE[self]
+	local dor = s and s.dor
+	base_remove(self)
+	if dor then
+		for _, e in ipairs(dor) do if IsValid(e) then e:Remove() end end
+	end
+end
+function PlayerMeta:SetClassID(id) local i = eidx(self) if i then E.setint(i, "prop:m_PlayerClass", math.floor(tonumber(id) or 0)) end end
+function PlayerMeta:GetClassID()
+	local i = eidx(self)
+	if not i then return 0 end
+	local hp = E.HOTP
+	if hp and i < 8192 then
+		local m = hp[i * 32]
+		if m ~= 0 then if bit.band(m, 64) ~= 0 then return hp[i * 32 + 6] end return 0 end
+	end
+	return E.get(i, "prop:m_PlayerClass") or 0
+end
+
+local MDL_CACHE = {}
+local mdlload = __lemni_mdl
+function __lemni_model_info(path)
+	if not path or path == "" then return nil end
+	local key = string.lower(path)
+	local m = MDL_CACHE[key]
+	if m == nil then
+		m = mdlload(key) or false
+		if m then
+			m.seqbyname = {}
+			m.seqbyact = {}
+			for i, s in ipairs(m.sequences) do
+				local idx = i - 1
+				local ln = string.lower(s.name)
+				if m.seqbyname[ln] == nil then m.seqbyname[ln] = idx end
+				if s.act ~= "" then
+					local la = string.lower(s.act)
+					m.seqbyact[la] = m.seqbyact[la] or {}
+					table.insert(m.seqbyact[la], idx)
+				end
+			end
+			m.bonebyname = {}
+			for i, b in ipairs(m.bones) do m.bonebyname[string.lower(b.name)] = i - 1 end
+			m.attbyname = {}
+			for i, a in ipairs(m.attachments) do m.attbyname[string.lower(a.name)] = i end
+		end
+		MDL_CACHE[key] = m
+	end
+	return m or nil
+end
+local minfo = __lemni_model_info
+
+local ACT_NAMES
+local function act_name(act)
+	if type(act) == "string" then return string.lower(act) end
+	if not ACT_NAMES then
+		ACT_NAMES = {}
+		for k, v in pairs(_G) do
+			if type(k) == "string" and k:sub(1, 4) == "ACT_" and type(v) == "number" and ACT_NAMES[v] == nil then ACT_NAMES[v] = string.lower(k) end
+		end
+	end
+	return ACT_NAMES[act]
+end
+
+local function emdl(e) return minfo(e:GetModel()) end
+
+function EntityMeta:GetNumBodyGroups() local m = emdl(self) return m and #m.bodyparts or 1 end
+function EntityMeta:GetBodygroupCount(g) local m = emdl(self) local bp = m and m.bodyparts[(tonumber(g) or 0) + 1] return bp and bp.num or 0 end
+function EntityMeta:GetBodygroupName(g) local m = emdl(self) local bp = m and m.bodyparts[(tonumber(g) or 0) + 1] return bp and bp.name or "" end
+function EntityMeta:FindBodygroupByName(name)
+	local m = emdl(self)
+	if not m then return -1 end
+	name = string.lower(tostring(name))
+	for i, bp in ipairs(m.bodyparts) do if string.lower(bp.name) == name then return i - 1 end end
+	return -1
+end
+function EntityMeta:GetBodygroup(g)
+	local m = emdl(self)
+	local bp = m and m.bodyparts[(tonumber(g) or 0) + 1]
+	if not bp or bp.num == 0 or bp.base == 0 then return 0 end
+	return math.floor(num(self, "prop:m_nBody") / bp.base) % bp.num
+end
+function EntityMeta:SetBodygroup(g, v)
+	local i = IDX[self]
+	if not i or i < 0 then return end
+	local m = emdl(self)
+	local bp = m and m.bodyparts[(tonumber(g) or 0) + 1]
+	if not bp or bp.num == 0 or bp.base == 0 then return end
+	v = math.Clamp(math.floor(tonumber(v) or 0), 0, bp.num - 1)
+	local body = num(self, "prop:m_nBody")
+	local cur = math.floor(body / bp.base) % bp.num
+	E.setint(i, "prop:m_nBody", body - cur * bp.base + v * bp.base)
+end
+function EntityMeta:SetBodyGroups(str)
+	str = tostring(str or "")
+	for k = 1, #str do
+		local c = str:sub(k, k)
+		local v = tonumber(c, 36)
+		if v then self:SetBodygroup(k - 1, v) end
+	end
+end
+function EntityMeta:GetBodyGroups()
+	local m = emdl(self)
+	local out = {}
+	if not m then return out end
+	for i, bp in ipairs(m.bodyparts) do
+		local sub = {}
+		for j, n in ipairs(bp.models) do sub[j - 1] = n end
+		out[i] = { id = i - 1, name = bp.name, num = bp.num, submodels = sub }
+	end
+	return out
+end
+function EntityMeta:SkinCount() local m = emdl(self) return m and math.max(1, m.skins) or 1 end
+function EntityMeta:GetMaterials() local m = emdl(self) return m and table.Copy(m.materials) or {} end
+function EntityMeta:GetModelRadius()
+	local m = emdl(self)
+	if not m then return 0 end
+	local a, b = Vector(m.hullmin[1], m.hullmin[2], m.hullmin[3]), Vector(m.hullmax[1], m.hullmax[2], m.hullmax[3])
+	return (b - a):Length() * 0.5
+end
+function EntityMeta:GetModelBounds()
+	local m = emdl(self)
+	if not m then return Vector(0, 0, 0), Vector(0, 0, 0) end
+	return Vector(m.hullmin[1], m.hullmin[2], m.hullmin[3]), Vector(m.hullmax[1], m.hullmax[2], m.hullmax[3])
+end
+EntityMeta.GetModelRenderBounds = EntityMeta.GetModelBounds
+function EntityMeta:GetModelKeyValues() local m = emdl(self) return m and m.keyvalues ~= "" and util.KeyValuesToTable(m.keyvalues) or {} end
+
+function EntityMeta:LookupSequence(name)
+	local m = emdl(self)
+	if not m then return -1, 0 end
+	local ln = string.lower(tostring(name))
+	local idx = m.seqbyname[ln]
+	if idx == nil then
+		local list = m.seqbyact[ln]
+		idx = list and list[1]
+	end
+	if idx == nil then return -1, 0 end
+	return idx, m.sequences[idx + 1].duration
+end
+function EntityMeta:GetSequenceCount() local m = emdl(self) return m and #m.sequences or 0 end
+function EntityMeta:GetSequenceName(i) local m = emdl(self) local s = m and m.sequences[(tonumber(i) or 0) + 1] return s and s.name or "Unknown" end
+function EntityMeta:GetSequenceList()
+	local m = emdl(self)
+	local out = {}
+	if m then for i, s in ipairs(m.sequences) do out[i - 1] = s.name end end
+	return out
+end
+function EntityMeta:SequenceDuration(i)
+	local m = emdl(self)
+	if not m then return 0 end
+	if i == nil then i = num(self, "prop:m_nSequence") end
+	local s = m.sequences[(tonumber(i) or 0) + 1]
+	return s and s.duration or 0
+end
+function EntityMeta:GetSequenceActivityName(i) local m = emdl(self) local s = m and m.sequences[(tonumber(i) or 0) + 1] return s and s.act or "" end
+function EntityMeta:GetSequenceActivity(i)
+	local n = self:GetSequenceActivityName(i)
+	if n == "" then return -1 end
+	return _G[string.upper(n)] or -1
+end
+function EntityMeta:GetSequenceInfo(i)
+	local m = emdl(self)
+	local s = m and m.sequences[(tonumber(i) or 0) + 1]
+	if not s then return nil end
+	return { label = s.name, activityname = s.act, activity = self:GetSequenceActivity(i), actweight = s.weight, flags = s.flags, numblends = 1, fadeintime = 0.2, fadeouttime = 0.2 }
+end
+function EntityMeta:GetSequenceMoveDist() return 0 end
+function EntityMeta:SelectWeightedSequence(act)
+	local m = emdl(self)
+	local an = act_name(act)
+	if not m or not an then return -1 end
+	local list = m.seqbyact[an]
+	if not list or #list == 0 then return -1 end
+	if #m.sequences == 1 then return list[1] end
+	local cur = num(self, "prop:m_nSequence")
+	local cs = m.sequences[cur + 1]
+	if cs and cs.act == an and (cs.weight or 0) < 0 then return cur end
+	local total = 0
+	for _, idx in ipairs(list) do total = total + math.abs(m.sequences[idx + 1].weight or 1) end
+	local r = __lemni_shared_random_int("SelectWeightedSequence", 0, total - 1)
+	if r == nil then r = math.random(0, math.max(total - 1, 0)) end
+	for _, idx in ipairs(list) do
+		local w = math.abs(m.sequences[idx + 1].weight or 1)
+		if r < w then return idx end
+		r = r - w
+	end
+	return list[#list]
+end
+function EntityMeta:SelectWeightedSequenceSeeded(act) return self:SelectWeightedSequence(act) end
+function EntityMeta:GetSequence() return num(self, "prop:m_nSequence") end
+function EntityMeta:ResetSequence(seq)
+	local i = IDX[self]
+	if not i or i < 0 then return end
+	if type(seq) == "string" then seq = self:LookupSequence(seq) end
+	seq = math.floor(tonumber(seq) or 0)
+	if seq < 0 then return end
+	E.setint(i, "prop:m_nSequence", seq)
+	E.setint(i, "prop:m_nNewSequenceParity", (num(self, "prop:m_nNewSequenceParity") + 1) % 8)
+	E.setint(i, "prop:m_nResetEventsParity", (num(self, "prop:m_nResetEventsParity") + 1) % 8)
+	E.setnum(i, "prop:m_flCycle", 0)
+end
+EntityMeta.SetSequence = function(self, seq)
+	local i = IDX[self]
+	if not i or i < 0 then return end
+	if type(seq) == "string" then seq = self:LookupSequence(seq) end
+	seq = math.floor(tonumber(seq) or 0)
+	if seq >= 0 then E.setint(i, "prop:m_nSequence", seq) end
+end
+function EntityMeta:ResetSequenceInfo() end
+function EntityMeta:GetCycle() return num(self, "prop:m_flCycle") end
+function EntityMeta:SetCycle(c) local i = IDX[self] if i and i >= 0 then E.setnum(i, "prop:m_flCycle", math.Clamp(tonumber(c) or 0, 0, 1)) end end
+function EntityMeta:GetPlaybackRate() return num(self, "prop:m_flPlaybackRate", 1) end
+function EntityMeta:SetPlaybackRate(r) local i = IDX[self] if i and i >= 0 then E.setnum(i, "prop:m_flPlaybackRate", tonumber(r) or 1) end end
+function EntityMeta:FrameAdvance() return 0 end
+
+function EntityMeta:LookupBone(name) local m = emdl(self) if not m then return nil end return m.bonebyname[string.lower(tostring(name))] end
+function EntityMeta:GetBoneCount() local m = emdl(self) return m and #m.bones or 0 end
+function EntityMeta:GetBoneName(i) local m = emdl(self) local b = m and m.bones[(tonumber(i) or 0) + 1] return b and b.name or "__INVALIDBONE__" end
+function EntityMeta:GetBoneParent(i) local m = emdl(self) local b = m and m.bones[(tonumber(i) or 0) + 1] return b and b.parent or -1 end
+function EntityMeta:GetBonePosition(i)
+	local m = emdl(self)
+	local b = m and m.bones[(tonumber(i) or 0) + 1]
+	if not b then return self:GetPos(), self:GetAngles() end
+	return self:LocalToWorld(Vector(b.pos[1], b.pos[2], b.pos[3])), self:GetAngles()
+end
+function EntityMeta:LookupAttachment(name) local m = emdl(self) if not m then return 0 end return m.attbyname[string.lower(tostring(name))] or 0 end
+function EntityMeta:GetAttachments()
+	local m = emdl(self)
+	local out = {}
+	if m then for i, a in ipairs(m.attachments) do out[i] = { id = i, name = a.name } end end
+	return out
+end
+function EntityMeta:GetAttachment(id)
+	local m = emdl(self)
+	local a = m and m.attachments[tonumber(id) or 0]
+	if not a then return nil end
+	local aa = a.ang
+	return { Pos = self:LocalToWorld(Vector(a.pos[1], a.pos[2], a.pos[3])), Ang = aa and self:LocalToWorldAngles(Angle(aa[1], aa[2], aa[3])) or self:GetAngles(), Bone = a.bone }
+end
+function EntityMeta:GetNumPoseParameters() local m = emdl(self) return m and #m.pose or 0 end
+function EntityMeta:LookupPoseParameter(name)
+	local m = emdl(self)
+	if not m then return -1 end
+	name = string.lower(tostring(name))
+	for i, p in ipairs(m.pose) do if string.lower(p.name) == name then return i - 1 end end
+	return -1
+end
+function EntityMeta:GetPoseParameterName(i) local m = emdl(self) local p = m and m.pose[(tonumber(i) or 0) + 1] return p and p.name or "" end
+function EntityMeta:GetPoseParameterRange(i) local m = emdl(self) local p = m and m.pose[(tonumber(i) or 0) + 1] if not p then return 0, 1 end return p.start, p["end"] end
+function EntityMeta:SetPoseParameter(name, v)
+	local idx = type(name) == "number" and name or self:LookupPoseParameter(name)
+	if idx < 0 then return end
+	state(self).pose = state(self).pose or {}
+	state(self).pose[idx] = tonumber(v) or 0
+end
+function EntityMeta:GetPoseParameter(name)
+	local idx = type(name) == "number" and name or self:LookupPoseParameter(name)
+	local s = STATE[self]
+	return s and s.pose and s.pose[idx] or 0
+end
+function EntityMeta:ClearPoseParameters() local s = STATE[self] if s then s.pose = nil end end
+
+local function vm_send(vm, seq, rate, w)
+	if not IsValid(vm) or seq == nil or seq < 0 then return end
+	local i = IDX[vm]
+	if not i then return end
+	E.setint(i, "prop:m_nSequence", seq)
+	E.setint(i, "prop:m_nAnimationParity", (num(vm, "prop:m_nAnimationParity") + 1) % 8)
+	E.setnum(i, "prop:m_flCycle", 0)
+	E.setint(i, "prop:m_nNewSequenceParity", (num(vm, "prop:m_nNewSequenceParity") + 1) % 8)
+	E.setint(i, "prop:m_nResetEventsParity", (num(vm, "prop:m_nResetEventsParity") + 1) % 8)
+	E.setnum(i, "prop:m_flPlaybackRate", rate or 1)
+	local wi = IsValid(w) and IDX[w]
+	if wi then E.setint(wi, "prop:m_nSequence", seq) end
+	state(vm).seqstart = CurTime()
+end
+function EntityMeta:SendViewModelMatchingSequence(seq) seq = tonumber(seq) if seq then vm_send(self, seq) end end
+
+function WeaponMeta:SendWeaponAnim(act)
+	state(self).activity = act
+	local o = self:GetOwner()
+	if not IsValid(o) or not o:IsPlayer() then return end
+	local vm = o:GetViewModel(0)
+	if not IsValid(vm) then return end
+	local seq = vm:SelectWeightedSequence(act)
+	vm_send(vm, seq, 1, self)
+	local wi = IDX[self]
+	if wi and seq and seq >= 0 then E.setnum(wi, "prop:m_flTimeWeaponIdle", CurTime() + (vm:SequenceDuration(seq) or 0)) end
+end
+
+local base_select = PlayerMeta.SelectWeapon
+function PlayerMeta:SelectWeapon(class)
+	local before = self:GetActiveWeapon()
+	base_select(self, class)
+	local now = self:GetActiveWeapon()
+	if IsValid(now) and now ~= before and not (__lemni_engine_deploy and __lemni_engine_deploy(self, now, before)) then
+		local vm = self:GetViewModel(0)
+		if IsValid(vm) then
+			local draw = ACT_VM_DRAW or 172
+			local seq = vm:SelectWeightedSequence(draw)
+			if seq >= 0 then
+				local speed = now:GetDeploySpeed()
+				local ready = CurTime() + math.max(vm:SequenceDuration(seq), 0) / speed
+				state(now).activity = draw
+				state(now).vm_idle_at = ready
+				vm_send(vm, seq, speed, now)
+				if CLASSES[now] ~= "weapon_physcannon" then
+					if now:GetNextPrimaryFire() < ready then now:SetNextPrimaryFire(ready) end
+					if now:GetNextSecondaryFire() < ready then now:SetNextSecondaryFire(ready) end
+				elseif __lemni_gravgun_deploy then
+					__lemni_gravgun_deploy(self, now)
+					state(now).vm_idle_at = ready
+				end
+			else
+				local vi = IDX[vm]
+				if vi then E.setint(vi, "prop:m_nSequence", 0) E.setnum(vi, "prop:m_flPlaybackRate", now:GetDeploySpeed()) end
+			end
+			hook.Run("OnViewModelChanged", vm, nil, vm:GetModel())
+		end
+	end
+end
+
+local TQ = {}
+local function filter_list(filter, out)
+	if filter == nil then return out end
+	if IDX[filter] then
+		local i = IDX[filter]
+		if i >= 0 then out[#out + 1] = i end
+		return out
+	end
+	local ft = rawtype(filter)
+	if ft == "table" then
+		for _, f in pairs(filter) do
+			if type(f) == "string" then
+				for _, e in ipairs(ents.FindByClass(f)) do local i = IDX[e] if i and i >= 0 then out[#out + 1] = i end end
+			else
+				local i = IDX[f]
+				if i and i >= 0 then out[#out + 1] = i end
+			end
+		end
+	elseif ft == "userdata" then
+		local i = IDX[filter]
+		if i and i >= 0 then out[#out + 1] = i end
+	end
+	return out
+end
+
+local function do_trace(t, hull)
+	local s = t.start or vector_origin
+	local e = t.endpos or s
+	TQ[1], TQ[2], TQ[3] = s.x, s.y, s.z
+	TQ[4], TQ[5], TQ[6] = e.x, e.y, e.z
+	if hull then
+		local mn, mx = t.mins or vector_origin, t.maxs or vector_origin
+		TQ[7], TQ[8], TQ[9] = mn.x, mn.y, mn.z
+		TQ[10], TQ[11], TQ[12] = mx.x, mx.y, mx.z
+	else
+		TQ[7], TQ[8], TQ[9], TQ[10], TQ[11], TQ[12] = 0, 0, 0, 0, 0, 0
+	end
+	local mask = t.mask or MASK_SOLID or 33570827
+	local flags = 0
+	if t.ignoreworld then flags = flags + 1 end
+	local filt = t.filter
+	local list = {}
+	local fn = type(filt) == "function" and filt or nil
+	if not fn then filter_list(filt, list) end
+	local whitelist = t.whitelist
+	local r, hit
+	for _ = 1, 32 do
+		r = E.trace(TQ, mask, list, flags)
+		local ent = r[8]
+		if ent > 0 and (fn or whitelist) then
+			local ee = wrap(ent)
+			local keep
+			if fn then keep = fn(ee) ~= false else keep = true end
+			if whitelist then keep = not keep end
+			if keep == false or keep == nil then
+				list[#list + 1] = ent
+			else
+				break
+			end
+		else
+			break
+		end
+	end
+	local out = t.output or {}
+	local ent = r[8]
+	local frac = r[1]
+	out.Fraction = frac
+	out.HitPos = Vector(r[2], r[3], r[4])
+	out.HitNormal = Vector(r[5], r[6], r[7])
+	out.StartPos = Vector(s.x, s.y, s.z)
+	local dir = e - s
+	local len = dir:Length()
+	out.Normal = len > 0 and dir / len or Vector(0, 0, 0)
+	out.Hit = frac < 1 or r[9]
+	out.StartSolid = r[9]
+	out.AllSolid = r[10]
+	out.FractionLeftSolid = 0
+	out.Contents = r[11]
+	out.Entity = ent >= 0 and (ent == 0 and game.GetWorld() or wrap(ent)) or NULL
+	out.HitWorld = ent == 0
+	out.HitNonWorld = ent > 0
+	out.HitSky = bit.band(r[12], 4) ~= 0
+	out.HitNoDraw = bit.band(r[12], 128) ~= 0
+	out.HitTexture = r[13] ~= "" and r[13] or "**empty**"
+	out.HitGroup = r[14]
+	out.HitBox = r[18] or 0
+	if r[19] == true then __lemni_hbtested[out] = true end
+	out.PhysicsBone = r[17] or 0
+	out.SurfaceProps = r[15] or 0
+	out.SurfaceFlags = r[12]
+	out.DispFlags = 0
+	out.MatType = out.Hit and (r[16] or 67) or 0
+	return out
+end
+
+__lemni_hbtested = setmetatable({}, { __mode = "k" })
+util = util or {}
+function util.TraceLine(t) return do_trace(t or {}, false) end
+function util.TraceHull(t) return do_trace(t or {}, true) end
+function util.TraceEntity(t, ent)
+	t = t or {}
+	local mn, mx = Vector(-16, -16, 0), Vector(16, 16, 72)
+	if IsValid(ent) then mn, mx = ent:OBBMins(), ent:OBBMaxs() end
+	local q = { start = t.start, endpos = t.endpos, mins = mn, maxs = mx, mask = t.mask, filter = t.filter or ent, output = t.output }
+	return do_trace(q, true)
+end
+util.TraceEntityHull = util.TraceEntity
+function util.QuickTrace(origin, dir, filter) return util.TraceLine({ start = origin, endpos = origin + dir, filter = filter }) end
+function util.IsInWorld(pos)
+	local r = E.trace({ pos.x, pos.y, pos.z, pos.x, pos.y, pos.z, 0, 0, 0, 0, 0, 0 }, MASK_SOLID_BRUSHONLY or 16395, {}, 2)
+	return not r[9]
+end
+function util.PointContents(pos)
+	local r = E.trace({ pos.x, pos.y, pos.z, pos.x, pos.y, pos.z, 0, 0, 0, 0, 0, 0 }, -1, {}, 2)
+	return r[9] and r[11] or 0
+end
+
+function EntityMeta:OBBMins() local a, b, c = E.get(IDX[self] or 0, "prop:m_vecMins") return Vector(a or 0, b or 0, c or 0) end
+function EntityMeta:OBBMaxs() local a, b, c = E.get(IDX[self] or 0, "prop:m_vecMaxs") return Vector(a or 0, b or 0, c or 0) end
+function EntityMeta:OBBCenter() return (self:OBBMins() + self:OBBMaxs()) * 0.5 end
+function EntityMeta:WorldSpaceCenter() return self:LocalToWorld(self:OBBCenter()) end
+function EntityMeta:WorldSpaceAABB()
+	local mn, mx = self:OBBMins(), self:OBBMaxs()
+	local p = self:GetPos()
+	local a = self:GetAngles()
+	if self:GetSolid() == 2 or self:IsPlayer() or (a.p == 0 and a.y == 0 and a.r == 0) then return p + mn, p + mx end
+	local f, r, u = a:Forward(), a:Right(), a:Up()
+	local c = (mn + mx) * 0.5
+	local e = (mx - mn) * 0.5
+	local w = p + f * c.x - r * c.y + u * c.z
+	local ex = math.abs(f.x) * e.x + math.abs(r.x) * e.y + math.abs(u.x) * e.z
+	local ey = math.abs(f.y) * e.x + math.abs(r.y) * e.y + math.abs(u.y) * e.z
+	local ez = math.abs(f.z) * e.x + math.abs(r.z) * e.y + math.abs(u.z) * e.z
+	return Vector(w.x - ex, w.y - ey, w.z - ez), Vector(w.x + ex, w.y + ey, w.z + ez)
+end
+function EntityMeta:BoundingRadius() return (self:OBBMaxs() - self:OBBMins()):Length() * 0.5 end
+function EntityMeta:SetCollisionBounds(mn, mx)
+	local i = IDX[self]
+	if not i or i < 0 then return end
+	E.setvec(i, "prop:m_vecMins", mn.x, mn.y, mn.z)
+	E.setvec(i, "prop:m_vecMaxs", mx.x, mx.y, mx.z)
+	E.setvec(i, "prop:m_vecMinsPreScaled", mn.x, mn.y, mn.z)
+	E.setvec(i, "prop:m_vecMaxsPreScaled", mx.x, mx.y, mx.z)
+end
+function EntityMeta:SetCollisionBoundsWS(a, b)
+	local p = self:GetPos()
+	self:SetCollisionBounds(Vector(math.min(a.x, b.x), math.min(a.y, b.y), math.min(a.z, b.z)) - p, Vector(math.max(a.x, b.x), math.max(a.y, b.y), math.max(a.z, b.z)) - p)
+end
+function EntityMeta:GetCollisionBounds() return self:OBBMins(), self:OBBMaxs() end
+function EntityMeta:SetSolid(s) local i = IDX[self] if i and i >= 0 then E.setint(i, "prop:m_nSolidType", math.floor(tonumber(s) or 0)) end end
+function EntityMeta:GetSolid() return num(self, "prop:m_nSolidType") end
+function EntityMeta:SetSolidFlags(f) local i = IDX[self] if i and i >= 0 then E.setint(i, "prop:m_usSolidFlags", math.floor(tonumber(f) or 0)) end end
+function EntityMeta:GetSolidFlags() return num(self, "prop:m_usSolidFlags") end
+function EntityMeta:AddSolidFlags(f) self:SetSolidFlags(bit.bor(self:GetSolidFlags(), f)) end
+function EntityMeta:RemoveSolidFlags(f) self:SetSolidFlags(bit.band(self:GetSolidFlags(), bit.bnot(f))) end
+function EntityMeta:SetNotSolid(b) if b then self:AddSolidFlags(FSOLID_NOT_SOLID or 4) else self:RemoveSolidFlags(FSOLID_NOT_SOLID or 4) end end
+function EntityMeta:SetTrigger(b) if b then self:AddSolidFlags(FSOLID_TRIGGER or 8) else self:RemoveSolidFlags(FSOLID_TRIGGER or 8) end end
+function EntityMeta:GetTrigger() return bit.band(self:GetSolidFlags(), FSOLID_TRIGGER or 8) ~= 0 end
+function EntityMeta:IsSolid() return self:GetSolid() ~= 0 and bit.band(self:GetSolidFlags(), FSOLID_NOT_SOLID or 4) == 0 end
+function EntityMeta:SetCollisionGroup(m) local i = IDX[self] if i and i >= 0 then E.setint(i, "collisiongroup", math.floor(m)) end end
+
+function EntityMeta:PhysicsInitBox(mn, mx)
+	self:SetCollisionBounds(mn, mx)
+	self:SetSolid(SOLID_BBOX or 2)
+	self:SetMoveType(MOVETYPE_VPHYSICS or 6)
+	return true
+end
+function EntityMeta:PhysicsInitSphere(r)
+	r = tonumber(r) or 1
+	self:SetCollisionBounds(Vector(-r, -r, -r), Vector(r, r, r))
+	self:SetSolid(SOLID_BBOX or 2)
+	self:SetMoveType(MOVETYPE_VPHYSICS or 6)
+	return true
+end
+function EntityMeta:PhysicsInit(solid)
+	local m = __lemni_model_info(self:GetModel() or "")
+	if m then
+		self:SetCollisionBounds(Vector(m.hullmin[1], m.hullmin[2], m.hullmin[3]), Vector(m.hullmax[1], m.hullmax[2], m.hullmax[3]))
+	end
+	solid = tonumber(solid) or 6
+	self:SetSolid(solid)
+	if solid == (SOLID_VPHYSICS or 6) then self:SetMoveType(MOVETYPE_VPHYSICS or 6) end
+	return m ~= nil
+end
+function EntityMeta:PhysicsInitStatic(solid) local r = self:PhysicsInit(solid) self:SetMoveType(MOVETYPE_NONE or 0) return r end
+function EntityMeta:PhysicsInitShadow() return self:PhysicsInit(SOLID_VPHYSICS or 6) end
+function EntityMeta:PhysicsInitConvex(points)
+	if type(points) ~= "table" or #points == 0 then return false end
+	local mn, mx = Vector(math.huge, math.huge, math.huge), Vector(-math.huge, -math.huge, -math.huge)
+	for _, p in ipairs(points) do
+		mn = Vector(math.min(mn.x, p.x), math.min(mn.y, p.y), math.min(mn.z, p.z))
+		mx = Vector(math.max(mx.x, p.x), math.max(mx.y, p.y), math.max(mx.z, p.z))
+	end
+	self:SetCollisionBounds(mn, mx)
+	self:SetSolid(SOLID_VPHYSICS or 6)
+	return true
+end
+function EntityMeta:PhysicsInitMultiConvex(list)
+	if type(list) ~= "table" then return false end
+	local all = {}
+	for _, c in ipairs(list) do for _, p in ipairs(c) do all[#all + 1] = p end end
+	return self:PhysicsInitConvex(all)
+end
+function EntityMeta:PhysicsDestroy() end
+function EntityMeta:SetModel(m)
+	local i = IDX[self]
+	if not i or i < 0 then return end
+	m = tostring(m or "")
+	E.setstr(i, "model", m)
+	local info = __lemni_model_info(m)
+	if info and not self:IsPlayer() then
+		E.setvec(i, "prop:m_vecMins", info.hullmin[1], info.hullmin[2], info.hullmin[3])
+		E.setvec(i, "prop:m_vecMaxs", info.hullmax[1], info.hullmax[2], info.hullmax[3])
+		E.setvec(i, "prop:m_vecMinsPreScaled", info.hullmin[1], info.hullmin[2], info.hullmin[3])
+		E.setvec(i, "prop:m_vecMaxsPreScaled", info.hullmax[1], info.hullmax[2], info.hullmax[3])
+	end
+end
+
+local CmdMeta = metas.CUserCmd
+local MoveMeta = metas.CMoveData
+CmdMeta.MetaName = "CUserCmd"
+MoveMeta.MetaName = "CMoveData"
+CmdMeta.__index = CmdMeta
+MoveMeta.__index = MoveMeta
+local CF = setmetatable({}, { __mode = "k" })
+local MF = setmetatable({}, { __mode = "k" })
+local CMDS, MVS, OLDBTN = {}, {}, {}
+
+local function newcmd() local p = newproxy(false) dsetmt(p, CmdMeta) CF[p] = {} return p end
+local function newmv() local p = newproxy(false) dsetmt(p, MoveMeta) MF[p] = {} return p end
+
+function CmdMeta:CommandNumber() return CF[self].num or 0 end
+function CmdMeta:TickCount() return CF[self].tick or 0 end
+function CmdMeta:GetButtons() return CF[self].buttons or 0 end
+function CmdMeta:SetButtons(b) CF[self].buttons = math.floor(tonumber(b) or 0) end
+function CmdMeta:KeyDown(k) return bit.band(CF[self].buttons or 0, k) ~= 0 end
+function CmdMeta:AddKey(k) local f = CF[self] f.buttons = bit.bor(f.buttons or 0, k) end
+function CmdMeta:RemoveKey(k) local f = CF[self] f.buttons = bit.band(f.buttons or 0, bit.bnot(k)) end
+function CmdMeta:ClearButtons() CF[self].buttons = 0 end
+function CmdMeta:ClearMovement() local f = CF[self] f.fwd, f.side, f.up = 0, 0, 0 end
+function CmdMeta:GetForwardMove() return CF[self].fwd or 0 end
+function CmdMeta:GetSideMove() return CF[self].side or 0 end
+function CmdMeta:GetUpMove() return CF[self].up or 0 end
+function CmdMeta:SetForwardMove(v) CF[self].fwd = tonumber(v) or 0 end
+function CmdMeta:SetSideMove(v) CF[self].side = tonumber(v) or 0 end
+function CmdMeta:SetUpMove(v) CF[self].up = tonumber(v) or 0 end
+function CmdMeta:GetViewAngles() local f = CF[self] return Angle(f.p or 0, f.y or 0, f.r or 0) end
+function CmdMeta:SetViewAngles(a) local f = CF[self] f.p, f.y, f.r = a.p, a.y, a.r end
+function CmdMeta:GetMouseX() return CF[self].mx or 0 end
+function CmdMeta:GetMouseY() return CF[self].my or 0 end
+function CmdMeta:SetMouseX(v) CF[self].mx = tonumber(v) or 0 end
+function CmdMeta:SetMouseY(v) CF[self].my = tonumber(v) or 0 end
+function CmdMeta:GetMouseWheel() return CF[self].wheel or 0 end
+function CmdMeta:SetMouseWheel(v) CF[self].wheel = tonumber(v) or 0 end
+function CmdMeta:GetImpulse() return CF[self].impulse or 0 end
+function CmdMeta:SetImpulse(v) CF[self].impulse = math.floor(tonumber(v) or 0) end
+function CmdMeta:IsForced() return false end
+function CmdMeta:SelectWeapon(w) CF[self].wsel = IsValid(w) and w:EntIndex() or 0 end
+function CmdMeta:GetUpMove() return CF[self].up or 0 end
+function CmdMeta:TickCount() return CF[self].tick or 0 end
+function CmdMeta:SetUpMove(v) CF[self].up = tonumber(v) or 0 end
+function CmdMeta:__tostring() return "CUserCmd" end
+
+local function mvvec(f, k) local v = f[k] return v and Vector(v.x, v.y, v.z) or Vector(0, 0, 0) end
+function MoveMeta:GetOrigin() return mvvec(MF[self], "origin") end
+function MoveMeta:SetOrigin(v) local f = MF[self] f.origin = Vector(v.x, v.y, v.z) f.dirty = true end
+function MoveMeta:GetVelocity() return mvvec(MF[self], "vel") end
+function MoveMeta:SetVelocity(v) local f = MF[self] f.vel = Vector(v.x, v.y, v.z) f.dirty = true end
+function MoveMeta:GetAngles() local f = MF[self] return Angle(f.p or 0, f.y or 0, f.r or 0) end
+function MoveMeta:SetAngles(a) local f = MF[self] f.p, f.y, f.r = a.p, a.y, a.r end
+function MoveMeta:GetMoveAngles() local f = MF[self] return Angle(f.mp or f.p or 0, f.my or f.y or 0, f.mr or f.r or 0) end
+function MoveMeta:SetMoveAngles(a) local f = MF[self] f.mp, f.my, f.mr = a.p, a.y, a.r end
+function MoveMeta:GetAbsMoveAngles() return self:GetMoveAngles() end
+function MoveMeta:GetButtons() return MF[self].buttons or 0 end
+function MoveMeta:SetButtons(b) MF[self].buttons = math.floor(tonumber(b) or 0) end
+function MoveMeta:GetOldButtons() return MF[self].old or 0 end
+function MoveMeta:SetOldButtons(b) MF[self].old = math.floor(tonumber(b) or 0) end
+function MoveMeta:KeyDown(k) return bit.band(MF[self].buttons or 0, k) ~= 0 end
+function MoveMeta:KeyWasDown(k) return bit.band(MF[self].old or 0, k) ~= 0 end
+function MoveMeta:KeyPressed(k) local f = MF[self] return bit.band(f.buttons or 0, k) ~= 0 and bit.band(f.old or 0, k) == 0 end
+function MoveMeta:KeyReleased(k) local f = MF[self] return bit.band(f.buttons or 0, k) == 0 and bit.band(f.old or 0, k) ~= 0 end
+function MoveMeta:AddKey(k) local f = MF[self] f.buttons = bit.bor(f.buttons or 0, k) end
+function MoveMeta:GetForwardSpeed() return MF[self].fwd or 0 end
+function MoveMeta:GetSideSpeed() return MF[self].side or 0 end
+function MoveMeta:GetUpSpeed() return MF[self].up or 0 end
+function MoveMeta:SetForwardSpeed(v) MF[self].fwd = tonumber(v) or 0 end
+function MoveMeta:SetSideSpeed(v) MF[self].side = tonumber(v) or 0 end
+function MoveMeta:SetUpSpeed(v) MF[self].up = tonumber(v) or 0 end
+function MoveMeta:GetMaxSpeed() return MF[self].maxspeed or 0 end
+function MoveMeta:SetMaxSpeed(v) MF[self].maxspeed = tonumber(v) or 0 MF[self].dirty = true end
+function MoveMeta:GetMaxClientSpeed() return MF[self].maxclient or MF[self].maxspeed or 0 end
+function MoveMeta:SetMaxClientSpeed(v) MF[self].maxclient = tonumber(v) or 0 MF[self].maxspeed = tonumber(v) or 0 MF[self].dirty = true end
+function MoveMeta:GetImpulseCommand() return MF[self].impulse or 0 end
+function MoveMeta:SetImpulseCommand(v) MF[self].impulse = v end
+function MoveMeta:GetConstraintRadius() return 0 end
+function MoveMeta:SetConstraintRadius() end
+function MoveMeta:GetConstraintCenter() return Vector(0, 0, 0) end
+function MoveMeta:SetConstraintCenter() end
+function MoveMeta:GetConstraintSpeedScale() return 0 end
+function MoveMeta:SetConstraintSpeedScale() end
+function MoveMeta:GetConstraintWidth() return 0 end
+function MoveMeta:SetConstraintWidth() end
+function MoveMeta:GetFinalIdealVelocity() return self:GetVelocity() end
+function MoveMeta:SetFinalIdealVelocity() end
+function MoveMeta:GetFinalJumpVelocity() return Vector(0, 0, 0) end
+function MoveMeta:SetFinalJumpVelocity() end
+function MoveMeta:GetFinalStepHeight() return 0 end
+function MoveMeta:SetFinalStepHeight() end
+function MoveMeta:__tostring() return "CMoveData" end
+
+__lemni_cmd_io, __lemni_cmd_io_addr = __lemni_f64buf(40)
+E.MVGEN = 0
+local IO = __lemni_cmd_io
+local IN_ATTACK, IN_ATTACK2, IN_RELOAD = 1, 2048, 8192
+
+local function weapon_frame(ply, idx, buttons, old)
+	if __lemni_carrying and __lemni_carrying(ply) then return end
+	if __lemni_weapon_cmd then
+		local cmd = CMDS[idx]
+		if __lemni_weapon_cmd(ply, idx, buttons, old, cmd and CF[cmd].wsel or 0) then return end
+	end
+	local w = ply:GetActiveWeapon()
+	if not IsValid(w) then return end
+	local wi = IDX[w]
+	if not SCRIPTED[wi] then
+		if CLASSES[w] == "weapon_physgun" then
+			if __lemni_physgun_frame then __lemni_physgun_frame(ply, w, buttons, old, CMDS[idx]) end
+		elseif __lemni_engine_weapon_frame then
+			__lemni_engine_weapon_frame(ply, w, buttons, old)
+		end
+		return
+	end
+	local t = TABLES[w]
+	local now = CurTime()
+	local pressed = bit.band(buttons, bit.bnot(old))
+	if bit.band(pressed, IN_RELOAD) ~= 0 then call_ent(w, "Reload") end
+	if bit.band(buttons, IN_ATTACK) ~= 0 then
+		local auto = t.Primary and t.Primary.Automatic
+		if (auto or bit.band(pressed, IN_ATTACK) ~= 0) and now >= w:GetNextPrimaryFire() then
+			call_ent(w, "PrimaryAttack")
+		end
+	end
+	if bit.band(buttons, IN_ATTACK2) ~= 0 then
+		local auto = t.Secondary and t.Secondary.Automatic
+		if (auto or bit.band(pressed, IN_ATTACK2) ~= 0) and now >= w:GetNextSecondaryFire() then
+			call_ent(w, "SecondaryAttack")
+		end
+	end
+	call_ent(w, "Think")
+end
+
+function __lemni_cmd_pre(idx)
+	local ply = wrap(idx)
+	if not IsValid(ply) then return 0 end
+	local cmd = CMDS[idx]
+	if not cmd then cmd = newcmd() CMDS[idx] = cmd end
+	local cf = CF[cmd]
+	cf.buttons, cf.fwd, cf.side, cf.up = IO[1], IO[2], IO[3], IO[4]
+	cf.p, cf.y, cf.r = IO[5], IO[6], IO[7]
+	cf.impulse, cf.mx, cf.my, cf.wheel, cf.num, cf.tick, cf.wsel = IO[8], IO[9], IO[10], IO[11], IO[12], IO[13], IO[22]
+	cf.seed = IO[23] or -1
+	__lemni_pred_seed = cf.seed
+	local op, oy, orr = cf.p, cf.y, cf.r
+	local g0 = E.MVGEN
+	hook.Run("StartCommand", ply, cmd)
+	local mv = MVS[idx]
+	if not mv then mv = newmv() MVS[idx] = mv end
+	local mf = MF[mv]
+	local old = OLDBTN[idx] or 0
+	mf.buttons, mf.old = cf.buttons, old
+	mf.fwd, mf.side, mf.up = cf.fwd, cf.side, cf.up
+	mf.p, mf.y, mf.r = op, oy, orr
+	mf.mp, mf.my, mf.mr = cf.p, cf.y, cf.r
+	mf.impulse = cf.impulse
+	local mo, mvv = mf.origin, mf.vel
+	if mo then mo.x, mo.y, mo.z = IO[14], IO[15], IO[16] else mf.origin = Vector(IO[14], IO[15], IO[16]) end
+	if mvv then mvv.x, mvv.y, mvv.z = IO[17], IO[18], IO[19] else mf.vel = Vector(IO[17], IO[18], IO[19]) end
+	local base
+	local fast = E.MVGEN == g0 and IO[34] == idx
+	if bit.band(cf.buttons, IN_SPEED) ~= 0 and not ply:IsFlagSet(FL_DUCKING) then if fast then base = IO[32] else base = ply:GetRunSpeed() end
+	elseif bit.band(cf.buttons, IN_WALK) ~= 0 then if fast then base = IO[33] else base = ply:GetSlowWalkSpeed() end
+	elseif fast then base = IO[31]
+	else base = ply:GetWalkSpeed() end
+	mf.maxspeed = base
+	mf.maxclient = base
+	IO[20] = base or 0
+	mf.dirty = false
+	hook.Run("SetupMove", ply, mv, cmd)
+	local pressed = bit.band(cf.buttons, bit.bnot(old))
+	local released = bit.band(old, bit.bnot(cf.buttons))
+	if pressed ~= 0 or released ~= 0 then
+		local b = 1
+		for _ = 0, 25 do
+			if bit.band(pressed, b) ~= 0 then hook.Run("KeyPress", ply, b) end
+			if bit.band(released, b) ~= 0 then hook.Run("KeyRelease", ply, b) end
+			b = b * 2
+		end
+	end
+	local skip
+	if __lemni_vehicle_move and __lemni_vehicle_move(ply, mv) then skip = true else skip = hook.Run("Move", ply, mv) == true end
+	IO[1], IO[2], IO[3], IO[4] = tonumber(mf.buttons) or 0, tonumber(mf.fwd) or 0, tonumber(mf.side) or 0, tonumber(mf.up) or 0
+	IO[5], IO[6], IO[7] = tonumber(mf.mp) or 0, tonumber(mf.my) or 0, tonumber(mf.mr) or 0
+	IO[24], IO[25], IO[26] = tonumber(mf.p) or 0, tonumber(mf.y) or 0, tonumber(mf.r) or 0
+	IO[8], IO[22] = tonumber(cf.impulse) or 0, tonumber(cf.wsel) or 0
+	IO[14], IO[15], IO[16] = mf.origin.x, mf.origin.y, mf.origin.z
+	IO[17], IO[18], IO[19] = mf.vel.x, mf.vel.y, mf.vel.z
+	IO[20] = tonumber(mf.maxspeed) or 0
+	local flags = 0
+	if skip then flags = flags + 1 end
+	if mf.dirty or skip then flags = flags + 2 end
+	return flags
+end
+
+function __lemni_cmd_post(idx)
+	local ply = wrap(idx)
+	if not IsValid(ply) then return 0 end
+	local mv = MVS[idx]
+	if not mv then return 0 end
+	local mf = MF[mv]
+	local mo, mvv = mf.origin, mf.vel
+	if mo then mo.x, mo.y, mo.z = IO[14], IO[15], IO[16] else mf.origin = Vector(IO[14], IO[15], IO[16]) end
+	if mvv then mvv.x, mvv.y, mvv.z = IO[17], IO[18], IO[19] else mf.vel = Vector(IO[17], IO[18], IO[19]) end
+	mf.fwd, mf.side, mf.up = IO[27], IO[28], IO[29]
+	mf.dirty = false
+	hook.Run("PlayerTick", ply, mv)
+	local fin = hook.Run("FinishMove", ply, mv)
+	local buttons = mf.buttons or 0
+	local old = OLDBTN[idx] or 0
+	weapon_frame(ply, idx, buttons, old)
+	__lemni_pred_seed = -1
+	OLDBTN[idx] = buttons
+	IO[14], IO[15], IO[16] = mf.origin.x, mf.origin.y, mf.origin.z
+	IO[17], IO[18], IO[19] = mf.vel.x, mf.vel.y, mf.vel.z
+	if mf.dirty or fin == true then E.setvec(idx, "velocity", mf.vel.x, mf.vel.y, mf.vel.z) end
+	if E.alive_i(idx) then
+		hook.Run("PlayerPostThink", ply)
+	elseif not __lemni_should_deaththink or __lemni_should_deaththink(idx) then
+		hook.Run("PlayerDeathThink", ply)
+	end
+	if mf.dirty or fin == true then return 1 end
+	return 0
+end
+
+function PlayerMeta:KeyDown(k) return bit.band(OLDBTN[IDX[self] or -1] or num(self, "buttons"), k) ~= 0 end
+function PlayerMeta:KeyDownLast(k) local m = MVS[IDX[self] or -1] return m ~= nil and bit.band(MF[m].old or 0, k) ~= 0 end
+function PlayerMeta:KeyPressed(k) local m = MVS[IDX[self] or -1] return m ~= nil and m:KeyPressed(k) end
+function PlayerMeta:KeyReleased(k) local m = MVS[IDX[self] or -1] return m ~= nil and m:KeyReleased(k) end
+function PlayerMeta:GetCurrentCommand() return CMDS[IDX[self] or -1] end
+
+local base_spawn = EntityMeta.Spawn
+function EntityMeta:Spawn()
+	local i = IDX[self]
+	local first = not (STATE[self] and STATE[self].spawned)
+	base_spawn(self)
+	if first and i and SCRIPTED[i] then
+		local m = call_ent(self, "UpdateTransmitState")
+		if type(m) == "number" then E.setint(i, "transmit", m) end
+	end
+end
+function EntityMeta:SetPreventTransmit(ply, b)
+	local s = state(self)
+	s.prevent = s.prevent or {}
+	s.prevent[ply] = b and true or nil
+end
+function EntityMeta:AddToMotionController() end
+function EntityMeta:RemoveFromMotionController() end
+
+local DmgMeta = metas.CTakeDamageInfo
+DmgMeta.MetaName = "CTakeDamageInfo"
+DmgMeta.__index = DmgMeta
+local DF = setmetatable({}, { __mode = "k" })
+
+function __lemni_newdmg()
+	local p = newproxy(false)
+	dsetmt(p, DmgMeta)
+	DF[p] = { damage = 0, base = 0, maxdmg = 0, bonus = 0, dtype = 0, custom = 0, ammo = -1, force = Vector(0, 0, 0), pos = Vector(0, 0, 0), rpos = Vector(0, 0, 0), attacker = NULL, inflictor = NULL, weapon = NULL }
+	return p
+end
+do
+	local shared = {}
+	function DamageInfo()
+		local p = newproxy(false)
+		dsetmt(p, DmgMeta)
+		shared.damage, shared.base, shared.maxdmg, shared.bonus, shared.dtype, shared.custom, shared.ammo = 0, 0, 0, 0, 0, 0, -1
+		shared.force, shared.pos, shared.rpos = Vector(0, 0, 0), Vector(0, 0, 0), Vector(0, 0, 0)
+		shared.attacker, shared.inflictor, shared.weapon = NULL, NULL, NULL
+		DF[p] = shared
+		return p
+	end
+end
+local function df(d) return DF[d] or {} end
+function DmgMeta:GetDamage() return df(self).damage end
+function DmgMeta:SetDamage(v) local f = df(self) f.damage = tonumber(v) or 0 if f.base == 0 then f.base = f.damage end end
+function DmgMeta:AddDamage(v) local f = df(self) f.damage = f.damage + (tonumber(v) or 0) end
+function DmgMeta:SubtractDamage(v) local f = df(self) f.damage = f.damage - (tonumber(v) or 0) end
+function DmgMeta:ScaleDamage(v) local f = df(self) f.damage = f.damage * (tonumber(v) or 1) end
+function DmgMeta:GetBaseDamage() return df(self).base end
+function DmgMeta:SetBaseDamage(v) df(self).base = tonumber(v) or 0 end
+function DmgMeta:GetMaxDamage() return df(self).maxdmg end
+function DmgMeta:SetMaxDamage(v) df(self).maxdmg = tonumber(v) or 0 end
+function DmgMeta:GetDamageBonus() return df(self).bonus end
+function DmgMeta:SetDamageBonus(v) df(self).bonus = tonumber(v) or 0 end
+function DmgMeta:GetDamageType() return df(self).dtype end
+function DmgMeta:SetDamageType(v) df(self).dtype = math.floor(tonumber(v) or 0) end
+function DmgMeta:AddDamageType(v) local f = df(self) f.dtype = bit.bor(f.dtype, math.floor(tonumber(v) or 0)) end
+function DmgMeta:IsDamageType(v) return bit.band(df(self).dtype, v) ~= 0 end
+function DmgMeta:IsBulletDamage() return bit.band(df(self).dtype, DMG_BULLET or 2) ~= 0 end
+function DmgMeta:IsExplosionDamage() return bit.band(df(self).dtype, DMG_BLAST or 64) ~= 0 end
+function DmgMeta:IsFallDamage() return bit.band(df(self).dtype, DMG_FALL or 32) ~= 0 end
+function DmgMeta:GetDamageCustom() return df(self).custom end
+function DmgMeta:SetDamageCustom(v) df(self).custom = math.floor(tonumber(v) or 0) end
+function DmgMeta:GetAmmoType() return df(self).ammo end
+function DmgMeta:SetAmmoType(v) df(self).ammo = math.floor(tonumber(v) or -1) end
+function DmgMeta:GetDamageForce() local v = df(self).force return Vector(v.x, v.y, v.z) end
+function DmgMeta:SetDamageForce(v) df(self).force = Vector(v.x, v.y, v.z) end
+function DmgMeta:GetDamagePosition() local v = df(self).pos return Vector(v.x, v.y, v.z) end
+function DmgMeta:SetDamagePosition(v) df(self).pos = Vector(v.x, v.y, v.z) end
+function DmgMeta:GetReportedPosition() local v = df(self).rpos return Vector(v.x, v.y, v.z) end
+function DmgMeta:SetReportedPosition(v) df(self).rpos = Vector(v.x, v.y, v.z) end
+function DmgMeta:GetAttacker() return df(self).attacker or NULL end
+function DmgMeta:SetAttacker(e) df(self).attacker = e or NULL end
+function DmgMeta:GetInflictor() return df(self).inflictor or NULL end
+function DmgMeta:SetInflictor(e) df(self).inflictor = e or NULL end
+function DmgMeta:GetWeapon() return df(self).weapon or NULL end
+function DmgMeta:SetWeapon(e) df(self).weapon = e or NULL end
+function DmgMeta:__tostring() return string.format("CTakeDamageInfo [%.1f dmg]", df(self).damage) end
+
+local function copy_dmg(d)
+	local n = __lemni_newdmg()
+	local a, b = DF[d], DF[n]
+	for k, v in pairs(a) do b[k] = v end
+	return n
+end
+
+local DMG_FALL_, DMG_DROWN_, DMG_POISON_, DMG_RADIATION_ = 32, 16384, 131072, 262144
+
+local function player_die(ply, dmg)
+	local i = IDX[ply]
+	if not i or not E.alive_i(i) then return end
+	local attacker = dmg:GetAttacker()
+	local inflictor = dmg:GetInflictor()
+	if not IsValid(attacker) and attacker ~= game.GetWorld() then attacker = ply end
+	if not IsValid(inflictor) and inflictor ~= game.GetWorld() then inflictor = attacker end
+	local active = ply:GetActiveWeapon()
+	E.setint(i, "die", 1)
+	if __lemni_physgun_drop then __lemni_physgun_drop(ply, false) end
+	hook.Run("DoPlayerDeath", ply, attacker, dmg)
+	local drop = hook.Run("ShouldDropWeapon", ply) == true or ply.m_bDropWeapon
+	ply:SetMoveType(MOVETYPE_FLYGRAVITY or 5)
+	ply:RemoveFlags(FL_ONGROUND or 1)
+	if IsValid(active) then
+		if drop then
+			E.setint(i, "strip", IDX[active])
+			active:SetPos(ply:GetPos() + Vector(0, 0, 40))
+		else
+			timer.Simple(engine.TickInterval() * 2, function()
+				if IsValid(active) then
+					local oi = IDX[ply]
+					if oi and IsValid(ply) then E.setint(oi, "strip", IDX[active]) end
+					active:Remove()
+				end
+			end)
+		end
+	end
+	__lemni_hrun("PlayerDeath", ply, inflictor, attacker)
+	ply.m_flDeathTime = CurTime()
+end
+
+function EntityMeta:TakeDamageInfo(dmg)
+	local i = IDX[self]
+	if not i or i < 0 or not valid(self) then return end
+	if hook.Run("EntityTakeDamage", self, dmg) == true then return end
+	if self:IsPlayer() then
+		if not E.alive_i(i) then return end
+		local attacker = dmg:GetAttacker()
+		if hook.Run("PlayerShouldTakeDamage", self, attacker) == false then return end
+		if self:HasGodMode() then return end
+		local amount = dmg:GetDamage()
+		if amount <= 0 then return end
+		local dt = dmg:GetDamageType()
+		local armor = self:Armor()
+		if armor > 0 and bit.band(dt, DMG_FALL_ + DMG_DROWN_ + DMG_POISON_ + DMG_RADIATION_) == 0 then
+			local new = amount * 0.2
+			local absorbed = (amount - new) * 1.0
+			if absorbed > armor then
+				absorbed = armor
+				new = amount - absorbed
+			end
+			self:SetArmor(math.max(0, math.floor(armor - absorbed)))
+			amount = new
+		end
+		local acc = (self.__lemni_dmgacc or 0) + amount
+		local whole = math.floor(acc)
+		self.__lemni_dmgacc = acc - whole
+		local hp = self:Health() - whole
+		if hp < 1 and self.__lemni_buddha then hp = 1 end
+		E.setint(i, "health", hp)
+		self:SetVelocity(self:GetVelocity() + dmg:GetDamageForce() / math.max(1, 200 + whole * 4))
+		hook.Run("PlayerHurt", self, IsValid(attacker) and attacker or game.GetWorld(), math.max(hp, 0), amount)
+		if hp <= 0 then player_die(self, dmg) end
+		return
+	end
+	if SCRIPTED[i] then
+		call_ent(self, "OnTakeDamage", dmg)
+		return
+	end
+	local td = num(self, "prop:m_takedamage")
+	local hp = self:Health()
+	if td == 0 or hp <= 0 then return end
+	local amount = dmg:GetDamage()
+	if __lemni_prop_dmgscale then amount = __lemni_prop_dmgscale(self, dmg, amount) end
+	hp = hp - math.floor(amount)
+	E.setint(i, "health", hp)
+	if hp <= 0 then
+		local c = self:GetClass()
+		if c:sub(1, 5) == "prop_" or c:sub(1, 11) == "func_breaka" then
+			hook.Run("PropBreak", dmg:GetAttacker(), self)
+			self:Remove()
+		end
+	end
+end
+
+function EntityMeta:TakeDamage(amount, attacker, inflictor)
+	local d = __lemni_newdmg()
+	d:SetDamage(tonumber(amount) or 0)
+	local world = game.GetWorld()
+	local function ent_or_world(e) if isentity(e) and (IsValid(e) or e == world) then return e end return world end
+	d:SetAttacker(ent_or_world(attacker))
+	d:SetInflictor(ent_or_world(inflictor))
+	d:SetDamageType(DMG_GENERIC or 0)
+	d:SetDamagePosition(self:GetPos())
+	self:TakeDamageInfo(d)
+end
+function EntityMeta:TakePhysicsDamage(d) self:TakeDamageInfo(d) end
+function EntityMeta:DispatchTraceAttack(d, tr, dir)
+	local ent = tr and tr.Entity or self
+	if IsValid(ent) then ent:TakeDamageInfo(d) end
+end
+
+function PlayerMeta:Alive()
+	local i, hp = IDX[self], E.HOTP
+	if not i then return false end
+	if hp and i >= 0 and i < 8192 then
+		local m = hp[i * 32]
+		if m ~= 0 then return bit.band(m, 16) == 0 or hp[i * 32 + 4] == 0 end
+	end
+	return E.get(i, "alive") == true
+end
+function PlayerMeta:Kill()
+	if not self:Alive() then return end
+	local d = __lemni_newdmg()
+	d:SetDamage(self:Health() + self:Armor() + 1)
+	d:SetAttacker(self)
+	d:SetInflictor(self)
+	d:SetDamageType(DMG_GENERIC or 0)
+	E.setint(IDX[self], "health", 0)
+	player_die(self, d)
+end
+function PlayerMeta:KillSilent()
+	if not self:Alive() then return end
+	local i = IDX[self]
+	E.setint(i, "health", 0)
+	E.setint(i, "die", 1)
+	for _, w in ipairs(self:GetWeapons()) do E.setint(i, "strip", IDX[w]) w:Remove() end
+	self:SetMoveType(MOVETYPE_NONE or 0)
+	self:RemoveFlags(FL_ONGROUND or 1)
+	self:SetNoDraw(false)
+	hook.Run("PlayerSilentDeath", self)
+	self.m_flDeathTime = CurTime()
+end
+function PlayerMeta:CreateRagdoll()
+	local i = IDX[self]
+	if i then E.setvec(i, "ragdoll", 0, 0, 0) end
+end
+function PlayerMeta:GetRagdollEntity()
+	local i = IDX[self]
+	if not i then return NULL end
+	local r = E.get(i, "ragdoll")
+	if not r or r < 0 then return NULL end
+	return wrap(r)
+end
+function PlayerMeta:GodEnable() self:AddFlags(FL_GODMODE or 32768) end
+function PlayerMeta:GodDisable() self:RemoveFlags(FL_GODMODE or 32768) end
+function PlayerMeta:HasGodMode() return self:IsFlagSet(FL_GODMODE or 32768) end
+function PlayerMeta:GetDeathTime() return self.m_flDeathTime or 0 end
+function PlayerMeta:SetEyeAngles(a)
+	local i = IDX[self]
+	if i and i > 0 then E.setvec(i, "fixangle", a.p, a.y, 0) end
+end
+function PlayerMeta:SnapEyeAngles(a) self:SetEyeAngles(a) end
+
+function PlayerMeta:Spawn()
+	local i = IDX[self]
+	if not i or i <= 0 then return end
+	local r = E.get(i, "ragdoll")
+	if r and r >= 0 then local rag = wrap(r) if IsValid(rag) then rag:Remove() end end
+	E.setint(i, "respawn", 1)
+	local respawn = self.__lemni_spawned
+	if respawn then self:AddFlags(FL_AIMTARGET or 131072) end
+	self.__lemni_spawned = true
+	self.__lemni_dmgacc = 0
+	local sp = hook.Run("PlayerSelectSpawn", self, false)
+	if IsValid(sp) then
+		self:SetPos(sp:GetPos())
+		local a = sp:GetAngles()
+		self:SetEyeAngles(Angle(0, a.y, 0))
+	end
+	local pos = self:GetPos()
+	local tr = util.TraceHull({ start = pos, endpos = pos - Vector(0, 0, 2), mins = Vector(-16, -16, 0), maxs = Vector(16, 16, 72), mask = MASK_PLAYERSOLID or 33636363, filter = self })
+	if respawn and tr.Hit and not tr.StartSolid then self:AddFlags(FL_ONGROUND or 1) end
+	__lemni_hrun("PlayerSpawn", self, false)
+	E.setint(i, "vmrest", 1)
+	__lemni_fire_pending_created()
+end
+function __lemni_fire_pending_created()
+	local s = E.get(0, "pendingcreated")
+	if not s or s == "" then return end
+	for n in string.gmatch(s, "%d+") do
+		local e = wrap(tonumber(n))
+		if IsValid(e) then hook.Run("OnEntityCreated", e) end
+	end
+end
+function PlayerMeta:Freeze(b)
+	if b then self:AddFlags(FL_FROZEN or 64) else self:RemoveFlags(FL_FROZEN or 64) end
+end
+function PlayerMeta:IsFrozen() return self:IsFlagSet(FL_FROZEN or 64) end
+
+function __lemni_hit_ground(idx, speed)
+	local ply = wrap(idx)
+	if not IsValid(ply) or not ply:Alive() then return end
+	local inwater = ply:WaterLevel() > 0
+	if hook.Run("OnPlayerHitGround", ply, inwater, false, speed) == true then return end
+	if speed <= 526.5 or inwater then return end
+	local dmg = hook.Run("GetFallDamage", ply, speed)
+	if dmg == nil then dmg = (speed - 526.5) * (100 / (922.5 - 526.5)) end
+	dmg = tonumber(dmg) or 0
+	if dmg <= 0 then return end
+	local d = __lemni_newdmg()
+	d:SetDamage(dmg)
+	d:SetDamageType(DMG_FALL_)
+	d:SetAttacker(game.GetWorld())
+	d:SetInflictor(game.GetWorld())
+	d:SetDamagePosition(ply:GetPos())
+	ply:TakeDamageInfo(d)
+end
+
+function __lemni_players_think()
+	if __lemni_players_think_base then return __lemni_players_think_base() end
+end
+
+local function spread_dir(dir, spread, ent, shot)
+	if not spread or (spread.x == 0 and spread.y == 0) then return dir end
+	if __lemni_shot_spread and ent then
+		local d = __lemni_shot_spread(ent, dir, spread, shot)
+		if d then d:Normalize() return d end
+	end
+	local ang = dir:Angle()
+	local right, up = ang:Right(), ang:Up()
+	local x, y
+	repeat
+		x = math.Rand(-0.5, 0.5) + math.Rand(-0.5, 0.5)
+		y = math.Rand(-0.5, 0.5) + math.Rand(-0.5, 0.5)
+	until x * x + y * y <= 1
+	local d = dir + right * (x * spread.x) + up * (y * spread.y)
+	d:Normalize()
+	return d
+end
+
+local fire_bullets_body
+function EntityMeta:FireBullets(bullet, suppress)
+	if type(bullet) ~= "table" then return end
+	local i = IDX[self]
+	if self:IsPlayer() and i and not E.get(i, "lag:active") and E.get(i, "lag:hascmd") then
+		E.setnum(i, "lag:start", 1)
+		local ok, err = pcall(fire_bullets_body, self, bullet, suppress)
+		E.setnum(i, "lag:finish", 0)
+		if not ok then error(err, 0) end
+		return
+	end
+	return fire_bullets_body(self, bullet, suppress)
+end
+fire_bullets_body = function(self, bullet, suppress)
+	if hook.Run("EntityFireBullets", self, bullet) == false then return end
+	local attacker = bullet.Attacker
+	if not IsValid(attacker) then attacker = self end
+	local inflictor = bullet.Inflictor
+	if not IsValid(inflictor) then inflictor = self:IsPlayer() and self:GetActiveWeapon() or self end
+	if not IsValid(inflictor) then inflictor = self end
+	local src = bullet.Src or self:GetPos()
+	local dir = bullet.Dir or self:GetForward()
+	local n = math.max(1, math.floor(tonumber(bullet.Num) or 1))
+	local dist = tonumber(bullet.Distance) or 56756
+	local damage = tonumber(bullet.Damage) or 1
+	local force = tonumber(bullet.Force) or 1
+	local filter = bullet.IgnoreEntity or self
+	local ammoid = bullet.AmmoType and game.GetAmmoID(bullet.AmmoType) or -1
+	if damage == 0 and ammoid > 0 then damage = game.GetAmmoPlayerDamage(ammoid) end
+	for shot = 1, n do
+		local d = spread_dir(dir, bullet.Spread, self, shot)
+		local tr = util.TraceLine({ start = src, endpos = src + d * dist, filter = filter, mask = MASK_SHOT or 1174421507 })
+		local dmg = __lemni_newdmg()
+		dmg:SetDamage(damage)
+		dmg:SetAttacker(attacker)
+		dmg:SetInflictor(inflictor)
+		dmg:SetDamageType(bullet.DamageType or DMG_BULLET or 2)
+		dmg:SetDamagePosition(tr.HitPos)
+		dmg:SetDamageForce(d * force * 100)
+		dmg:SetAmmoType(ammoid)
+		local cbres
+		if bullet.Callback then
+			local ok, r = pcall(bullet.Callback, attacker, tr, dmg)
+			if not ok then ErrorNoHalt(tostring(r) .. "\n") else cbres = r end
+		end
+		local ent = tr.Entity
+		if tr.Hit and IsValid(ent) and not (type(cbres) == "table" and cbres.damage == false) then
+			if ent:IsPlayer() then
+
+				local hg = tr.HitGroup or 0
+				if ent.SetLastHitGroup then ent:SetLastHitGroup(hg) end
+				if hook.Run("ScalePlayerDamage", ent, hg, dmg) == true then dmg:SetDamage(0) end
+			elseif ent:IsNPC() then
+				hook.Run("ScaleNPCDamage", ent, tr.HitGroup or 0, dmg)
+			end
+			if dmg:GetDamage() > 0 then ent:TakeDamageInfo(dmg) end
+		end
+		hook.Run("PostEntityFireBullets", self, { Trace = tr, AmmoType = bullet.AmmoType, Tracer = bullet.Tracer, Damage = damage, Force = force, Attacker = attacker, TracerName = bullet.TracerName })
+	end
+end
+
+util = util or {}
+function util.BlastDamageInfo(dmg, pos, radius)
+	radius = tonumber(radius) or 0
+	if radius <= 0 then return end
+	local base = dmg:GetDamage()
+	for _, e in ipairs(ents.FindInSphere(pos, radius)) do
+		if IsValid(e) and (e:IsPlayer() or e:IsNPC() or num(e, "prop:m_takedamage") ~= 0 or SCRIPTED[IDX[e]]) then
+			local c = e:WorldSpaceCenter()
+			local tr = util.TraceLine({ start = pos, endpos = c, mask = MASK_SOLID_BRUSHONLY or 16395 })
+			if not tr.Hit or tr.Fraction > 0.98 then
+				local frac = 1 - math.min(1, c:Distance(pos) / radius)
+				local d = copy_dmg(dmg)
+				d:SetDamage(base * frac)
+				d:SetDamageType(bit.bor(d:GetDamageType(), DMG_BLAST or 64))
+				local dir = c - pos
+				dir:Normalize()
+				d:SetDamageForce(dir * base * frac * 300)
+				d:SetDamagePosition(pos)
+				if d:GetDamage() > 0 then e:TakeDamageInfo(d) end
+			end
+		end
+	end
+end
+function util.BlastDamage(inflictor, attacker, pos, radius, damage)
+	local d = __lemni_newdmg()
+	d:SetDamage(tonumber(damage) or 0)
+	d:SetAttacker(attacker or game.GetWorld())
+	d:SetInflictor(inflictor or attacker or game.GetWorld())
+	d:SetDamageType(DMG_BLAST or 64)
+	util.BlastDamageInfo(d, pos, radius)
+end
+function ents.FindInSphere(pos, radius)
+	local out = {}
+	local r2 = radius * radius
+	for _, e in ipairs(ents.GetAll()) do
+		if e:GetPos():DistToSqr(pos) <= r2 then out[#out + 1] = e end
+	end
+	return out
+end
+
+function EntityMeta:IsInWorld() return util.IsInWorld(self:GetPos()) end
+function EntityMeta:HasSpawnFlags(f)
+	local sf = num(self, "prop:m_spawnflags")
+	if sf == 0 then local s = STATE[self] sf = tonumber(s and s.kv.spawnflags or "") or 0 end
+	return bit.band(sf, tonumber(f) or 0) ~= 0
+end
+function EntityMeta:GetSpawnFlags()
+	local sf = num(self, "prop:m_spawnflags")
+	if sf == 0 then local s = STATE[self] sf = tonumber(s and s.kv.spawnflags or "") or 0 end
+	return sf
+end
+function EntityMeta:AddSpawnFlags(f) local i = IDX[self] if i and i >= 0 then E.setint(i, "prop:m_spawnflags", bit.bor(self:GetSpawnFlags(), f)) end end
+function EntityMeta:RemoveSpawnFlags(f) local i = IDX[self] if i and i >= 0 then E.setint(i, "prop:m_spawnflags", bit.band(self:GetSpawnFlags(), bit.bnot(f))) end end
+function EntityMeta:IsConstraint() return false end
+function PlayerMeta:SetMaxArmor(n) local i = IDX[self] if i and i > 0 then E.setint(i, "prop:m_iMaxArmor", math.floor(tonumber(n) or 0)) end end
+function PlayerMeta:GetMaxArmor() return num(self, "prop:m_iMaxArmor", 100) end
+function PlayerMeta:SetPlayerColor(v) local i = IDX[self] if i and i > 0 and v then E.setvec(i, "prop:m_PlayerColor", v.x, v.y, v.z) end end
+function PlayerMeta:GetPlayerColor() local a, b, c = E.get(IDX[self] or 0, "prop:m_PlayerColor") return Vector(a or 0.24, b or 0.34, c or 0.41) end
+function PlayerMeta:SetWeaponColor(v) local i = IDX[self] if i and i > 0 and v then E.setvec(i, "prop:m_WeaponColor", v.x, v.y, v.z) end end
+function PlayerMeta:GetWeaponColor() local a, b, c = E.get(IDX[self] or 0, "prop:m_WeaponColor") return Vector(a or 0.3, b or 1.8, c or 2.1) end
+function PlayerMeta:IsDrivingEntity() return false end
+function PlayerMeta:GetDrivingEntity() return NULL end
+function PlayerMeta:SetAvoidPlayers(b) state(self).avoid = b end
+function PlayerMeta:GetAvoidPlayers() local s = STATE[self] return s == nil or s.avoid ~= false end
+function PlayerMeta:SetNoCollideWithTeammates(b) state(self).nocollideteam = b end
+function PlayerMeta:GetNoCollideWithTeammates() local s = STATE[self] return s ~= nil and s.nocollideteam == true end
+function PlayerMeta:ShouldDropWeapon(b) self.m_bDropWeapon = b and true or false end
+function EntityMeta:WaterLevel() local i = IDX[self] if not i or i < 0 then return 0 end if self:IsPlayer() then local hp = E.HOTP if hp and i < 8192 and hp[i * 32] ~= 0 then return hp[i * 32 + 29] end return E.get(i, "waterlevel") or 0 end local c = util.PointContents(self:GetPos()) return bit.band(c, 48) ~= 0 and 3 or 0 end
+
+local PhysMeta = metas.PhysObj
+PhysMeta.MetaName = "PhysObj"
+PhysMeta.__index = PhysMeta
+local PH = setmetatable({}, { __mode = "k" })
+local PHYS_OF = setmetatable({}, { __mode = "k" })
+__lemni_physbackend = __lemni_physbackend or nil
+local function backend() return __lemni_physbackend end
+
+local function newphys(ent, bone)
+	local p = newproxy(false)
+	dsetmt(p, PhysMeta)
+	local m = __lemni_model_info(ent:GetModel() or "")
+	PH[p] = { ent = ent, bone = bone or 0, motion = true, gravity = true, collisions = true, drag = true, mass = (m and m.mass and m.mass > 0) and m.mass or 50, material = m and m.surfaceprop or "default", damping = { 0, 0 }, asleep = false, angvel = Vector(0, 0, 0), inertia = Vector(1, 1, 1) }
+	return p
+end
+local function ph(p) return PH[p] end
+local function pent(p) local d = PH[p] return d and d.ent end
+PhysMeta.__eq = function(a, b) local x, y = PH[a], PH[b] return x ~= nil and y ~= nil and x.ent == y.ent and x.bone == y.bone end
+__lemni_cur_bone = 0
+function __lemni_bi(p, e) local d = PH[p] __lemni_cur_bone = d and d.bone or 0 return IDX[e] end
+
+function EntityMeta:GetPhysicsObject()
+	local list = PHYS_OF[self]
+	if list and list[0] then return list[0] end
+	local solid = num(self, "prop:m_nSolidType")
+	local mt = self:GetMoveType()
+	if solid ~= 6 and mt ~= 6 and not self:IsPlayer() and IDX[self] ~= 0 then return __lemni_null_phys end
+	list = list or {}
+	list[0] = newphys(self, 0)
+	PHYS_OF[self] = list
+	return list[0]
+end
+function EntityMeta:GetPhysicsObjectNum(n)
+	n = tonumber(n) or 0
+	if n == 0 then local p = self:GetPhysicsObject() if IsValid(p) then return p end return nil end
+	local list = PHYS_OF[self]
+	if list and list[n] then return list[n] end
+	return nil
+end
+function EntityMeta:GetPhysicsObjectCount() return IsValid(self:GetPhysicsObject()) and 1 or 0 end
+function EntityMeta:PhysWake() local p = self:GetPhysicsObject() if IsValid(p) then p:Wake() end end
+
+__lemni_null_phys = newproxy(false)
+dsetmt(__lemni_null_phys, PhysMeta)
+
+function PhysMeta:IsValid() local d = PH[self] return d ~= nil and IsValid(d.ent) end
+function PhysMeta:GetEntity() return pent(self) or NULL end
+function PhysMeta:__tostring() return self:IsValid() and ("PhysObject [" .. tostring(pent(self)) .. "]") or "[NULL PhysObject]" end
+function PhysMeta:GetPos() local e = pent(self) return IsValid(e) and e:GetPos() or Vector(0, 0, 0) end
+function PhysMeta:SetPos(v, teleport) local e = pent(self) if IsValid(e) then e:SetPos(v) local b = backend() if b then b.setpos(__lemni_bi(self, e), v) end end end
+function PhysMeta:GetAngles() local e = pent(self) return IsValid(e) and e:GetAngles() or Angle(0, 0, 0) end
+function PhysMeta:SetAngles(a) local e = pent(self) if IsValid(e) then e:SetAngles(a) local b = backend() if b then b.setang(__lemni_bi(self, e), a) end end end
+function PhysMeta:GetVelocity() local b = backend() local e = pent(self) if b and IsValid(e) then return b.getvel(__lemni_bi(self, e)) end return IsValid(e) and e:GetVelocity() or Vector(0, 0, 0) end
+function PhysMeta:SetVelocity(v) local b = backend() local e = pent(self) if b and IsValid(e) then b.setvel(__lemni_bi(self, e), v) elseif IsValid(e) then e:SetVelocity(v) end end
+function PhysMeta:SetVelocityInstantaneous(v) self:SetVelocity(v) end
+function PhysMeta:AddVelocity(v) self:SetVelocity(self:GetVelocity() + v) end
+function PhysMeta:GetAngleVelocity() local b = backend() local e = pent(self) if b and IsValid(e) then return b.getangvel(__lemni_bi(self, e)) end return ph(self) and ph(self).angvel or Vector(0, 0, 0) end
+function PhysMeta:AddAngleVelocity(v) local b = backend() local e = pent(self) if b and IsValid(e) then b.setangvel(__lemni_bi(self, e), b.getangvel(__lemni_bi(self, e)) + v) elseif ph(self) then ph(self).angvel = ph(self).angvel + v end end
+function PhysMeta:ApplyForceCenter(f) local b = backend() local e = pent(self) if b and IsValid(e) then b.force(__lemni_bi(self, e), f) end end
+function PhysMeta:ApplyForceOffset(f, pos) local b = backend() local e = pent(self) if b and IsValid(e) then b.forceoffset(__lemni_bi(self, e), f, pos) end end
+function PhysMeta:ApplyTorqueCenter(t) local b = backend() local e = pent(self) if b and IsValid(e) then b.torque(__lemni_bi(self, e), t) end end
+function PhysMeta:CalculateForceOffset(f, pos) return f, Vector(0, 0, 0) end
+function PhysMeta:CalculateVelocityOffset(f, pos) return f / math.max(self:GetMass(), 0.001), Vector(0, 0, 0) end
+function PhysMeta:EnableMotion(b) local d = ph(self) if not d then return end d.motion = b and true or false local be = backend() if be and IsValid(d.ent) then be.motion(__lemni_bi(self, d.ent), d.motion) end end
+function PhysMeta:IsMotionEnabled() local d = ph(self) return d ~= nil and d.motion end
+function PhysMeta:EnableGravity(b) local d = ph(self) if not d then return end d.gravity = b and true or false local be = backend() if be and IsValid(d.ent) then be.gravity(__lemni_bi(self, d.ent), d.gravity) end end
+function PhysMeta:IsGravityEnabled() local d = ph(self) return d ~= nil and d.gravity end
+function PhysMeta:EnableCollisions(b) local d = ph(self) if not d then return end d.collisions = b and true or false local be = backend() if be and IsValid(d.ent) then be.collisions(__lemni_bi(self, d.ent), d.collisions) end end
+function PhysMeta:IsCollisionEnabled() local d = ph(self) return d ~= nil and d.collisions end
+function PhysMeta:EnableDrag(b) local d = ph(self) if d then d.drag = b and true or false end end
+function PhysMeta:IsDragEnabled() local d = ph(self) return d ~= nil and d.drag end
+function PhysMeta:SetDragCoefficient() end
+function PhysMeta:SetAngleDragCoefficient() end
+function PhysMeta:GetMass() local d = ph(self) return d and d.mass or 0 end
+function PhysMeta:SetMass(m) local d = ph(self) if not d then return end d.mass = math.Clamp(tonumber(m) or 1, 0.001, 50000) local be = backend() if be and IsValid(d.ent) then be.mass(__lemni_bi(self, d.ent), d.mass) end end
+function PhysMeta:GetInvMass() local m = self:GetMass() return m > 0 and 1 / m or 0 end
+function PhysMeta:GetInertia() local d = ph(self) return d and d.inertia or Vector(1, 1, 1) end
+function PhysMeta:SetInertia(v) local d = ph(self) if d then d.inertia = v end end
+function PhysMeta:GetInvInertia() local i = self:GetInertia() return Vector(1 / math.max(i.x, 0.001), 1 / math.max(i.y, 0.001), 1 / math.max(i.z, 0.001)) end
+function PhysMeta:GetDamping() local d = ph(self) return d and d.damping[1] or 0, d and d.damping[2] or 0 end
+function PhysMeta:SetDamping(l, a) local d = ph(self) if not d then return end d.damping = { tonumber(l) or 0, tonumber(a) or 0 } local be = backend() if be and IsValid(d.ent) then be.damping(__lemni_bi(self, d.ent), d.damping[1], d.damping[2]) end end
+function PhysMeta:GetMaterial() local d = ph(self) return d and d.material or "default" end
+function PhysMeta:SetMaterial(m) local d = ph(self) if d then d.material = tostring(m) end end
+function PhysMeta:GetSurfaceArea() return 0 end
+function PhysMeta:GetVolume() local e = pent(self) if not IsValid(e) then return 0 end local s = e:OBBMaxs() - e:OBBMins() return s.x * s.y * s.z end
+function PhysMeta:Wake() local d = ph(self) if not d then return end d.asleep = false local be = backend() if be and IsValid(d.ent) then be.wake(__lemni_bi(self, d.ent)) end end
+function PhysMeta:Sleep() local d = ph(self) if not d then return end d.asleep = true local be = backend() if be and IsValid(d.ent) then be.sleep(__lemni_bi(self, d.ent)) end end
+function PhysMeta:IsAsleep() local d = ph(self) local be = backend() if be and d and IsValid(d.ent) then return be.asleep(__lemni_bi(self, d.ent)) end return d ~= nil and d.asleep end
+function PhysMeta:IsMoveable() return self:IsMotionEnabled() end
+function PhysMeta:IsPenetrating() return false end
+function PhysMeta:GetAABB() local e = pent(self) if not IsValid(e) then return Vector(0, 0, 0), Vector(0, 0, 0) end return e:OBBMins(), e:OBBMaxs() end
+function PhysMeta:LocalToWorld(v) local e = pent(self) if not IsValid(e) then return v end local p = LocalToWorld(v, Angle(0, 0, 0), self:GetPos(), self:GetAngles()) return p end
+function PhysMeta:WorldToLocal(v) local e = pent(self) if not IsValid(e) then return v end local p = WorldToLocal(v, Angle(0, 0, 0), self:GetPos(), self:GetAngles()) return p end
+function PhysMeta:LocalToWorldVector(v) local e = pent(self) if not IsValid(e) then return v end local r = Vector(v.x, v.y, v.z) r:Rotate(self:GetAngles()) return r end
+function PhysMeta:WorldToLocalVector(v) local e = pent(self) if not IsValid(e) then return v end local p = WorldToLocal(Vector(v.x, v.y, v.z), Angle(0, 0, 0), Vector(0, 0, 0), self:GetAngles()) return p end
+function PhysMeta:GetMassCenter() return Vector(0, 0, 0) end
+function PhysMeta:GetEnergy() local v = self:GetVelocity() return 0.5 * self:GetMass() * v:LengthSqr() end
+function PhysMeta:GetSpeedDamping() return 0 end
+function PhysMeta:GetRotDamping() return 0 end
+function PhysMeta:GetStress() return 0, 0 end
+function PhysMeta:GetContents() return CONTENTS_SOLID or 1 end
+function PhysMeta:SetContents() end
+function PhysMeta:AddGameFlag(f) local d = ph(self) if d then d.gflags = bit.bor(d.gflags or 0, f) end end
+function PhysMeta:ClearGameFlag(f) local d = ph(self) if d then d.gflags = bit.band(d.gflags or 0, bit.bnot(f)) end end
+function PhysMeta:HasGameFlag(f) local d = ph(self) return d ~= nil and bit.band(d.gflags or 0, f) ~= 0 end
+function PhysMeta:GetFrictionSnapshot() return {} end
+function PhysMeta:OutputDebugInfo() end
+function PhysMeta:RecheckCollisionFilter() end
+function PhysMeta:SetBuoyancyRatio() end
+local function shadow_to(self, pos, ang, params)
+	local e = pent(self)
+	if not IsValid(e) then return end
+	local i = IDX[e]
+	if i and E.get(i, "phys_valid") == true then
+		pos = pos or e:GetPos()
+		ang = ang or e:GetAngles()
+		params = params or {}
+		local ms = tonumber(params.maxspeed) or 400
+		local ma = tonumber(params.maxangular) or 400
+		E.setvec(i, "phys_shadow_p1", tonumber(params.secondstoarrive) or 0.1, ms, ma)
+		E.setvec(i, "phys_shadow_p2", tonumber(params.maxspeeddamp) or ms * 2, tonumber(params.maxangulardamp) or ma * 2, tonumber(params.dampfactor) or 0.8)
+		E.setvec(i, "phys_shadow_pos", pos.x, pos.y, pos.z)
+		E.setvec(i, "phys_shadow_ang", ang.p, ang.y, ang.r)
+	else
+		if pos then e:SetPos(pos) end
+		if ang then e:SetAngles(ang) end
+	end
+end
+function PhysMeta:UpdateShadow(pos, ang, dt) shadow_to(self, pos, ang, { secondstoarrive = dt or 0.1, maxspeed = 100000, maxangular = 100000, dampfactor = 1 }) end
+function PhysMeta:ComputeShadowControl(params) if params then shadow_to(self, params.pos, params.angle, params) end end
+function PhysMeta:GetMesh() return nil end
+function PhysMeta:GetMeshConvexes() return {} end
+function PhysMeta:GetShadowAngles() return self:GetAngles() end
+function PhysMeta:GetShadowPos() return self:GetPos() end
+function PhysMeta:SetMaterial(m) local d = ph(self) if d then d.material = tostring(m) end end
+function PhysMeta:EnableDrag(b) local d = ph(self) if d then d.drag = b end end
+
+function __lemni_phys_reset(ent) PHYS_OF[ent] = nil end
+
+local CLEANUP_KEEP = { worldspawn = true, player = true, predicted_viewmodel = true, gmod_hands = true, player_manager = true, gmod_gamerules = true, hl2mp_ragdoll = true, physgun_beam = true }
+function __lemni_cleanup_map(dontSend, filters)
+	local keep = {}
+	if type(filters) == "table" then for _, c in ipairs(filters) do keep[c] = true end end
+	for _, e in ipairs(ents.GetAll()) do
+		local i = IDX[e]
+		if i and i > 0 and not e:IsPlayer() then
+			local c = e:GetClass()
+			local owner = e.GetOwner and e:GetOwner()
+			local held = IsValid(owner) and owner:IsPlayer() and (e:IsWeapon() or c == "gmod_hands")
+			if not CLEANUP_KEEP[c] and not keep[c] and not held and num(e, "prop:m_iMapCreatedID", -1) == -1 and E.get(i, "mapent") ~= true then
+				e:Remove()
+			end
+		end
+	end
+end
+
+local function v3(v) if not v then return nil end return { v.x or v[1] or 0, v.y or v[2] or 0, v.z or v[3] or 0 } end
+local function a3(a) if not a then return nil end return { a.p or a[1] or 0, a.y or a[2] or 0, a.r or a[3] or 0 } end
+local function targets_of(filter)
+	if filter == nil then return nil end
+	local ox = E.OFX
+	if ox and ox[filter] then return filter end
+	local list
+	if __lemni_filter_players and __lemni_filter_players(filter) then list = __lemni_filter_players(filter)
+	elseif IDX[filter] then list = { filter }
+	elseif rawtype(filter) == "table" then list = filter end
+	if not list then return nil end
+	local out = {}
+	for _, p in ipairs(list) do local i = IDX[p] if i and i > 0 then out[#out + 1] = i end end
+	return out
+end
+
+function E.emit_hooked(name, ent, eobj, pos, level, pitch, volume, channel, flags, dsp, targets)
+	local w, ch, vol, pit, lvl = E.soundres(name, level, pitch, volume, channel)
+	if not w then return end
+	local t = { Ambient = false, Channel = ch, DSP = dsp, Entity = eobj, Flags = flags, OriginalSoundName = name, Pitch = pit, SoundLevel = lvl, SoundName = w, SoundTime = 0, Volume = vol }
+	if pos then t.Pos = Vector(pos[1], pos[2], pos[3]) end
+	local r = hook.Run("EntityEmitSound", t)
+	if r == false then return end
+	if r == true then
+		w = tostring(t.SoundName or w)
+		ch, vol, pit, lvl = tonumber(t.Channel) or ch, tonumber(t.Volume) or vol, tonumber(t.Pitch) or pit, tonumber(t.SoundLevel) or lvl
+		flags, dsp = tonumber(t.Flags) or flags, tonumber(t.DSP) or dsp
+		if t.Pos then pos = { t.Pos.x, t.Pos.y, t.Pos.z } end
+		local ni = t.Entity and IDX[t.Entity]
+		if ni and ni >= 0 then ent = ni end
+	end
+	E.sound({ name = w, entity = ent, origin = pos, level = lvl, pitch = pit, volume = vol, channel = ch, flags = flags, dsp = dsp, targets = targets })
+end
+function EntityMeta:EmitSound(name, level, pitch, volume, channel, flags, dsp, filter)
+	local i = IDX[self]
+	if not i or i < 0 then return end
+	E.emit_hooked(tostring(name or ""), i, self, nil, tonumber(level) or 75, tonumber(pitch) or 100, tonumber(volume) or 1, tonumber(channel) or -1, tonumber(flags) or 0, tonumber(dsp) or 0, targets_of(filter))
+end
+function EntityMeta:StopSound(name)
+	local i = IDX[self]
+	if not i or i < 0 then return end
+	E.sound({ name = tostring(name or ""), entity = i, flags = 4, volume = 0, level = 0, channel = -1 })
+end
+function EmitSound(name, pos, ent, channel, volume, level, flags, pitch, dsp, filter)
+	local ei = tonumber(ent) or 0
+	E.emit_hooked(tostring(name or ""), ei, ei == 0 and game.GetWorld() or Entity(ei), v3(pos), tonumber(level) or 75, tonumber(pitch) or 100, tonumber(volume) or 1, tonumber(channel) or 0, tonumber(flags) or 0, tonumber(dsp) or 0, targets_of(filter))
+end
+function EmitSentence() end
+sound = sound or {}
+function sound.Play(name, pos, level, pitch, volume, dsp)
+	E.emit_hooked(tostring(name or ""), 0, game.GetWorld(), v3(pos), tonumber(level) or 75, tonumber(pitch) or 100, tonumber(volume) or 1, 6, 0, tonumber(dsp) or 0, nil)
+end
+function sound.Add(t)
+	if type(t) ~= "table" or not t.name then return end
+	E.soundadd(t)
+end
+function sound.GetProperties(name) return E.soundprops(tostring(name or "")) end
+function sound.GetTable() return E.soundlist() end
+function sound.EmitHint() end
+function sound.GetLoudestSoundHint() return nil end
+function util.PrecacheSound(name) end
+
+local SPMeta = metas.CSoundPatch
+SPMeta.MetaName = "CSoundPatch"
+SPMeta.__index = SPMeta
+local SP = setmetatable({}, { __mode = "k" })
+function CreateSound(ent, name, filter)
+	local p = newproxy(false)
+	dsetmt(p, SPMeta)
+	SP[p] = { ent = ent, name = tostring(name or ""), filter = filter, playing = false, volume = 1, pitch = 100, level = 75, dsp = 0 }
+	return p
+end
+local function sp_emit(d, flags)
+	local e = d.ent
+	local i = IDX[e] or 0
+	E.sound({ name = d.name, entity = i, level = d.level, pitch = d.pitch, volume = d.volume, channel = 0, flags = flags or 0, dsp = d.dsp, targets = targets_of(d.filter) })
+end
+function SPMeta:Play() local d = SP[self] if not d then return end d.playing = true sp_emit(d, 0) end
+function SPMeta:PlayEx(vol, pitch) local d = SP[self] if not d then return end d.volume = tonumber(vol) or d.volume d.pitch = tonumber(pitch) or d.pitch self:Play() end
+function SPMeta:Stop() local d = SP[self] if not d or not d.playing then return end d.playing = false sp_emit(d, 4) end
+function SPMeta:FadeOut(t) self:Stop() end
+function SPMeta:ChangeVolume(v, dt) local d = SP[self] if not d then return end d.volume = math.Clamp(tonumber(v) or 1, 0, 1) if d.playing then sp_emit(d, 1) end end
+function SPMeta:ChangePitch(p, dt) local d = SP[self] if not d then return end d.pitch = math.Clamp(tonumber(p) or 100, 0, 255) if d.playing then sp_emit(d, 2) end end
+function SPMeta:IsPlaying() local d = SP[self] return d ~= nil and d.playing end
+function SPMeta:GetVolume() local d = SP[self] return d and d.volume or 0 end
+function SPMeta:GetPitch() local d = SP[self] return d and d.pitch or 0 end
+function SPMeta:SetSoundLevel(l) local d = SP[self] if d then d.level = tonumber(l) or 75 end end
+function SPMeta:GetSoundLevel() local d = SP[self] return d and d.level or 0 end
+function SPMeta:SetDSP(x) local d = SP[self] if d then d.dsp = tonumber(x) or 0 end end
+function SPMeta:GetDSP() local d = SP[self] return d and d.dsp or 0 end
+function SPMeta:__tostring() return "CSoundPatch" end
+
+local EDMeta = metas.CEffectData
+EDMeta.MetaName = "CEffectData"
+EDMeta.__index = EDMeta
+local ED = setmetatable({}, { __mode = "k" })
+do
+local ED_SHARED = { origin = Vector(0, 0, 0), start = Vector(0, 0, 0), normal = Vector(0, 0, 0), angles = Angle(0, 0, 0), flags = 0, magnitude = 0, scale = 1, radius = 0, attachment = 0, entindex = 0, surfaceprop = 0, material = 0, damagetype = 0, hitbox = 0, color = 0 }
+function EffectData()
+	local p = newproxy(false)
+	dsetmt(p, EDMeta)
+	ED[p] = ED_SHARED
+	return p
+end
+end
+local function edget(k) return function(self) local d = ED[self] return d and d[k] end end
+local function edset(k, conv) return function(self, v) local d = ED[self] if d then d[k] = conv and conv(v) or v end end end
+local function vcopy(v) return Vector(v.x, v.y, v.z) end
+local function acopy(a) return Angle(a.p, a.y, a.r) end
+EDMeta.GetOrigin, EDMeta.SetOrigin = edget("origin"), edset("origin", vcopy)
+EDMeta.GetStart, EDMeta.SetStart = edget("start"), edset("start", vcopy)
+EDMeta.GetNormal, EDMeta.SetNormal = edget("normal"), edset("normal", vcopy)
+EDMeta.GetAngles, EDMeta.SetAngles = edget("angles"), edset("angles", acopy)
+EDMeta.GetFlags, EDMeta.SetFlags = edget("flags"), edset("flags", math.floor)
+EDMeta.GetMagnitude, EDMeta.SetMagnitude = edget("magnitude"), edset("magnitude", tonumber)
+EDMeta.GetScale, EDMeta.SetScale = edget("scale"), edset("scale", tonumber)
+EDMeta.GetRadius, EDMeta.SetRadius = edget("radius"), edset("radius", tonumber)
+EDMeta.GetAttachment, EDMeta.SetAttachment = edget("attachment"), edset("attachment", math.floor)
+EDMeta.GetSurfaceProp, EDMeta.SetSurfaceProp = edget("surfaceprop"), edset("surfaceprop", math.floor)
+EDMeta.GetMaterialIndex, EDMeta.SetMaterialIndex = edget("material"), edset("material", math.floor)
+EDMeta.GetDamageType, EDMeta.SetDamageType = edget("damagetype"), edset("damagetype", math.floor)
+EDMeta.GetHitBox, EDMeta.SetHitBox = edget("hitbox"), edset("hitbox", math.floor)
+EDMeta.GetColor, EDMeta.SetColor = edget("color"), edset("color", math.floor)
+EDMeta.GetEntIndex, EDMeta.SetEntIndex = edget("entindex"), edset("entindex", math.floor)
+function EDMeta:SetEntity(e) local d = ED[self] if d then d.entindex = (IsValid(e) and e:EntIndex()) or 0 end end
+function EDMeta:GetEntity() local d = ED[self] if not d or d.entindex == 0 then return NULL end return Entity(d.entindex) end
+function EDMeta:__tostring() return "CEffectData" end
+
+function util.Effect(name, data, allowOverride, filter)
+	local d = ED[data]
+	if not d then return end
+	E.effect({ name = tostring(name or ""), origin = v3(d.origin), start = v3(d.start), normal = v3(d.normal), angles = a3(d.angles), flags = d.flags, magnitude = d.magnitude, scale = d.scale, radius = d.radius, attachment = d.attachment, entindex = d.entindex, surfaceprop = d.surfaceprop, material = d.material, damagetype = d.damagetype, hitbox = d.hitbox, color = d.color, allowoverride = allowOverride ~= false, targets = targets_of(filter) })
+end
+
+function util.Decal(name, start, finish, filter)
+	local tr = util.TraceLine({ start = start, endpos = finish, filter = filter, mask = MASK_SOLID_BRUSHONLY or 16395 })
+	if not tr.Hit or tr.HitSky then return end
+	local ent = 0
+	if IsValid(tr.Entity) and not tr.HitWorld then ent = tr.Entity:EntIndex() end
+	E.decal({ name = tostring(name or ""), origin = v3(tr.HitPos), start = v3(start), entity = ent })
+end
+function util.DecalEx(mat, ent, pos, normal) E.decal({ name = type(mat) == "string" and mat or (mat and mat.GetName and mat:GetName() or ""), origin = v3(pos), start = v3(pos + normal), entity = IsValid(ent) and ent:EntIndex() or 0 }) end
+function util.ParticleTracer(name, start, finish, attach) end
+function util.ParticleTracerEx() end
+function ParticleEffect() end
+function ParticleEffectAttach() end
+function util.ScreenShake(pos, amp, freq, dur, radius) end
+
+local HELD = setmetatable({}, { __mode = "k" })
+local FROZEN_BY = setmetatable({}, { __mode = "k" })
+local IN_USE_, IN_ATTACK_, IN_ATTACK2_, IN_RELOAD_ = 32, 1, 2048, 8192
+
+local function beam_for(ply, w)
+	local s = state(w)
+	if IsValid(s.beam) then return s.beam end
+	local b = ents.Create("physgun_beam")
+	if not IsValid(b) then return NULL end
+	b:SetOwner(ply)
+	b:SetPos(ply:GetPos())
+	b:SetParent(ply)
+	b:Spawn()
+	s.beam = b
+	local bi, wi = IDX[b], IDX[w]
+	if bi then
+		E.setvec(bi, "prop:m_vecMins", -64, -64, -64)
+		E.setvec(bi, "prop:m_vecMaxs", 64, 64, 64)
+		E.setvec(bi, "prop:m_vecMinsPreScaled", -64, -64, -64)
+		E.setvec(bi, "prop:m_vecMaxsPreScaled", 64, 64, 64)
+		E.setint(bi, "effects", 16)
+		E.setint(bi, "prop:m_usSolidFlags", 4)
+	end
+	if bi and wi then E.setint(wi, "handle:m_hPhysBeam", bi) end
+	return b
+end
+
+local function set_beam(ply, w, on, target, holdpos)
+	local b = beam_for(ply, w)
+	if not IsValid(b) then return end
+	local bi = IDX[b]
+	E.setint(bi, "prop:m_bIsOn", on and 1 or 0)
+	E.setint(bi, "handle:m_hTargetEnt", IsValid(target) and IDX[target] or -1)
+	if holdpos then E.setvec(bi, "prop:m_HoldPos", holdpos.x, holdpos.y, holdpos.z) end
+	local wi = IDX[w]
+	if wi then E.setint(wi, "handle:m_hGrabbedEntity", IsValid(target) and IDX[target] or -1) end
+end
+
+local function physgun_drop(ply, throw)
+	local h = HELD[ply]
+	if not h then return end
+	HELD[ply] = nil
+	local ent = h.ent
+	if h.shadow then E.setint(h.shadow, (h.pk or "phys_") .. "shadow_off", 1) end
+	if IsValid(ent) and IDX[ent] and not ent:IsPlayer() then E.setint(IDX[ent], "phys_held", 0) end
+	if IsValid(h.weapon) then set_beam(ply, h.weapon, false, nil) end
+	if IsValid(ent) then
+		local phys = (h.bone or 0) > 0 and ent:GetPhysicsObjectNum(h.bone) or ent:GetPhysicsObject()
+		if IsValid(phys) then phys:EnableGravity(true) if h.drag ~= nil then phys:EnableDrag(h.drag) end phys:Wake() end
+		if IsValid(phys) and h.vel and throw ~= false then phys:SetVelocity(h.vel) phys:Wake() end
+		if ent:IsPlayer() then ent:SetMoveType(MOVETYPE_WALK or 2) end
+		__lemni_hrun("PhysgunDrop", ply, ent)
+	end
+end
+__lemni_physgun_drop = physgun_drop
+
+local function eye_trace(ply, range)
+	local eye = ply:EyePos()
+	return util.TraceLine({ start = eye, endpos = eye + ply:GetAimVector() * range, filter = ply, mask = MASK_SHOT or 1174421507 })
+end
+
+function PlayerMeta:PhysgunUnfreeze()
+	local n = 0
+	local list = FROZEN_BY[self]
+	if not list then return 0 end
+	for ent in pairs(list) do
+		if IsValid(ent) then
+			for b = 0, math.max(ent:GetPhysicsObjectCount(), 1) - 1 do
+				local phys = ent:GetPhysicsObjectNum(b)
+				if IsValid(phys) and not phys:IsMotionEnabled() then
+					phys:EnableMotion(true)
+					phys:Wake()
+					n = n + 1
+				end
+			end
+		end
+	end
+	FROZEN_BY[self] = nil
+	return n
+end
+function PlayerMeta:UnfreezePhysicsObjects() return self:PhysgunUnfreeze() end
+
+function __lemni_physgun_frame(ply, w, buttons, old, cmd)
+	beam_for(ply, w)
+	local pressed = bit.band(buttons, bit.bnot(old))
+	local h = HELD[ply]
+	local range = GetConVarNumber and GetConVarNumber("physgun_maxrange") or 4096
+	if range <= 0 then range = 4096 end
+	if h and (not IsValid(h.ent) or h.weapon ~= w) then physgun_drop(ply) h = nil end
+	if state(w).regrab_lock and CurTime() >= state(w).regrab_lock then state(w).regrab_lock = nil end
+	if bit.band(buttons, IN_ATTACK_) ~= 0 then
+		if bit.band(pressed, IN_ATTACK_) ~= 0 then w:SendWeaponAnim(ACT_VM_PRIMARYATTACK or 181) end
+		if not h and state(w).regrab_lock then
+			local s = STATE[w]
+			if s and IsValid(s.beam) and num(s.beam, "prop:m_bIsOn") ~= 0 then set_beam(ply, w, false, nil) end
+		elseif not h then
+			do
+				local tr = eye_trace(ply, range)
+				local ent = tr.Entity
+				if IsValid(ent) and not tr.HitWorld and hook.Run("PhysgunPickup", ply, ent) ~= false then
+					local eye = ply:EyePos()
+					local ea = ply:EyeAngles()
+					local bone = (IDX[ent] and E.get(IDX[ent], "physrag_is") == true) and (tr.PhysicsBone or 0) or 0
+					local bphys = bone > 0 and ent:GetPhysicsObjectNum(bone) or nil
+					local bpos, bang = ent:GetPos(), ent:GetAngles()
+					if IDX[ent] and E.get(IDX[ent], "physrag_is") == true then local bp = ent:GetPhysicsObjectNum(bone) if IsValid(bp) then bpos, bang = bp:GetPos(), bp:GetAngles() end end
+					local loff = WorldToLocal(tr.HitPos, Angle(0, 0, 0), bpos, bang)
+					h = { ent = ent, weapon = w, bone = bone, pk = bone > 0 and ("physb" .. bone .. "_") or "phys_", dist = tr.HitPos:Distance(eye), offset = loff, angoff = bang - Angle(0, ea.y, 0), lastpos = bpos }
+					HELD[ply] = h
+					local phys = bphys or ent:GetPhysicsObject()
+					if IsValid(phys) then h.drag = phys:IsDragEnabled() phys:EnableDrag(false) phys:EnableMotion(true) phys:EnableGravity(false) phys:Wake() end
+					if ent:IsPlayer() then ent:SetMoveType(MOVETYPE_NONE or 0) end
+					local list = FROZEN_BY[ply]
+					if list then list[ent] = nil end
+					__lemni_hrun("OnPhysgunPickup", ply, ent)
+					if IDX[ent] and not ent:IsPlayer() then E.setint(IDX[ent], "phys_held", 1) end
+					set_beam(ply, w, true, ent, h.offset)
+				else
+					set_beam(ply, w, true, nil)
+				end
+			end
+		end
+		if h then
+			local mx, my, wheel = 0, 0, 0
+			if cmd then mx, my, wheel = cmd:GetMouseX(), cmd:GetMouseY(), cmd:GetMouseWheel() end
+			if wheel ~= 0 then h.dist = math.Clamp(h.dist + wheel * 20, 16, range) end
+			if bit.band(buttons, IN_USE_) ~= 0 and (mx ~= 0 or my ~= 0) then
+				h.angoff = Angle(h.angoff.p + my * 0.15, h.angoff.y + mx * 0.15, h.angoff.r)
+			end
+			local eye = ply:EyePos()
+			local ea = ply:EyeAngles()
+			local target = eye + ply:GetAimVector() * h.dist
+			local ang = Angle(h.angoff.p, h.angoff.y + ea.y, h.angoff.r)
+			local ent = h.ent
+			local off = Vector(h.offset.x, h.offset.y, h.offset.z)
+			off:Rotate(ang)
+			local newpos = target - off
+			local hp = (h.bone or 0) > 0 and ent:GetPhysicsObjectNum(h.bone) or ent:GetPhysicsObject()
+			local ei = IDX[ent]
+			local pk = h.pk or "phys_"
+			if IsValid(hp) and ei and E.get(ei, "phys_valid") == true and not ent:IsPlayer() then
+				local gc = GetConVarNumber or function() return nil end
+				local rag = ent:GetClass() == "prop_ragdoll"
+				local tta = (rag and gc("physgun_timeToArriveRagdoll") or gc("physgun_timeToArrive")) or (rag and 0.1 or 0.05)
+				local ms = gc("physgun_maxSpeed") or 5000
+				local ma = gc("physgun_maxAngular") or 5000
+				E.setvec(ei, pk .. "shadow_p1", tta, ms, ma)
+				E.setvec(ei, pk .. "shadow_p2", ms * 2, gc("physgun_maxAngularDamping") or 10000, gc("physgun_DampingFactor") or 0.8)
+				E.setvec(ei, pk .. "shadow_pos", newpos.x, newpos.y, newpos.z)
+				E.setvec(ei, pk .. "shadow_ang", ang.p, ang.y, ang.r)
+				h.vel = nil
+				h.shadow = ei
+			else
+				ent:SetAngles(ang)
+				ent:SetPos(newpos)
+				local dt = engine.TickInterval and engine.TickInterval() or 0.015
+				h.vel = (newpos - h.lastpos) / dt
+				h.lastpos = newpos
+			end
+			if bit.band(pressed, IN_ATTACK2_) ~= 0 then
+				local phys = (h.bone or 0) > 0 and ent:GetPhysicsObjectNum(h.bone) or ent:GetPhysicsObject()
+				if IsValid(phys) then
+					local fr = hook.Run("OnPhysgunFreeze", w, phys, ent, ply)
+					if fr ~= false and phys:IsMotionEnabled() then phys:EnableMotion(false) end
+					FROZEN_BY[ply] = FROZEN_BY[ply] or setmetatable({}, { __mode = "k" })
+					FROZEN_BY[ply][ent] = true
+				end
+				physgun_drop(ply, false)
+				state(w).regrab_lock = CurTime() + 0.5
+				if w.SetNextPrimaryFire then w:SetNextPrimaryFire(CurTime() + 0.5) end
+			end
+		end
+	else
+		if h then physgun_drop(ply) end
+		local s = STATE[w]
+		if s and IsValid(s.beam) and num(s.beam, "prop:m_bIsOn") ~= 0 then set_beam(ply, w, false, nil) end
+		if bit.band(pressed, IN_RELOAD_) ~= 0 then
+			hook.Run("OnPhysgunReload", w, ply)
+		end
+	end
+end
+
+
+local base_select2 = PlayerMeta.SelectWeapon
+function PlayerMeta:SelectWeapon(c)
+	if HELD[self] then physgun_drop(self, false) end
+	return base_select2(self, c)
+end
+__lemni_select_weapon_raw = PlayerMeta.SelectWeapon
+
+function EntityMeta:NearestPoint(pos)
+	local mn, mx = self:OBBMins(), self:OBBMaxs()
+	local l = self:WorldToLocal(pos)
+	l = Vector(math.Clamp(l.x, mn.x, mx.x), math.Clamp(l.y, mn.y, mx.y), math.Clamp(l.z, mn.z, mx.z))
+	return self:LocalToWorld(l)
+end
+function EntityMeta:IsMarkedForDeletion() local s = STATE[self] return s ~= nil and s.removing == true end
+function EntityMeta:SetSpawnEffect(b) state(self).spawneffect = b end
+function EntityMeta:GetSpawnEffect() local s = STATE[self] return s ~= nil and s.spawneffect == true end
+
+local function vt(v) return v.x, v.y, v.z end
+local function K(op) if __lemni_cur_bone and __lemni_cur_bone > 0 then return "physb" .. __lemni_cur_bone .. "_" .. op end return "phys_" .. op end
+__lemni_physbackend = {
+	setpos = function(i, v) end,
+	setang = function(i, a) end,
+	getvel = function(i) local x, y, z = E.get(i, K("vel")) return Vector(x or 0, y or 0, z or 0) end,
+	setvel = function(i, v) E.setvec(i, K("vel"), vt(v)) end,
+	getangvel = function(i) local x, y, z = E.get(i, K("angvel")) return Vector(x or 0, y or 0, z or 0) end,
+	setangvel = function(i, v) E.setvec(i, K("angvel"), vt(v)) end,
+	force = function(i, f) E.setvec(i, K("impulse"), vt(f)) end,
+	forceoffset = function(i, f, pos) E.setvec(i, K("offset"), vt(pos)) E.setvec(i, K("impulse_offset"), vt(f)) end,
+	torque = function(i, t) E.setvec(i, K("torque"), vt(t)) end,
+	motion = function(i, b) E.setbool(i, K("motion"), b) end,
+	gravity = function(i, b) E.setbool(i, K("gravity"), b) end,
+	collisions = function(i, b) E.setbool(i, K("collide"), b) end,
+	mass = function(i, m) E.setnum(i, K("mass"), m) end,
+	damping = function(i, l, a) E.setvec(i, K("damping"), l, a, 0) end,
+	wake = function(i) E.setint(i, K("wake"), 1) end,
+	sleep = function(i) E.setint(i, K("sleep"), 1) end,
+	asleep = function(i) return E.get(i, K("asleep")) == true end,
+}
+
+local base_getphys = EntityMeta.GetPhysicsObject
+function EntityMeta:GetPhysicsObject()
+	local i = IDX[self]
+	if not i or i < 0 then return __lemni_null_phys end
+	if E.get(i, "phys_valid") ~= true and not self:IsPlayer() then return __lemni_null_phys end
+	local p = base_getphys(self)
+	if p == __lemni_null_phys and E.get(i, "phys_valid") == true then
+		__lemni_phys_reset(self)
+		p = base_getphys(self)
+	end
+	return p
+end
+
+local function physinit(self, key, arg)
+	local i = IDX[self]
+	if not i or i <= 0 then return false end
+	__lemni_phys_reset(self)
+	if key == "physinit_sphere" then return E.setnum(i, key, arg) == true end
+	return E.setint(i, key, 1) == true
+end
+
+local base_init = EntityMeta.PhysicsInit
+function EntityMeta:PhysicsInit(solid)
+	base_init(self, solid)
+	solid = tonumber(solid) or 6
+	if solid == (SOLID_VPHYSICS or 6) then return physinit(self, "physinit_model") end
+	if solid == 0 then E.setint(IDX[self] or 0, "physdestroy", 1) end
+	return true
+end
+local function pendmat(self, mat) local i = IDX[self] if i and i > 0 and mat ~= nil then E.setstr(i, "physmat_pending", tostring(mat)) end end
+local base_box = EntityMeta.PhysicsInitBox
+function EntityMeta:PhysicsInitBox(mn, mx, mat) base_box(self, mn, mx) pendmat(self, mat) return physinit(self, "physinit_box") end
+local base_sphere = EntityMeta.PhysicsInitSphere
+function EntityMeta:PhysicsInitSphere(r, mat) base_sphere(self, r) pendmat(self, mat) return physinit(self, "physinit_sphere", tonumber(r) or 1) end
+local base_convex = EntityMeta.PhysicsInitConvex
+function EntityMeta:PhysicsInitConvex(pts) base_convex(self, pts) return physinit(self, "physinit_box") end
+local base_mconvex = EntityMeta.PhysicsInitMultiConvex
+function EntityMeta:PhysicsInitMultiConvex(l) base_mconvex(self, l) return physinit(self, "physinit_box") end
+function EntityMeta:PhysicsInitStatic(solid)
+	local ok = self:PhysicsInit(solid)
+	local p = self:GetPhysicsObject()
+	if IsValid(p) then p:EnableMotion(false) end
+	return ok
+end
+function EntityMeta:PhysicsDestroy() local i = IDX[self] if i and i > 0 then E.setint(i, "physdestroy", 1) __lemni_phys_reset(self) end end
+
+local base_spawn3 = EntityMeta.Spawn
+function EntityMeta:Spawn()
+	local i = IDX[self]
+	local first = not (STATE[self] and STATE[self].spawned)
+	base_spawn3(self)
+	if first and i and not SCRIPTED[i] then
+		local c = CLASSES[self] or ""
+		if (c:sub(1, 12) == "prop_physics" or c == "prop_ragdoll" or c:sub(1, 7) == "weapon_" or c:sub(1, 5) == "item_") and E.get(i, "phys_valid") ~= true then
+			if not (self:IsWeapon() and IsValid(self:GetOwner())) then physinit(self, "physinit_model") end
+		end
+	end
+end
+
+local PMeta = metas.PhysObj
+local base_surf = PMeta.GetMaterial
+function PMeta:GetMaterial()
+	local e = self:GetEntity()
+	if IsValid(e) then local s = E.get(IDX[e], "phys_surfaceprop") if s then return s end end
+	return base_surf(self)
+end
+local base_getmass = PMeta.GetMass
+function PMeta:GetMass()
+	local e = self:GetEntity()
+	if IsValid(e) then local m = E.get(IDX[e], "phys_mass") if m and m > 0 then return m end end
+	return base_getmass(self)
+end
+local base_motion = PMeta.IsMotionEnabled
+function PMeta:IsMotionEnabled()
+	local e = self:GetEntity()
+	if IsValid(e) and E.get(IDX[e], "phys_valid") == true then return E.get(IDX[e], "phys_motion") == true end
+	return base_motion(self)
+end
+PMeta.IsMoveable = PMeta.IsMotionEnabled
+
+local RAD = math.pi / 180
+local function pi_(self) local e = self:GetEntity() if IsValid(e) and IDX[e] then return __lemni_bi(self, e) end end
+local function pvec(self, op, dx, dy, dz) local i = pi_(self) if not i then return Vector(dx or 0, dy or 0, dz or 0) end local x, y, z = E.get(i, K(op)) return Vector(x or dx or 0, y or dy or 0, z or dz or 0) end
+function PMeta:SetAngleVelocity(v) local i = pi_(self) if i and v then E.setvec(i, K("angvel"), v.x, v.y, v.z) end end
+PMeta.SetAngleVelocityInstantaneous = PMeta.SetAngleVelocity
+function PMeta:GetInertia() return pvec(self, "inertia", 1, 1, 1) end
+function PMeta:SetInertia(v) local i = pi_(self) if i and v then E.setvec(i, K("inertia"), v.x, v.y, v.z) end end
+function PMeta:GetMassCenter() return pvec(self, "masscenter") end
+function PMeta:GetDamping() local v = pvec(self, "damping") return v.x, v.y end
+function PMeta:GetSpeedDamping() return pvec(self, "damping").x end
+function PMeta:GetRotDamping() return pvec(self, "damping").y end
+function PMeta:SetMaterial(m) local d = PH[self] if d then d.material = tostring(m) end local i = pi_(self) if i then E.setstr(i, K("material"), tostring(m or "default")) end end
+function PMeta:GetMaterial() local i = pi_(self) if i then local s = E.get(i, K("surfaceprop")) if s then return s end end local d = PH[self] return d and d.material or "default" end
+function PMeta:EnableDrag(b) local d = PH[self] if d then d.drag = b and true or false end local i = pi_(self) if i then E.setbool(i, K("drag"), b and true or false) end end
+function PMeta:IsDragEnabled() local i = pi_(self) if i then return E.get(i, K("drag")) == true end return false end
+function PMeta:SetDragCoefficient(c) local i = pi_(self) if i then E.setnum(i, K("dragcoef"), tonumber(c) or 0) end end
+function PMeta:SetAngleDragCoefficient(c) local i = pi_(self) if i then E.setnum(i, K("angdragcoef"), tonumber(c) or 0) end end
+function PMeta:GetEnergy() local i = pi_(self) if i then return E.get(i, K("energy")) or 0 end return 0 end
+local base_volume = PMeta.GetVolume
+function PMeta:GetVolume() local i = pi_(self) if i then local v = E.get(i, K("volume")) if v and v > 0 then return v end end return base_volume(self) end
+function PMeta:IsGravityEnabled() local i = pi_(self) if i then return E.get(i, K("gravity")) == true end return false end
+function PMeta:IsCollisionEnabled() local i = pi_(self) if i then return E.get(i, K("collide")) == true end return false end
+function PMeta:CalculateForceOffset(force, pos)
+	local mc = self:LocalToWorld(self:GetMassCenter())
+	local t = ((pos - mc) * 0.0254):Cross(force * 0.0254)
+	return Vector(force.x, force.y, force.z), self:WorldToLocalVector(t) * (1 / RAD)
+end
+function PMeta:CalculateVelocityOffset(force, pos)
+	local f, t = self:CalculateForceOffset(force, pos)
+	local ii = self:GetInvInertia()
+	return f * self:GetInvMass(), Vector(t.x * ii.x, t.y * ii.y, t.z * ii.z)
+end
+function PMeta:GetVelocityAtPoint(pos)
+	local w = pvec(self, "worldangvel") * RAD
+	local r = pos - self:LocalToWorld(self:GetMassCenter())
+	return self:GetVelocity() + w:Cross(r)
+end
+
+local CALLBACKS = setmetatable({}, { __mode = "k" })
+function EntityMeta:AddCallback(name, fn)
+	if type(fn) ~= "function" then return end
+	local t = CALLBACKS[self] or {}
+	CALLBACKS[self] = t
+	local l = t[name] or { n = 0 }
+	t[name] = l
+	l.n = l.n + 1
+	l[l.n] = fn
+	return l.n
+end
+function EntityMeta:RemoveCallback(name, id) local t = CALLBACKS[self] local l = t and t[name] if l and id then l[id] = nil end end
+function EntityMeta:GetCallbacks(name)
+	local out = {}
+	local t = CALLBACKS[self]
+	local l = t and t[name]
+	if l then for i = 1, l.n do if l[i] then out[i] = { Function = l[i] } end end end
+	return out
+end
+__lemni_entity_callbacks = CALLBACKS
+
+local function collide_side(self, other, idx, sign, speed, dt, sa, sb, pos, n, ov, tv, oav, tav, onv, tnv, hs)
+	if idx <= 0 or not IsValid(self) then return false end
+	local t = TABLES[self]
+	local has = SCRIPTED[idx] and t ~= nil and type(rawget(t, "PhysicsCollide")) == "function"
+	local cbt = CALLBACKS[self]
+	local cbs = cbt and cbt.PhysicsCollide
+	if not has and not cbs then return false end
+	local po = self:GetPhysicsObject()
+	local data = {
+		HitPos = pos, HitEntity = other, HitObject = IsValid(other) and other:GetPhysicsObject() or __lemni_null_phys, PhysObject = po,
+		OurOldVelocity = ov, TheirOldVelocity = tv, OurOldAngularVelocity = oav, TheirOldAngularVelocity = tav,
+		OurNewVelocity = onv, TheirNewVelocity = tnv, Speed = speed, DeltaTime = dt, HitNormal = n * sign, HitSpeed = hs * sign,
+		OurSurfaceProps = sa, TheirSurfaceProps = sb,
+	}
+	if cbs then
+		for k = 1, cbs.n do
+			local f = cbs[k]
+			if f then local ok, err = pcall(f, self, data) if not ok then ErrorNoHalt(tostring(err) .. "\n") end end
+		end
+	end
+	if has and IsValid(self) then call_ent(self, "PhysicsCollide", data, po) end
+	return has
+end
+
+function __lemni_phys_collide(a, b, speed, dt, sa, sb, px, py, pz, nx, ny, nz, avx, avy, avz, bvx, bvy, bvz, aax, aay, aaz, bax, bay, baz, apx, apy, apz, bpx, bpy, bpz, cx, cy, cz)
+	if (a <= 0 or not SCRIPTED[a] and not CALLBACKS[wrap(a)]) and (b <= 0 or not SCRIPTED[b] and not CALLBACKS[wrap(b)]) then return 0 end
+	local ea, eb = a == 0 and game.GetWorld() or wrap(a), b == 0 and game.GetWorld() or wrap(b)
+	local pos, n, hs = Vector(px, py, pz), Vector(nx, ny, nz), Vector(cx, cy, cz)
+	local va, vb, wa, wb, pa, pb = Vector(avx, avy, avz), Vector(bvx, bvy, bvz), Vector(aax, aay, aaz), Vector(bax, bay, baz), Vector(apx, apy, apz), Vector(bpx, bpy, bpz)
+	local mask = 0
+	if collide_side(ea, eb, a, 1, speed, dt, sa, sb, pos, n, va, vb, wa, wb, pa, pb, hs) then mask = mask + 1 end
+	if a ~= b and collide_side(eb, ea, b, -1, speed, dt, sb, sa, pos, n, vb, va, wb, wa, pb, pa, hs) then mask = mask + 2 end
+	return mask
+end
+
+function __lemni_constraint_broken(idx)
+	local c = wrap(idx)
+	if IsValid(c) then
+		call_ent(c, "OnBroken")
+		c:Fire("Break")
+		c:Remove()
+	end
+end
+
+function EntityMeta:SetPhysConstraintObjects(p1, p2) local s = state(self) s.cobj1, s.cobj2 = p1, p2 end
+local CKIND = { phys_constraint = "weld", phys_ballsocket = "ballsocket", phys_lengthconstraint = "rope", phys_spring = "rope", phys_hinge = "hinge", phys_slideconstraint = "slider" }
+local function pent_of(p) if p == nil then return nil end local e = p.GetEntity and p:GetEntity() if e == game.GetWorld() then return 0 end if IsValid(e) then return IDX[e] end return nil end
+local function vecarg(s) local x, y, z = tostring(s or ""):match("(%S+)%s+(%S+)%s+(%S+)") return Vector(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0) end
+local function make_constraint(self)
+	local s = STATE[self]
+	if not s or s.cdone then return end
+	local cls = CLASSES[self] or ""
+	local kv = s.kv
+	local ia, ib = pent_of(s.cobj1), pent_of(s.cobj2)
+	if ia == nil or ib == nil then return end
+	local ea = ia == 0 and game.GetWorld() or wrap(ia)
+	local eb = ib == 0 and game.GetWorld() or wrap(ib)
+	local flags = tonumber(kv.spawnflags or "0") or 0
+	local force, torque = tonumber(kv.forcelimit or "0") or 0, tonumber(kv.torquelimit or "0") or 0
+	local nocollide = bit.band(flags, 1) ~= 0 and 1 or 0
+	local pos = self:GetPos()
+	local ba, bb = (PH[s.cobj1] and PH[s.cobj1].bone) or 0, (PH[s.cobj2] and PH[s.cobj2].bone) or 0
+	local ra, rb = ia > 0 and E.get(ia, "physrag_is") == true, ib > 0 and E.get(ib, "physrag_is") == true
+	local function tolocal(i, e, r, p, v) if i == 0 then return v end if r then return p:WorldToLocal(v) end return e:WorldToLocal(v) end
+	local la, lb = tolocal(ia, ea, ra, s.cobj1, pos), tolocal(ib, eb, rb, s.cobj2, pos)
+	local wa, wb, axis, length, rigid = pos, pos, Vector(0, 0, 1), 0, 0
+	local kind
+	if cls == "logic_collision_pair" then
+		if tonumber(kv.startdisabled or "0") == 1 then return end
+		kind = "nocollide"
+	else
+		kind = CKIND[cls]
+	end
+	if not kind then return end
+	if kind == "rope" then
+		local ap = vecarg(kv.attachpoint or kv.springaxis)
+		lb = tolocal(ib, eb, rb, s.cobj2, ap)
+		length = tonumber(kv.length or "") or pos:Distance(ap)
+		rigid = bit.band(flags, 2) ~= 0 and 1 or 0
+	elseif kind == "hinge" then
+		local p2 = vecarg(kv.hingeaxis)
+		axis = (p2 - pos):GetNormalized()
+	elseif kind == "slider" then
+		wb = vecarg(kv.slideaxis)
+	end
+	s.cdone = true
+	E.constraint(IDX[self], kind, ia, ib, { force, torque, nocollide, la.x, la.y, la.z, lb.x, lb.y, lb.z, wa.x, wa.y, wa.z, wb.x, wb.y, wb.z, axis.x, axis.y, axis.z, length, rigid, ba, bb })
+end
+local base_activate = EntityMeta.Activate
+function EntityMeta:Activate()
+	if base_activate then base_activate(self) end
+	local c = CLASSES[self] or ""
+	if CKIND[c] or c == "logic_collision_pair" then make_constraint(self) end
+end
+local base_accept = __lemni_accept_input
+function __lemni_accept_input(idx, input, param, activator, caller, direct)
+	local e = wrap(idx)
+	if IsValid(e) and CLASSES[e] == "logic_collision_pair" then
+		local l = string.lower(tostring(input))
+		local s = state(e)
+		if l == "disablecollisions" then s.kv.startdisabled = "0" s.cdone = nil make_constraint(e) return true end
+		if l == "enablecollisions" then E.setint(idx, "physdestroy", 1) return true end
+	end
+	return base_accept(idx, input, param, activator, caller, direct)
+end
+local base_getphys2 = EntityMeta.GetPhysicsObject
+function EntityMeta:GetPhysicsObject()
+	if IDX[self] == 0 then
+		local s = state(self)
+		if not s.worldphys then s.worldphys = base_getphys(self) end
+		return s.worldphys
+	end
+	return base_getphys2(self)
+end
+
+function SetPhysConstraintSystem(e) end
+function EntityMeta:SetEntity(name, ent)
+	local i = IDX[self]
+	if not i or i < 0 then return end
+	local s = state(self)
+	s.ents = s.ents or {}
+	s.ents[name] = ent
+	if CLASSES[self] == "keyframe_rope" or CLASSES[self] == "move_rope" then
+		local key = (name == "StartEntity") and "handle:m_hStartPoint" or ((name == "EndEntity") and "handle:m_hEndPoint" or nil)
+		if key then E.setint(i, key, (IsValid(ent) or ent == game.GetWorld()) and IDX[ent] or -1) end
+	end
+end
+local base_spawn4 = EntityMeta.Spawn
+function EntityMeta:Spawn()
+	local i = IDX[self]
+	local c = CLASSES[self]
+	local first = not (STATE[self] and STATE[self].spawned)
+	base_spawn4(self)
+	if first and i and (c == "keyframe_rope" or c == "move_rope") then
+		local kv = state(self).kv
+		local function n(k, d) return tonumber(kv[k] or "") or d end
+		E.setnum(i, "prop:m_Width", n("Width", 2))
+		E.setnum(i, "prop:m_TextureScale", n("TextureScale", 1))
+		E.setint(i, "prop:m_RopeLength", math.floor(n("Length", 0)))
+		E.setint(i, "prop:m_Slack", math.floor(n("Slack", 0)))
+		E.setint(i, "prop:m_Subdiv", math.floor(n("Subdiv", 2)))
+		E.setint(i, "prop:m_nSegments", math.floor(math.Clamp(n("NumSegments", 10), 2, 10)))
+		E.setint(i, "prop:m_iStartBone", math.floor(n("StartBone", 0)))
+		E.setint(i, "prop:m_iEndBone", math.floor(n("EndBone", 0)))
+		E.setint(i, "prop:m_fLockedPoints", 3)
+		local flags = 8
+		if n("Collide", 0) ~= 0 then flags = bit.bor(flags, 4) end
+		if n("Barbed", 0) ~= 0 then flags = bit.bor(flags, 2) end
+		E.setint(i, "prop:m_RopeFlags", flags)
+		local function off(k) local x, y, z = tostring(kv[k] or ""):match("(%S+)%s+(%S+)%s+(%S+)") return tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0 end
+		E.setvec(i, "prop:m_vecStartOffset", off("StartOffset"))
+		E.setvec(i, "prop:m_vecEndOffset", off("EndOffset"))
+		local mat = tostring(kv.RopeMaterial or "cable/cable")
+		if not mat:find("%.vmt$") then mat = mat .. ".vmt" end
+		E.setint(i, "prop:m_iRopeMaterialModelIndex", E.precache_model(mat) or 0)
+		local col = kv.rendercolor
+		if col then local r, g, b = tostring(col):match("(%S+)%s+(%S+)%s+(%S+)") if r then self:SetColor(Color(tonumber(r) or 255, tonumber(g) or 255, tonumber(b) or 255, 255)) end end
+	end
+end
+
+local function mvset(key) return function(self, v) local i = IDX[self] if i and i > 0 then E.MVGEN = E.MVGEN + 1 E.setnum(i, key, tonumber(v) or 0) end end end
+local function mvget(key, d) return function(self) local i = IDX[self] if not i or i <= 0 then return d end return E.get(i, key) or d end end
+PlayerMeta.SetWalkSpeed, PlayerMeta.GetWalkSpeed = mvset("speed_walk"), mvget("speed_walk", 200)
+PlayerMeta.SetRunSpeed, PlayerMeta.GetRunSpeed = mvset("speed_run"), mvget("speed_run", 400)
+PlayerMeta.SetSlowWalkSpeed, PlayerMeta.GetSlowWalkSpeed = mvset("speed_slowwalk"), mvget("speed_slowwalk", 100)
+PlayerMeta.SetCrouchedWalkSpeed, PlayerMeta.GetCrouchedWalkSpeed = mvset("speed_crouch"), mvget("speed_crouch", 0.3)
+PlayerMeta.SetJumpPower, PlayerMeta.GetJumpPower = mvset("jumppower"), mvget("jumppower", 200)
+PlayerMeta.SetLaggedMovementValue, PlayerMeta.GetLaggedMovementValue = mvset("laggedmove"), mvget("laggedmove", 1)
+function PlayerMeta:SetMaxSpeed(v) self:SetRunSpeed(v) end
+function PlayerMeta:GetMaxSpeed() local i = IDX[self] local v = i and E.get(i, "prop:m_flMaxspeed") return tonumber(v) or self:GetWalkSpeed() end
+function PlayerMeta:SetLadderClimbSpeed(v) local i = IDX[self] if i then E.setnum(i, "prop:m_fLadderSpeed", tonumber(v) or 200) end end
+function PlayerMeta:GetLadderClimbSpeed() return num(self, "prop:m_fLadderSpeed", 200) end
+function PlayerMeta:SetDuckSpeed(v) local i = IDX[self] if i then E.setnum(i, "prop:m_fDuckSpeed", tonumber(v) or 0.1) end end
+function PlayerMeta:GetDuckSpeed() return num(self, "prop:m_fDuckSpeed", 0.1) end
+function PlayerMeta:SetUnDuckSpeed(v) local i = IDX[self] if i then E.setnum(i, "prop:m_fUnDuckSpeed", tonumber(v) or 0.1) end end
+function PlayerMeta:GetUnDuckSpeed() return num(self, "prop:m_fUnDuckSpeed", 0.1) end
+function PlayerMeta:SetStepSize(v) local i = IDX[self] if i then E.setnum(i, "prop:m_StepSize", tonumber(v) or 18) E.setnum(i, "prop:m_flStepSize", tonumber(v) or 18) end end
+function PlayerMeta:GetStepSize() return num(self, "prop:m_StepSize", 18) end
+function EntityMeta:SetGravity(v) local i = IDX[self] if not i or i < 0 then return end if self:IsPlayer() then E.setnum(i, "gravityscale", tonumber(v) or 1) else state(self).gravity = tonumber(v) or 1 end end
+function EntityMeta:GetGravity() local i = IDX[self] if not i or i < 0 then return 1 end if self:IsPlayer() then return E.get(i, "gravityscale") or 1 end local s = STATE[self] return s and s.gravity or 1 end
+
+function EntityMeta:SetUseType(t) state(self).usetype = tonumber(t) or 0 end
+function EntityMeta:GetUseType() local s = STATE[self] return s and s.usetype or 0 end
+local USE_HELD = setmetatable({}, { __mode = "k" })
+local find_use
+do
+local USE_TANGENTS = { 0, 1, 0.57735026919, 0.3639702342, 0.267949192431, 0.1763269807, -0.1763269807, -0.267949192431 }
+local USE_RADIUS = 80
+local USE_MASK = bit.bor(MASK_SOLID or 33570827, 0x4000000, 0x10000)
+local function use_caps(e)
+	if not IsValid(e) or e:IsWorld() then return 0 end
+	local caps = e.ObjectCaps and e:ObjectCaps() or 0
+	if e:IsVehicle() or e:IsNPC() then caps = bit.bor(caps, 0x10) end
+	local c = CLASSES[e] or ""
+	if c:sub(1, 12) == "prop_physics" then caps = bit.bor(caps, 0x10) end
+	if c:sub(1, 5) == "item_" then caps = bit.bor(caps, 0x10, 0x200) end
+	local i = IDX[e]
+	if i and SCRIPTED[i] then local t = TABLES[e] if t and t.Use then caps = bit.bor(caps, 0x10) end end
+	local st = STATE[e]
+	if st and st.def and st.def.use then caps = bit.bor(caps, 0x10) end
+	return caps
+end
+local function usable(e, required)
+	local caps = use_caps(e)
+	if bit.band(caps, 0x10 + 0x20 + 0x40 + 0x80) == 0 then return false end
+	if required ~= 0 and bit.band(caps, required) == 0 then return false end
+	return true
+end
+local function interval_dist(x, x0, x1)
+	if x0 > x1 then x0, x1 = x1, x0 end
+	if x < x0 then return x0 - x elseif x > x1 then return x - x1 end
+	return 0
+end
+local function nearest_point(e, p)
+	local mn, mx = e:WorldSpaceAABB()
+	return Vector(math.Clamp(p.x, mn.x, mx.x), math.Clamp(p.y, mn.y, mx.y), math.Clamp(p.z, mn.z, mx.z))
+end
+local function dist_to_line(pt, s, dir)
+	local v = pt - s
+	local t = v:Dot(dir)
+	if t < 0 then return v:Length() end
+	return (v - dir * t):Length()
+end
+find_use = function(ply)
+	local center = ply:EyePos()
+	local ea = ply:EyeAngles()
+	local fwd, up = ea:Forward(), ea:Up()
+	local nearest, nearest_dist = nil, math.huge
+	local pz = ply:WorldSpaceCenter().z
+	local pmn, pmx = ply:OBBMins(), ply:OBBMaxs()
+	for k, tg in ipairs(USE_TANGENTS) do
+		local tr
+		if k == 1 then
+			tr = util.TraceLine({ start = center, endpos = center + fwd * 1024, filter = ply, mask = USE_MASK })
+		else
+			local down = (fwd - up * tg):GetNormalized()
+			tr = util.TraceHull({ start = center, endpos = center + down * 72, mins = Vector(-16, -16, -16), maxs = Vector(16, 16, 16), filter = ply, mask = USE_MASK })
+		end
+		local obj = tr.Entity
+		local ok = usable(obj, 0)
+		while IsValid(obj) and not ok and IsValid(obj:GetParent()) do
+			obj = obj:GetParent()
+			ok = usable(obj, 0)
+		end
+		if ok then
+			local d = tr.HitPos - tr.StartPos
+			d.z = interval_dist(tr.HitPos.z, pz + pmn.z, pz + pmx.z)
+			if d:Length() < USE_RADIUS then
+				nearest = obj
+				if k == 1 then
+					local r = hook.Run("FindUseEntity", ply, obj)
+					if r ~= nil then return IsValid(r) and r or nil end
+					return obj
+				end
+			end
+		end
+	end
+	local ground = ply:GetGroundEntity()
+	if IsValid(ground) and usable(ground, 0x100) then nearest = ground end
+	if nearest then nearest_dist = dist_to_line(nearest_point(nearest, center), center, fwd) end
+	for _, obj in ipairs(ents.FindInSphere(center, USE_RADIUS)) do
+		if obj ~= ply and usable(obj, 0x200) then
+			local pt = nearest_point(obj, center)
+			local dir = (pt - center):GetNormalized()
+			if dir:Dot(fwd) >= 0.8 then
+				local d = dist_to_line(pt, center, fwd)
+				if d < nearest_dist then
+					local tr = util.TraceLine({ start = center, endpos = pt, filter = ply, mask = USE_MASK })
+					if tr.Fraction == 1 or tr.Entity == obj then nearest, nearest_dist = obj, d end
+				end
+			end
+		end
+	end
+	if not nearest then
+		local tr = util.TraceLine({ start = center, endpos = center + fwd * USE_RADIUS, filter = ply, mask = MASK_OPAQUE_AND_NPCS or 33579137 })
+		if IsValid(tr.Entity) and tr.Entity:IsNPC() and usable(tr.Entity, 0) then nearest = tr.Entity end
+	end
+	local r = hook.Run("FindUseEntity", ply, nearest)
+	if r ~= nil then nearest = r end
+	if IsValid(nearest) then return nearest end
+end
+end
+__lemni_pickup_use = { prop_physics = 512, prop_physics_multiplayer = 512, prop_physics_override = 512, prop_physics_respawnable = 512, func_physbox = 0, func_physbox_multiplayer = 0 }
+local function do_use(ply, ent, first)
+	if hook.Run("PlayerUse", ply, ent) == false then return end
+	if ent:IsVehicle() then if first and __lemni_vehicle_use then __lemni_vehicle_use(ply, ent) end return end
+	local i = IDX[ent]
+	local pu = __lemni_pickup_use[CLASSES[ent] or ""]
+	if pu and not SCRIPTED[i] then
+		if first then
+			if ent:HasSpawnFlags(256) then ent:Fire("FireUser1", "", 0, ply, ply) end
+			if pu == 0 or not ent:HasSpawnFlags(pu) then ply:PickupObject(ent) end
+			ent:Fire("Use", "", 0, ply, ply)
+		end
+		return
+	end
+	if SCRIPTED[i] then
+		local ut = __lemni_ehidden.GetUseType(ent)
+		if ut == 3 and not first then return end
+		call_ent(ent, "Use", ply, ply, ut == 3 and 3 or 1, 1)
+		return
+	end
+	if first then ent:Fire("Use", "", 0, ply, ply) end
+end
+function __lemni_player_use(idx, buttons, old)
+	local ply = wrap(idx)
+	if not IsValid(ply) or not ply:Alive() then return end
+	local pressed = bit.band(buttons, 32) ~= 0 and bit.band(old, 32) == 0
+	local held = bit.band(buttons, 32) ~= 0
+	if pressed then
+		if __lemni_carry_use and __lemni_carry_use(ply) then USE_HELD[ply] = nil return end
+		local ent = find_use(ply)
+		USE_HELD[ply] = ent
+		if ent then do_use(ply, ent, true) end
+	elseif held then
+		local ent = USE_HELD[ply]
+		if IsValid(ent) and SCRIPTED[IDX[ent]] and __lemni_ehidden.GetUseType(ent) ~= 3 then do_use(ply, ent, false) end
+	else
+		USE_HELD[ply] = nil
+	end
+end
+local base_post = __lemni_cmd_post
+function __lemni_cmd_post(idx)
+	local r = base_post(idx)
+	local mv = MVS[idx]
+	if mv then local f = MF[mv] __lemni_player_use(idx, f.buttons or 0, f.old or 0) end
+	return r
+end
+
+local base_accept2 = __lemni_accept_input
+function __lemni_accept_input(idx, input, param, activator, caller, direct)
+	local e = wrap(idx)
+	if IsValid(e) and CLASSES[e] == "lua_run" then
+		local l = string.lower(tostring(input))
+		local s = state(e)
+		local code
+		if l == "runcode" then code = s.kv.Code or s.kv.code
+		elseif l == "runpassedcode" then code = param end
+		if code and code ~= "" then
+			ACTIVATOR, CALLER = activator or NULL, caller or NULL
+			TRIGGER_PLAYER = (IsValid(activator) and activator:IsPlayer()) and activator or NULL
+			local f = CompileString(code, "lua_run#" .. idx, false)
+			if type(f) == "function" then local ok, err = pcall(f) if not ok then ErrorNoHalt(tostring(err) .. "\n") end else ErrorNoHalt(tostring(f) .. "\n") end
+			ACTIVATOR, CALLER, TRIGGER_PLAYER = nil, nil, nil
+		end
+		return true
+	end
+	return base_accept2(idx, input, param, activator, caller, direct)
+end
+function __lemni_run_map_luarun()
+	for _, e in ipairs(ents.FindByClass("lua_run")) do
+		local s = STATE[e]
+		if s and bit.band(tonumber(s.kv.spawnflags or "0") or 0, 1) ~= 0 then __lemni_accept_input(IDX[e], "RunCode", "", NULL, NULL) end
+	end
+end
+
+local IN_VEH = setmetatable({}, { __mode = "k" })
+local SAVED_WEP = setmetatable({}, { __mode = "k" })
+
+function PlayerMeta:InVehicle() return IsValid(IN_VEH[self]) end
+function PlayerMeta:GetVehicle() local v = IN_VEH[self] if IsValid(v) then return v end return NULL end
+function PlayerMeta:SetAllowWeaponsInVehicle(b) state(self).vehweapons = b and true or false end
+function PlayerMeta:GetAllowWeaponsInVehicle() local s = STATE[self] return s ~= nil and s.vehweapons == true end
+
+function VehicleMeta:GetDriver() local s = STATE[self] local d = s and s.driver if IsValid(d) then return d end return NULL end
+function VehicleMeta:GetPassenger(n) if (tonumber(n) or 0) == 0 then return self:GetDriver() end return NULL end
+function VehicleMeta:IsVehicle() return true end
+function VehicleMeta:IsValidVehicle() return IsValid(self) end
+function VehicleMeta:SetVehicleClass(c) state(self).vclass = tostring(c) end
+function VehicleMeta:GetVehicleClass() local s = STATE[self] return s and s.vclass or "" end
+function VehicleMeta:SetThirdPersonMode(b) state(self).third = b and true or false end
+function VehicleMeta:GetThirdPersonMode() local s = STATE[self] return s ~= nil and s.third == true end
+function VehicleMeta:SetCameraDistance(d) state(self).camdist = tonumber(d) or 0 end
+function VehicleMeta:GetCameraDistance() local s = STATE[self] return s and s.camdist or 0 end
+function VehicleMeta:SetVehicleEntryAnim(b) state(self).entryanim = b end
+function VehicleMeta:GetVehicleViewPosition(role) local a = self:GetAttachment(self:LookupAttachment("vehicle_driver_eyes")) if a then return a.Pos, a.Ang, 75 end return self:GetPos() + Vector(0, 0, 32), self:GetAngles(), 75 end
+function VehicleMeta:GetPassengerSeatPoint(role) local a = self:GetAttachment(self:LookupAttachment("vehicle_feet_passenger0")) if a then return a.Pos, a.Ang end return self:GetPos(), self:GetAngles() end
+function VehicleMeta:EnableEngine(b) state(self).engine = b end
+function VehicleMeta:IsEngineEnabled() local s = STATE[self] return s == nil or s.engine ~= false end
+function VehicleMeta:StartEngine(b) state(self).started = b end
+function VehicleMeta:IsEngineStarted() local s = STATE[self] return s ~= nil and s.started == true end
+function VehicleMeta:GetSpeed() return self:GetVelocity():Length() * 0.0568 end
+function VehicleMeta:GetHLSpeed() return self:GetVelocity():Length() end
+function VehicleMeta:GetThrottle() return 0 end
+function VehicleMeta:SetThrottle() end
+function VehicleMeta:GetSteering() return 0 end
+function VehicleMeta:SetSteering() end
+function VehicleMeta:SetHandbrake() end
+function VehicleMeta:IsBoosting() return false end
+function VehicleMeta:HasBoost() return false end
+function VehicleMeta:GetRPM() return 0 end
+function VehicleMeta:GetMaxSpeed() return 0 end
+function VehicleMeta:GetSpeed() return 0 end
+function VehicleMeta:GetWheelCount() return 0 end
+function VehicleMeta:GetOperatingParams() return { RPM = 0, gear = 0, isTorqueBoosting = false, speed = 0, steeringAngle = 0, wheelsInContact = 0 } end
+function VehicleMeta:GetVehicleParams() return {} end
+function VehicleMeta:SetVehicleParams() end
+function VehicleMeta:CheckExitPoint(yaw, dist) return self:GetPos() end
+function VehicleMeta:ReleaseHandbrake() end
+function VehicleMeta:SetBoost() end
+function VehicleMeta:SetHasBrakePedal() end
+function VehicleMeta:SetMaxReverseThrottle() end
+function VehicleMeta:SetMaxThrottle() end
+function VehicleMeta:SetSpringLength() end
+function VehicleMeta:SetWheelFriction() end
+function VehicleMeta:IsVehicleBodyInWater() return false end
+
+local function seat_pos(veh)
+	local a = veh:GetAttachment(veh:LookupAttachment("vehicle_feet_passenger0"))
+	if a then return a.Pos, a.Ang end
+	return veh:GetPos(), veh:GetAngles()
+end
+
+function PlayerMeta:EnterVehicle(veh)
+	if not IsValid(veh) or not veh:IsVehicle() or self:InVehicle() or not self:Alive() then return end
+	if IsValid(veh:GetDriver()) then return end
+	if hook.Run("CanPlayerEnterVehicle", self, veh, 0) == false then return end
+	local pi, vi = IDX[self], IDX[veh]
+	IN_VEH[self] = veh
+	state(veh).driver = self
+	E.setint(vi, "handle:m_hPlayer", pi)
+	E.setint(pi, "handle:m_hVehicle", vi)
+	E.setint(pi, "movetype", 0)
+	E.setvec(pi, "velocity", 0, 0, 0)
+	if not self:GetAllowWeaponsInVehicle() then
+		SAVED_WEP[self] = self:GetActiveWeapon()
+		E.setint(pi, "activeweapon", -1)
+	end
+	local pos = seat_pos(veh)
+	self:SetPos(pos)
+	hook.Run("PlayerEnteredVehicle", self, veh, 0)
+end
+
+local function exit_spot(ply, veh)
+	local base = veh:GetPos()
+	local right, fwd, up = veh:GetRight(), veh:GetForward(), veh:GetUp()
+	for _, off in ipairs({ -right * 48, right * 48, -fwd * 64, fwd * 64, up * 72 }) do
+		local p = base + off + Vector(0, 0, 4)
+		local tr = util.TraceHull({ start = p, endpos = p, mins = Vector(-16, -16, 0), maxs = Vector(16, 16, 72), filter = { ply, veh } })
+		if not tr.StartSolid and not tr.Hit then return p end
+	end
+	return base + Vector(0, 0, 72)
+end
+
+function PlayerMeta:ExitVehicle()
+	local veh = IN_VEH[self]
+	if not veh then return end
+	local pi = IDX[self]
+	IN_VEH[self] = nil
+	if IsValid(veh) then
+		state(veh).driver = nil
+		E.setint(IDX[veh], "handle:m_hPlayer", -1)
+	end
+	E.setint(pi, "handle:m_hVehicle", -1)
+	E.setint(pi, "movetype", 2)
+	if IsValid(veh) then
+		local p = exit_spot(self, veh)
+		local hp = hook.Run("PlayerLeaveVehicle", self, veh)
+		self:SetPos(p)
+		self:SetEyeAngles(Angle(0, veh:GetAngles().y + 90, 0))
+	end
+	local w = SAVED_WEP[self]
+	SAVED_WEP[self] = nil
+	if IsValid(w) and w:GetOwner() == self then E.setint(pi, "activeweapon", IDX[w]) end
+end
+
+function __lemni_vehicle_use(ply, ent)
+	if ply:InVehicle() then
+		local veh = ply:GetVehicle()
+		if hook.Run("CanExitVehicle", veh, ply) == false then return true end
+		ply:ExitVehicle()
+		return true
+	end
+	if IsValid(ent) and ent:IsVehicle() then
+		ply:EnterVehicle(ent)
+		return true
+	end
+	return false
+end
+
+function __lemni_vehicles_think()
+	for ply, veh in pairs(IN_VEH) do
+		if not IsValid(ply) then
+		elseif not IsValid(veh) or not ply:Alive() then
+			ply:ExitVehicle()
+		else
+			local pos = seat_pos(veh)
+			ply:SetPos(pos)
+		end
+	end
+end
+
+local base_use = __lemni_player_use
+function __lemni_player_use(idx, buttons, old)
+	local ply = wrap(idx)
+	if IsValid(ply) and bit.band(buttons, 32) ~= 0 and bit.band(old, 32) == 0 then
+		if ply:InVehicle() then __lemni_vehicle_use(ply, nil) return end
+	end
+	return base_use(idx, buttons, old)
+end
+local base_fire = EntityMeta.Fire
+function EntityMeta:Fire(input, param, delay, activator, caller)
+	if self:IsVehicle() and string.lower(tostring(input)) == "use" and IsValid(activator) and activator:IsPlayer() and (tonumber(delay) or 0) == 0 then
+		__lemni_vehicle_use(activator, self)
+		return
+	end
+	return base_fire(self, input, param, delay, activator, caller)
+end
+local base_pthink = __lemni_players_think
+function __lemni_players_think()
+	base_pthink()
+	__lemni_vehicles_think()
+end
+local base_spawn5 = EntityMeta.Spawn
+function EntityMeta:Spawn()
+	local i = IDX[self]
+	local first = not (STATE[self] and STATE[self].spawned)
+	base_spawn5(self)
+	if first and i and (CLASSES[self] or ""):sub(1, 13) == "prop_vehicle_" and E.get(i, "phys_valid") ~= true then
+		self:SetSolid(6)
+		self:SetMoveType(6)
+		E.setint(i, "physinit_model", 1)
+		__lemni_phys_reset(self)
+	end
+end
+local base_remove2 = EntityMeta.Remove
+function EntityMeta:Remove()
+	if self:IsVehicle() then local d = self:GetDriver() if IsValid(d) then d:ExitVehicle() end end
+	if self:IsPlayer() and self:InVehicle() then self:ExitVehicle() end
+	return base_remove2(self)
+end
+
+function EntityMeta:MuzzleFlash()
+	local i = IDX[self]
+	if not i or i < 0 then return end
+	E.setint(i, "prop:m_nMuzzleFlashParity", (num(self, "prop:m_nMuzzleFlashParity") + 1) % 4)
+end
+local ANIM_TO_EVENT = { [5] = 0, [7] = 3, [2] = 6, [4] = 8 }
+function PlayerMeta:SetAnimation(anim)
+	local i = IDX[self]
+	if not i or i <= 0 then return end
+	local ev = ANIM_TO_EVENT[tonumber(anim) or -1]
+	if ev == nil then return end
+	self:DoAnimationEvent(ev, 0)
+end
+function PlayerMeta:DoAnimationEvent(ev, data)
+	local i = IDX[self]
+	if not i or i <= 0 then return end
+	local r = hook.Run("DoAnimationEvent", self, ev, data or 0)
+	E.animevent(i, math.floor(tonumber(ev) or 0), math.floor(tonumber(data) or 0))
+end
+function PlayerMeta:AnimRestartGesture(slot, act, autokill) end
+function PlayerMeta:AnimRestartMainSequence() end
+function PlayerMeta:AnimResetGestureSlot(slot) end
+function PlayerMeta:AnimSetGestureSequence(slot, seq) end
+function PlayerMeta:AnimSetGestureWeight(slot, w) end
+function EntityMeta:AddVCDSequenceToGestureSlot() end
+function EntityMeta:AddGesture(act) return 0 end
+function EntityMeta:AddGestureSequence(seq) return 0 end
+function EntityMeta:AddLayeredSequence(seq) return 0 end
+function EntityMeta:RestartGesture(act) end
+function EntityMeta:RemoveGesture(act) end
+function EntityMeta:RemoveAllGestures() end
+
+local HL2W = {
+	weapon_pistol = { rate = 0.1, damage = 5, spread = 0.01, auto = false, sound = "Weapon_Pistol.Single", reload = 1.4, dmgtype = 2, tracer = "Tracer" },
+	weapon_357 = { rate = 0.75, damage = 40, spread = 0.0, auto = false, sound = "Weapon_357.Single", reload = 3.0, dmgtype = 2, tracer = "Tracer" },
+	weapon_smg1 = { rate = 0.075, damage = 4, spread = 0.045, auto = true, sound = "Weapon_SMG1.Single", reload = 1.5, dmgtype = 2, tracer = "Tracer" },
+	weapon_ar2 = { rate = 0.1, damage = 8, spread = 0.02, auto = true, sound = "Weapon_AR2.Single", reload = 1.7, dmgtype = 2, tracer = "AR2Tracer" },
+	weapon_shotgun = { rate = 0.7, damage = 8, pellets = 7, spread = 0.087, auto = false, sound = "Weapon_Shotgun.Single", reload = 2.2, dmgtype = 2 + 536870912, tracer = "Tracer" },
+	weapon_alyxgun = { rate = 0.1, damage = 5, spread = 0.02, auto = true, sound = "Weapon_Alyx_Gun.Single", reload = 1.5, dmgtype = 2, tracer = "Tracer" },
+}
+local MELEE = {
+	weapon_crowbar = { rate = 0.4, damage = 25, range = 75, sound = "Weapon_Crowbar.Single", hitsound = "Weapon_Crowbar.Melee_Hit", dmgtype = 128 },
+	weapon_stunstick = { rate = 0.8, damage = 40, range = 75, sound = "Weapon_StunStick.Swing", hitsound = "Weapon_StunStick.Melee_Hit", dmgtype = 128 + 256 },
+}
+local WSTATE = setmetatable({}, { __mode = "k" })
+local function ws(w) local s = WSTATE[w] if not s then s = { next1 = 0, next2 = 0 } WSTATE[w] = s end return s end
+
+local others_filter
+do
+local OTHERS = setmetatable({}, { __mode = "k" })
+function others_filter(ply)
+	local f = OTHERS[ply]
+	if f then return f end
+	local i = IDX[ply]
+	if not i or i <= 0 then return {} end
+	f = { 2147483648 + i }
+	OTHERS[ply] = f
+	E.OFX = E.OFX or setmetatable({}, { __mode = "k" })
+	E.OFX[f] = true
+	return f
+end
+end
+
+local function shoot(ply, w, def)
+	local clip = w:Clip1()
+	if clip <= 0 then
+		ply:EmitSound("Weapon_Pistol.Empty", 75, 100, 1, CHAN_WEAPON or 1, 0, 0, others_filter(ply))
+		ws(w).next1 = CurTime() + 0.3
+		return
+	end
+	w:SetClip1(clip - 1)
+	ply:FireBullets({ Attacker = ply, Inflictor = w, Num = def.pellets or 1, Src = ply:GetShootPos(), Dir = ply:GetAimVector(), Spread = Vector(def.spread, def.spread, 0), Damage = def.damage, Force = def.damage, DamageType = def.dmgtype, AmmoType = game.GetAmmoName(w:GetPrimaryAmmoType()) or "Pistol", TracerName = def.tracer })
+	ply:EmitSound(def.sound, 140, 100, 1, CHAN_WEAPON or 1, 0, 0, others_filter(ply))
+	w:MuzzleFlash()
+	ply:SetAnimation(PLAYER_ATTACK1 or 5)
+	ws(w).next1 = CurTime() + def.rate
+end
+
+local function melee(ply, w, def)
+	local eye = ply:GetShootPos()
+	local tr = util.TraceLine({ start = eye, endpos = eye + ply:GetAimVector() * def.range, filter = ply, mask = MASK_SHOT_HULL or 100679691 })
+	if not tr.Hit then
+		tr = util.TraceHull({ start = eye, endpos = eye + ply:GetAimVector() * def.range, mins = Vector(-16, -16, -18), maxs = Vector(16, 16, 18), filter = ply, mask = MASK_SHOT_HULL or 100679691 })
+	end
+	ply:SetAnimation(PLAYER_ATTACK1 or 5)
+	if tr.Hit then
+		ply:EmitSound(def.hitsound, 75, 100, 1, CHAN_WEAPON or 1, 0, 0, others_filter(ply))
+		local ent = tr.Entity
+		if IsValid(ent) then
+			local d = __lemni_newdmg()
+			d:SetDamage(def.damage)
+			d:SetAttacker(ply)
+			d:SetInflictor(w)
+			d:SetDamageType(def.dmgtype)
+			d:SetDamagePosition(tr.HitPos)
+			d:SetDamageForce(ply:GetAimVector() * def.damage * 300)
+			ent:TakeDamageInfo(d)
+			local ph = ent:GetPhysicsObject()
+			if IsValid(ph) then ph:ApplyForceOffset(ply:GetAimVector() * def.damage * 100, tr.HitPos) end
+		end
+	else
+		ply:EmitSound(def.sound, 75, 100, 1, CHAN_WEAPON or 1, 0, 0, others_filter(ply))
+	end
+	ws(w).next1 = CurTime() + def.rate
+end
+
+local function reload(ply, w, def)
+	local s = ws(w)
+	if s.reloading then return end
+	local max = ({ weapon_pistol = 18, weapon_357 = 6, weapon_smg1 = 45, weapon_ar2 = 30, weapon_shotgun = 6, weapon_alyxgun = 30 })[w:GetClass()] or 0
+	local clip = w:Clip1()
+	local id = w:GetPrimaryAmmoType()
+	if clip >= max or ply:GetAmmoCount(id) <= 0 then return end
+	s.reloading = CurTime() + def.reload
+	ply:SetAnimation(PLAYER_RELOAD or 7)
+	timer.Simple(def.reload, function()
+		if not IsValid(w) or not IsValid(ply) then return end
+		s.reloading = nil
+		if ply:GetActiveWeapon() ~= w then return end
+		local take = math.min(max - w:Clip1(), ply:GetAmmoCount(id))
+		if take > 0 then w:SetClip1(w:Clip1() + take) ply:RemoveAmmo(take, id) end
+	end)
+end
+
+local function explode(pos, attacker, inflictor, damage, radius)
+	local ed = EffectData()
+	ed:SetOrigin(pos)
+	ed:SetMagnitude(1)
+	ed:SetScale(1)
+	util.Effect("Explosion", ed, true, true)
+	sound.Play("BaseExplosionEffect.Sound", pos, 140, 100, 1)
+	util.BlastDamage(IsValid(inflictor) and inflictor or game.GetWorld(), IsValid(attacker) and attacker or game.GetWorld(), pos, radius, damage)
+	util.Decal("Scorch", pos + Vector(0, 0, 8), pos - Vector(0, 0, 32))
+end
+
+local function throw_grenade(ply, w)
+	local id = w:GetPrimaryAmmoType()
+	if ply:GetAmmoCount(id) <= 0 then return end
+	ply:RemoveAmmo(1, id)
+	local g = ents.Create("npc_grenade_frag")
+	if not IsValid(g) then return end
+	g:SetModel("models/Items/grenadeAmmo.mdl")
+	g:SetPos(ply:GetShootPos() + ply:GetAimVector() * 18)
+	g:SetAngles(ply:EyeAngles())
+	g:SetOwner(ply)
+	g:Spawn()
+	g:PhysicsInit(SOLID_VPHYSICS or 6)
+	local ph = g:GetPhysicsObject()
+	if IsValid(ph) then ph:SetVelocity(ply:GetAimVector() * 1200 + ply:GetVelocity()) ph:AddAngleVelocity(Vector(600, math.random(-1200, 1200), 0)) end
+	ply:SetAnimation(PLAYER_ATTACK1 or 5)
+	timer.Simple(3, function()
+		if not IsValid(g) then return end
+		local pos = g:GetPos()
+		g:Remove()
+		explode(pos, ply, w, 150, 250)
+	end)
+	ws(w).next1 = CurTime() + 1.2
+end
+
+local ROCKETS = {}
+local function fire_rocket(ply, w)
+	local id = w:GetPrimaryAmmoType()
+	if ply:GetAmmoCount(id) <= 0 then return end
+	ply:RemoveAmmo(1, id)
+	local r = ents.Create("rpg_missile")
+	if not IsValid(r) then return end
+	r:SetModel("models/weapons/w_missile_launch.mdl")
+	local dir = ply:GetAimVector()
+	r:SetPos(ply:GetShootPos() + dir * 32)
+	r:SetAngles(dir:Angle())
+	r:SetOwner(ply)
+	r:Spawn()
+	ROCKETS[r] = { ply = ply, w = w, dir = dir, speed = 1500, die = CurTime() + 10 }
+	ply:EmitSound("Weapon_RPG.Single", 140, 100, 1, CHAN_WEAPON or 1, 0, 0, others_filter(ply))
+	ply:SetAnimation(PLAYER_ATTACK1 or 5)
+	ws(w).next1 = CurTime() + 2
+end
+local BOLTS = {}
+local function fire_bolt(ply, w)
+	local clip = w:Clip1()
+	if clip <= 0 then return end
+	w:SetClip1(clip - 1)
+	local b = ents.Create("crossbow_bolt")
+	if not IsValid(b) then return end
+	b:SetModel("models/crossbow_bolt.mdl")
+	local dir = ply:GetAimVector()
+	b:SetPos(ply:GetShootPos() + dir * 16)
+	b:SetAngles(dir:Angle())
+	b:SetOwner(ply)
+	b:Spawn()
+	BOLTS[b] = { ply = ply, w = w, dir = dir, speed = 3500, die = CurTime() + 10 }
+	ply:EmitSound("Weapon_Crossbow.Single", 140, 100, 1, CHAN_WEAPON or 1, 0, 0, others_filter(ply))
+	ply:SetAnimation(PLAYER_ATTACK1 or 5)
+	ws(w).next1 = CurTime() + 1.5
+end
+
+local function step_projectiles(list, ondone)
+	local dt = engine.TickInterval and engine.TickInterval() or 0.015
+	for e, d in pairs(list) do
+		if not IsValid(e) or CurTime() > d.die then
+			if IsValid(e) then e:Remove() end
+			list[e] = nil
+		else
+			local from = e:GetPos()
+			local to = from + d.dir * d.speed * dt
+			local tr = util.TraceLine({ start = from, endpos = to, filter = { e, d.ply }, mask = MASK_SHOT or 1174421507 })
+			if tr.Hit then
+				list[e] = nil
+				ondone(e, d, tr)
+			else
+				e:SetPos(to)
+			end
+		end
+	end
+end
+
+E.rocket_done = function(e, d, tr)
+	local pos = tr.HitPos
+	e:Remove()
+	explode(pos, d.ply, d.w, 150, 200)
+end
+E.bolt_done = function(e, d, tr)
+	local ent = tr.Entity
+	if IsValid(ent) and not tr.HitWorld then
+		local dmg = __lemni_newdmg()
+		dmg:SetDamage(100)
+		dmg:SetAttacker(IsValid(d.ply) and d.ply or game.GetWorld())
+		dmg:SetInflictor(e)
+		dmg:SetDamageType(4096 + 2)
+		dmg:SetDamagePosition(tr.HitPos)
+		dmg:SetDamageForce(d.dir * 10000)
+		ent:TakeDamageInfo(dmg)
+		e:Remove()
+	else
+		e:SetPos(tr.HitPos - d.dir * 4)
+		timer.Simple(10, function() if IsValid(e) then e:Remove() end end)
+	end
+end
+function __lemni_hl2_projectiles()
+	if next(ROCKETS) ~= nil then step_projectiles(ROCKETS, E.rocket_done) end
+	if next(BOLTS) ~= nil then step_projectiles(BOLTS, E.bolt_done) end
+end
+
+local GRAV = setmetatable({}, { __mode = "k" })
+local function gg_state(ply, w)
+	local i = IDX[w]
+	if not i then return end
+	local held = GRAV[ply]
+	local st, open = 1, 0
+	if IsValid(held) then
+		st, open = 3, 1
+	else
+		local tr = util.TraceLine({ start = ply:GetShootPos(), endpos = ply:GetShootPos() + ply:GetAimVector() * 250, filter = ply })
+		local ent = tr.Entity
+		if IsValid(ent) and IsValid(ent:GetPhysicsObject()) and ent:GetPhysicsObject():IsMotionEnabled() and not ent:IsPlayer() then st, open = 2, 1 end
+	end
+	local s = ws(w)
+	if s.launch and CurTime() < s.launch then st = 4 end
+	if s.ggst ~= st then
+		s.ggst = st
+		E.setint(i, "prop:m_EffectState", st)
+		E.setint(i, "prop:m_bOpen", open)
+		E.setint(i, "prop:m_bActive", st == 3 and 1 or 0)
+		E.setint(i, "handle:m_hAttachedObject", IsValid(held) and IDX[held] or -1)
+	end
+end
+local gravgun
+do
+local function gg_idle(ply, w)
+	local st = state(w)
+	local now = CurTime()
+	if st.vm_idle_at and now < st.vm_idle_at then return end
+	local want = IsValid(GRAV[ply]) and (ACT_VM_RELOAD or 183) or (ACT_VM_IDLE or 174)
+	if st.activity ~= want then w:SendWeaponAnim(want) end
+	st.vm_idle_at = nil
+end
+local function gg_anim(w, act)
+	w:SendWeaponAnim(act)
+	local o = w:GetOwner()
+	local vm = IsValid(o) and o:IsPlayer() and o:GetViewModel(0)
+	state(w).vm_idle_at = CurTime() + (IsValid(vm) and vm:SequenceDuration(vm:GetSequence()) or 0.5)
+end
+function gravgun(ply, w, buttons, pressed)
+	if __lemni_gravgun_frame then return __lemni_gravgun_frame(ply, w, buttons, pressed) end
+	gg_idle(ply, w)
+end
+end
+
+function __lemni_engine_weapon_frame(ply, w, buttons, old)
+	local cls = w:GetClass()
+	local pressed = bit.band(buttons, bit.bnot(old))
+	local s = ws(w)
+	local now = CurTime()
+	if cls == "weapon_physcannon" then gravgun(ply, w, buttons, pressed) return end
+	if s.reloading and now < s.reloading then return end
+	if bit.band(pressed, 8192) ~= 0 then
+		local def = HL2W[cls]
+		if def then reload(ply, w, def) end
+		return
+	end
+	if bit.band(buttons, 1) == 0 or now < s.next1 then return end
+	local def = HL2W[cls]
+	if def then
+		if def.auto or bit.band(pressed, 1) ~= 0 then shoot(ply, w, def) end
+		return
+	end
+	local m = MELEE[cls]
+	if m then melee(ply, w, m) return end
+	if bit.band(pressed, 1) == 0 then return end
+	if cls == "weapon_frag" then throw_grenade(ply, w)
+	elseif cls == "weapon_rpg" then fire_rocket(ply, w)
+	elseif cls == "weapon_crossbow" then fire_bolt(ply, w) end
+end
+
+local base_pthink2 = __lemni_players_think
+function __lemni_players_think()
+	base_pthink2()
+	__lemni_hl2_projectiles()
+end
+
+local BONEPHYS = setmetatable({}, { __mode = "k" })
+local PMeta2 = metas.PhysObj
+local function boneof(p) local e = p.GetEntity and p:GetEntity() return BONEPHYS[p] end
+local function bkey(p, op)
+	local b = BONEPHYS[p]
+	if b and b > 0 then return "physb" .. b .. "_" .. op end
+	return "phys_" .. op
+end
+local function vt2(v) return v.x, v.y, v.z end
+local base_eget = __lemni_physbackend
+function EntityMeta:GetPhysicsObjectCount()
+	local i = IDX[self]
+	if not i or i < 0 then return 0 end
+	return E.get(i, "phys_count") or 0
+end
+local base_num = EntityMeta.GetPhysicsObjectNum
+local function bone_phys(self, n)
+	local s = state(self)
+	s.bonephys = s.bonephys or {}
+	if not s.bonephys[n] then
+		local p = newproxy(false)
+		debug.setmetatable(p, PMeta2)
+		s.bonephys[n] = p
+		BONEPHYS[p] = n
+		PH[p] = { ent = self, bone = n, motion = true, gravity = true, collisions = true, drag = true, mass = 5, material = "flesh", damping = { 0, 0 }, asleep = false, angvel = Vector(0, 0, 0), inertia = Vector(1, 1, 1) }
+	end
+	return s.bonephys[n]
+end
+__lemni_bonephys = bone_phys
+function EntityMeta:GetPhysicsObjectNum(n)
+	n = math.floor(tonumber(n) or 0)
+	if n == 0 then local p = self:GetPhysicsObject() if IsValid(p) then return p end return nil end
+	local i = IDX[self]
+	if not i or n < 0 or n >= self:GetPhysicsObjectCount() then return nil end
+	local s = state(self)
+	s.bonephys = s.bonephys or {}
+	if not s.bonephys[n] then
+		local root = self:GetPhysicsObject()
+		local p = newproxy(false)
+		debug.setmetatable(p, PMeta2)
+		s.bonephys[n] = p
+		BONEPHYS[p] = n
+		local m = __lemni_model_info(self:GetModel() or "")
+		PH[p] = { ent = self, bone = n, motion = true, gravity = true, collisions = true, drag = true, mass = 5, material = "flesh", damping = { 0, 0 }, asleep = false, angvel = Vector(0, 0, 0), inertia = Vector(1, 1, 1) }
+	end
+	return s.bonephys[n]
+end
+for _, op in ipairs({ "vel", "angvel", "impulse", "torque", "motion", "gravity", "collide", "mass", "damping", "wake", "sleep", "asleep", "valid" }) do end
+local base_spawn6 = EntityMeta.Spawn
+function EntityMeta:Spawn()
+	local i = IDX[self]
+	local first = not (STATE[self] and STATE[self].spawned)
+	base_spawn6(self)
+	if first and i and CLASSES[self] == "prop_ragdoll" then
+		E.setint(i, "physdestroy", 1)
+		E.setint(i, "physinit_ragdoll", 1)
+		__lemni_phys_reset(self)
+	end
+end
+local CLIPMAX = { weapon_pistol = 18, weapon_357 = 6, weapon_smg1 = 45, weapon_ar2 = 30, weapon_shotgun = 6, weapon_alyxgun = 30, weapon_crossbow = 1 }
+local function set_times(w, nextp, nexts)
+	local i = IDX[w]
+	if not i then return end
+	local s = ws(w)
+	if nextp then s.next1 = nextp E.setnum(i, "prop:m_flNextPrimaryAttack", nextp) end
+	if nexts then s.next2 = nexts E.setnum(i, "prop:m_flNextSecondaryAttack", nexts) end
+end
+local function vm_act(ply, act)
+	local vm = ply:GetViewModel(0)
+	if not IsValid(vm) then return 0 end
+	local seq = vm:SelectWeightedSequence(act)
+	if seq < 0 then return 0 end
+	return vm:SequenceDuration(seq)
+end
+local function start_reload(ply, w)
+	local s = ws(w)
+	if s.reloading then return false end
+	local max = CLIPMAX[w:GetClass()] or 0
+	local clip = w:Clip1()
+	local id = w:GetPrimaryAmmoType()
+	if max <= 0 or clip >= max or ply:GetAmmoCount(id) <= 0 then return false end
+	local dur = vm_act(ply, ACT_VM_RELOAD or 183)
+	if dur <= 0 then dur = (HL2W[w:GetClass()] or {}).reload or 1.5 end
+	s.reloading = CurTime() + dur
+	set_times(w, CurTime() + dur, CurTime() + dur)
+	ply:SetAnimation(PLAYER_RELOAD or 7)
+	return true
+end
+local function finish_reload(ply, w)
+	local s = ws(w)
+	s.reloading = nil
+	local max = CLIPMAX[w:GetClass()] or 0
+	local id = w:GetPrimaryAmmoType()
+	local take = math.min(max - w:Clip1(), ply:GetAmmoCount(id))
+	if take > 0 then w:SetClip1(w:Clip1() + take) ply:RemoveAmmo(take, id) end
+end
+
+shoot = function(ply, w, def)
+	local clip = w:Clip1()
+	if clip <= 0 then
+		if not start_reload(ply, w) then
+			ply:EmitSound("Weapon_Pistol.Empty", 75, 100, 1, CHAN_WEAPON or 1, 0, 0, others_filter(ply))
+			set_times(w, CurTime() + 0.5)
+		end
+		return
+	end
+	w:SetClip1(clip - 1)
+	ply:FireBullets({ Attacker = ply, Inflictor = w, Num = def.pellets or 1, Src = ply:GetShootPos(), Dir = ply:GetAimVector(), Spread = Vector(def.spread, def.spread, 0), Damage = def.damage, Force = def.damage, DamageType = def.dmgtype, AmmoType = game.GetAmmoName(w:GetPrimaryAmmoType()) or "Pistol", TracerName = def.tracer })
+	ply:EmitSound(def.sound, 140, 100, 1, CHAN_WEAPON or 1, 0, 0, others_filter(ply))
+	w:MuzzleFlash()
+	ply:SetAnimation(PLAYER_ATTACK1 or 5)
+	local rate = def.rate
+	if w:GetClass() == "weapon_shotgun" then local d = vm_act(ply, ACT_VM_PRIMARYATTACK or 180) if d > 0 then rate = d end end
+	set_times(w, CurTime() + rate, CurTime() + rate)
+end
+
+function __lemni_engine_weapon_frame(ply, w, buttons, old)
+	local cls = w:GetClass()
+	local pressed = bit.band(buttons, bit.bnot(old))
+	local s = ws(w)
+	local now = CurTime()
+	if cls == "weapon_physcannon" then gravgun(ply, w, buttons, pressed) return end
+	if s.reloading then
+		if now >= s.reloading then finish_reload(ply, w) else return end
+	end
+	local def = HL2W[cls]
+	if bit.band(pressed, 8192) ~= 0 and def then start_reload(ply, w) return end
+	if bit.band(buttons, 1) == 0 then
+		if def and w:Clip1() == 0 and now >= s.next1 then start_reload(ply, w) end
+		return
+	end
+	if now < s.next1 then return end
+	if def then
+		if def.auto or bit.band(pressed, 1) ~= 0 then shoot(ply, w, def) end
+		return
+	end
+	local m = MELEE[cls]
+	if m then melee(ply, w, m) set_times(w, CurTime() + m.rate) return end
+	if bit.band(pressed, 1) == 0 then return end
+	if cls == "weapon_frag" then throw_grenade(ply, w) set_times(w, CurTime() + 1.2)
+	elseif cls == "weapon_rpg" then fire_rocket(ply, w) set_times(w, CurTime() + 2)
+	elseif cls == "weapon_crossbow" then fire_bolt(ply, w) set_times(w, CurTime() + 1.5) end
+end
+
+function __lemni_impulse(idx, imp)
+	local ply = wrap(idx)
+	if not IsValid(ply) then return end
+	if imp == 100 then
+		local on = not ply:FlashlightIsOn()
+		if hook.Run("PlayerSwitchFlashlight", ply, on) == false then return end
+		ply:Flashlight(on)
+	end
+end
+function PlayerMeta:FlashlightIsOn() return bit.band(num(self, "effects"), 4) ~= 0 end
+function PlayerMeta:Flashlight(on) if on then self:AddEffects(4) else self:RemoveEffects(4) end end
+function PlayerMeta:AllowFlashlight(b) self.m_bFlashlight = b end
+function PlayerMeta:CanUseFlashlight() return self.m_bFlashlight ~= false end
+
+if util then
+	function util.GetSurfaceIndex(name) return E.get(0, "phys_sp_idx:" .. tostring(name or "")) or -1 end
+	function util.GetSurfacePropName(id) return E.get(0, "phys_sp_name:" .. tostring(math.floor(tonumber(id) or -1))) or "" end
+	local SURF_FIELDS = { "friction", "elasticity", "density", "thickness", "dampening", "reflectivity", "hardnessFactor", "roughnessFactor", "roughThreshold", "hardThreshold", "hardVelocityThreshold", "jumpFactor", "maxSpeedFactor", "climbable", "material", "stepLeftSound", "stepRightSound", "impactSoftSound", "impactHardSound", "scrapeSmoothSound", "scrapeRoughSound", "bulletImpactSound", "rollingSound", "breakSound", "strainSound" }
+	function util.GetSurfaceData(id)
+		id = math.floor(tonumber(id) or -1)
+		if E.get(0, "phys_sp_data:" .. id .. ":friction") == nil then return nil end
+		local t = {}
+		for _, f in ipairs(SURF_FIELDS) do t[f] = E.get(0, "phys_sp_data:" .. id .. ":" .. f) end
+		return t
+	end
+end
+
+
+function EntityMeta:GetColor4Part()
+	local c = num(self, "color", 0xffffffff)
+	return c % 256, floor(c / 256) % 256, floor(c / 65536) % 256, floor(c / 16777216) % 256
+end
+
+function EntityMeta:GetPersistent() local s = STATE[self] return s ~= nil and s.persistent == true end
+function EntityMeta:SetPersistent(b) state(self).persistent = b and true or nil end
+__lemni_int = { IDX = IDX, E = E, state = state, wrap = wrap, num = num, call_ent = call_ent, SCRIPTED = SCRIPTED, CLASSES = CLASSES, TABLES = TABLES, STATE = STATE, eidx = eidx, emdl = emdl, vm_send = vm_send, ws = ws, HL2W = HL2W, others_filter = others_filter, HELD = HELD, explode = explode, engine_frame = __lemni_engine_weapon_frame, PlayerMeta = PlayerMeta, WeaponMeta = WeaponMeta, PH = PH, BONEPHYS = BONEPHYS, FROZEN_BY = FROZEN_BY, physgun_drop = physgun_drop, set_beam = set_beam, eye_trace = eye_trace }
+__lemni_int.valid = valid __lemni_int.SERIAL = SERIAL __lemni_int.proxymt = proxymt __lemni_int.NWVARS = NWVARS __lemni_int.GLOBALS = GLOBALS __lemni_int.cache = cache __lemni_int.THINK_NEXT = THINK_NEXT __lemni_int.FIRES = FIRES __lemni_int.minfo = minfo __lemni_int.act_name = act_name __lemni_int.filter_list = filter_list __lemni_int.targets_of = targets_of __lemni_int.CF = CF __lemni_int.MF = MF __lemni_int.CMDS = CMDS __lemni_int.MVS = MVS __lemni_int.OLDBTN = OLDBTN __lemni_int.DF = DF __lemni_int.ED = ED __lemni_int.SP = SP __lemni_int.allents = allents __lemni_int.vec = vec __lemni_int.ang = ang __lemni_int.kind_for = kind_for __lemni_int.PH = PH __lemni_int.PHYS_OF = PHYS_OF
