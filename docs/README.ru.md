@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="https://lemnisrcds.com/">Сайт</a> |
+  <a href="https://discord.gg/8b3Skdhdtx">Discord</a> |
   <a href="https://github.com/oracleidt/cdn-lemni-srcds">Загрузки (CDN)</a> |
   <a href="../patch-notes/">Список изменений</a> |
   <a href="../README.md">English</a> |
