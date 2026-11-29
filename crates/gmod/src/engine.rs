@@ -132,10 +132,19 @@ pub trait Engine: Send {
     fn hot_table(&self) -> usize {
         0
     }
+    fn pos_table(&self) -> usize {
+        0
+    }
     fn hotf_table(&self) -> usize {
         0
     }
     fn serial_table(&self) -> usize {
+        0
+    }
+    fn ents_gen(&self) -> u64 {
+        0
+    }
+    fn ents_gen_ptr(&self) -> usize {
         0
     }
     fn get(&self, index: u32, key: &str) -> EVal;

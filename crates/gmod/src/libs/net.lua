@@ -82,7 +82,7 @@ local function nw_handle(e)
 	if e == nil then return 0x7fffff end
 	return e:EntIndex() + __lemni_ehidden.GetSerialNumber(e) * 8192
 end
-function __lemni_send_nwvar(target, ent, kind, name, value)
+local function send_nwvar_now(target, ent, kind, name, value)
 	local t = NW_TYPES[kind]
 	if not t then
 		if isbool(value) then kind, t = "Bool", 1
@@ -105,4 +105,41 @@ function __lemni_send_nwvar(target, ent, kind, name, value)
 	elseif t == 11 then um.vector(value.p, value.y, value.r)
 	end
 	um.send()
+end
+local NW_PENDING, NW_ORDER = {}, {}
+function __lemni_send_nwvar(target, ent, kind, name, value)
+	if target ~= nil or ent == nil then
+		return send_nwvar_now(target, ent, kind, name, value)
+	end
+	if isvector(value) then value = Vector(value.x, value.y, value.z) elseif isangle(value) then value = Angle(value.p, value.y, value.r) end
+	local q = NW_PENDING[ent]
+	if not q then
+		q = {}
+		NW_PENDING[ent] = q
+		NW_ORDER[#NW_ORDER + 1] = ent
+	end
+	local slot = q[name]
+	if slot then
+		slot[1], slot[2] = kind, value
+	else
+		q[name] = { kind, value }
+		q[#q + 1] = name
+	end
+end
+function __lemni_nw_flush()
+	local n = #NW_ORDER
+	if n == 0 then return end
+	local order, pending = NW_ORDER, NW_PENDING
+	NW_ORDER, NW_PENDING = {}, {}
+	for i = 1, n do
+		local ent = order[i]
+		local q = pending[ent]
+		if q and IsValid(ent) then
+			for j = 1, #q do
+				local name = q[j]
+				local slot = q[name]
+				send_nwvar_now(nil, ent, slot[1], name, slot[2])
+			end
+		end
+	end
 end

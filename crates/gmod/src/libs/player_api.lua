@@ -129,22 +129,36 @@ end
 
 local DEF_HULL = { V(-16, -16, 0), V(16, 16, 72) }
 local DEF_DUCK = { V(-16, -16, 0), V(16, 16, 36) }
+function __lemni_player_hull(ply)
+	local i = pix(ply)
+	if not i then return end
+	local s = STATE[ply]
+	local h = s and s.hull or DEF_HULL
+	local d = s and s.hullduck or DEF_DUCK
+	local k = ply:GetModelScale() or 1
+	E.setvec(i, "hull:0", h[1].x * k, h[1].y * k, h[1].z * k)
+	E.setvec(i, "hull:1", h[2].x * k, h[2].y * k, h[2].z * k)
+	E.setvec(i, "hull:2", d[1].x * k, d[1].y * k, d[1].z * k)
+	E.setvec(i, "hull:3", d[2].x * k, d[2].y * k, d[2].z * k)
+	local c = ply:Crouching() and d or h
+	ply:SetCollisionBounds(V(c[1].x * k, c[1].y * k, c[1].z * k), V(c[2].x * k, c[2].y * k, c[2].z * k))
+end
 function PlayerMeta:SetHull(mn, mx)
 	if not mn or not mx then return end
 	state(self).hull = { V(mn.x, mn.y, mn.z), V(mx.x, mx.y, mx.z) }
-	if not self:Crouching() then self:SetCollisionBounds(mn, mx) end
+	__lemni_player_hull(self)
 end
 function PlayerMeta:SetHullDuck(mn, mx)
 	if not mn or not mx then return end
 	state(self).hullduck = { V(mn.x, mn.y, mn.z), V(mx.x, mx.y, mx.z) }
-	if self:Crouching() then self:SetCollisionBounds(mn, mx) end
+	__lemni_player_hull(self)
 end
 function PlayerMeta:GetHull() local s = STATE[self] local h = s and s.hull or DEF_HULL return V(h[1].x, h[1].y, h[1].z), V(h[2].x, h[2].y, h[2].z) end
 function PlayerMeta:GetHullDuck() local s = STATE[self] local h = s and s.hullduck or DEF_DUCK return V(h[1].x, h[1].y, h[1].z), V(h[2].x, h[2].y, h[2].z) end
 function PlayerMeta:ResetHull()
 	local s = state(self)
 	s.hull, s.hullduck = nil, nil
-	if self:Crouching() then self:SetCollisionBounds(DEF_DUCK[1], DEF_DUCK[2]) else self:SetCollisionBounds(DEF_HULL[1], DEF_HULL[2]) end
+	__lemni_player_hull(self)
 end
 
 function PlayerMeta:SprintEnable() local i = pix(self) if i then E.setint(i, "prop:m_bSprintEnabled", 1) end end
@@ -859,7 +873,7 @@ do
 			p:ConCommand(send)
 		end
 		local fwd, side, up, buttons = 0, d.sidemove, 0, 0
-		local ea = p:EyeAngles()
+		local ea = (p.LocalEyeAngles and p:InVehicle()) and p:LocalEyeAngles() or p:EyeAngles()
 		local ang = Angle(0, ea.y, 0)
 		local now = CurTime()
 		local frozen = p:IsEFlagSet(EFL_BOT_FROZEN or 256)

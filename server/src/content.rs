@@ -82,3 +82,24 @@ pub fn resolve(cfg: &mut LaunchConfig) -> Result<()> {
     use_root(cfg, &managed, "using managed install");
     Ok(())
 }
+
+pub fn ensure_steam_libs(cfg: &LaunchConfig) {
+    if cfg!(windows) {
+        return;
+    }
+    let game = std::path::absolute(&cfg.game_dir).unwrap_or_else(|_| cfg.game_dir.clone());
+    let Some(root) = game.parent().map(|p| p.to_path_buf()) else { return };
+    let have_api = [root.join("bin/linux64/libsteam_api.so"), root.join("libsteam_api.so")].iter().any(|p| p.is_file()) || exe_dir().is_some_and(|d| d.join("libsteam_api.so").is_file());
+    let have_client = [root.join("linux64/steamclient.so"), root.join("bin/linux64/steamclient.so")].iter().any(|p| p.is_file());
+    if have_api && have_client {
+        return;
+    }
+    tracing::warn!("content: the 64-bit Steam libraries are missing (server installed from the 32-bit branch?), downloading them from the x86-64 branch of app 4020");
+    let opts = steamcontent::Options::gmod_ds(root.clone());
+    let want = move |name: &str| (!have_api && name == "bin/linux64/libsteam_api.so") || (!have_client && (name == "linux64/steamclient.so" || name == "bin/linux64/steamclient.so"));
+    match steamcontent::app::fetch_files(&opts, &want, &root) {
+        Ok(got) if !got.is_empty() => tracing::info!("content: installed {}", got.join(", ")),
+        Ok(_) => tracing::warn!("content: the x86-64 branch did not contain the Steam libraries"),
+        Err(e) => tracing::warn!("content: could not download the 64-bit Steam libraries ({e:#}); switch app 4020 to the x86-64 branch (-beta x86-64)"),
+    }
+}

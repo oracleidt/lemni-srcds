@@ -701,6 +701,9 @@ fn decode_event(id: i32, d: &[u8]) -> Option<Event> {
         CB_DOWNLOAD_ITEM_RESULT => Event::DownloadItemResult { app_id: rd_i32(d, 0) as u32, file_id: rd_u64(d, U64_AFTER_U32), result: rd_i32(d, U64_AFTER_U32 + 8) },
         CB_ITEM_INSTALLED => Event::ItemInstalled { app_id: rd_i32(d, 0) as u32, file_id: rd_u64(d, U64_AFTER_U32) },
         CB_VALIDATE_AUTH_TICKET_RESPONSE => {
+            if d.len() < 12 {
+                return None;
+            }
             let owner_off = if d.len() >= 24 { 16 } else { 12 };
             Event::ValidateAuthTicket { steam_id: rd_u64(d, 0), response: AuthResponse::from_raw(rd_i32(d, 8)), owner_steam_id: rd_u64(d, owner_off) }
         }
@@ -725,7 +728,7 @@ pub fn instance(id: u64) -> u32 {
 }
 
 pub fn is_valid_individual(id: u64) -> bool {
-    account_type(id) == 1 && universe(id) == 1 && account_id(id) != 0
+    account_type(id) == 1 && universe(id) == 1 && account_id(id) != 0 && instance(id) <= 4
 }
 
 pub const LAN_ID: u64 = 1;

@@ -7,7 +7,9 @@ local DMG, PHYS = metas.CTakeDamageInfo, metas.PhysObj
 local function isD(v) return dgetmt(v) == DMG end
 local function isPhys(v) return dgetmt(v) == PHYS end
 local fgetmt = __lemni_rawgetmt
+local EIDX = __lemni_int and __lemni_int.IDX or {}
 local function isEnt(v)
+	if EIDX[v] then return true end
 	if rawtype(v) ~= "userdata" then return false end
 	local mt = fgetmt(v)
 	if rawtype(mt) == "table" and rawget(mt, "MetaID") == 9 then return true end
@@ -1262,6 +1264,7 @@ do local t = metas.Entity local f = t and rawget(t, "GetSurroundingBounds") if f
 end end end
 do local t = metas.Entity local f = t and rawget(t, "GetTable") if f then t.GetTable = function(...)
 	local a1 = ...
+	if a1 == nil then return end
 	if not isEnt(a1) then argerr(1, "Entity", a1, select("#", ...) >= 1, 2) end
 	return f(...)
 end end end

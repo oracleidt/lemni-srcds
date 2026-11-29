@@ -733,6 +733,9 @@ impl Game {
             if !has_driver {
                 if let Some(t) = v.lua_throttle {
                     ctl.throttle = t;
+                    if v.kind == Kind::Airboat && t != 0.0 && v.lua_handbrake.is_none() {
+                        ctl.handbrake = false;
+                    }
                 }
                 if let Some(s) = v.lua_steering {
                     ctl.steering = s;
@@ -745,8 +748,8 @@ impl Game {
                 ctl.boost = 1.0;
                 v.lua_boost = (v.lua_boost - dt).max(0.0);
             }
-            ctrl.engine_disabled = !(v.engine_started && v.engine_enabled);
-            ctl.throttle = ctl.throttle.clamp(v.max_reverse_throttle, v.max_throttle);
+            ctrl.engine_disabled = !(v.engine_started && v.engine_enabled) && !(v.kind == Kind::Airboat && !has_driver && v.engine_enabled && (v.lua_throttle.is_some() || v.lua_steering.is_some()));
+            ctl.throttle = ctl.throttle.max(v.max_reverse_throttle.min(v.max_throttle)).min(v.max_throttle.max(v.max_reverse_throttle));
             ctl.has_brake_pedal = v.has_brake_pedal;
             if ctrl.engine_disabled {
                 ctl.throttle = 0.0;

@@ -2,11 +2,9 @@
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 BIN="./lemni_srcds"
 ARGS=()
-RESTART=1
 PIDFILE=""
 while [ $# -gt 0 ]; do
     case "$1" in
-        -norestart) RESTART=0 ;;
         -autoupdate|-debug|-nobreakpad|-dev|-crashreport) ;;
         -steam_dir|-steamcmd_script|-binary|-timeout|-gdb|-debuglog|-ns) shift ;;
         -pidfile) shift; PIDFILE="$1" ;;
@@ -21,29 +19,5 @@ if [ ! -x "$BIN" ]; then
     echo "Lemni SRCDS: $BIN not found next to this script"
     exit 1
 fi
-if [ "$RESTART" = "0" ]; then
-    [ -n "$PIDFILE" ] && echo $$ > "$PIDFILE"
-    exec "$BIN" "${ARGS[@]}"
-fi
-CHILD=0
-stop() {
-    if [ "$CHILD" -ne 0 ]; then
-        kill -TERM "$CHILD" 2>/dev/null
-        wait "$CHILD"
-    fi
-    exit 0
-}
-trap stop TERM INT
-while true; do
-    "$BIN" "${ARGS[@]}" <&0 &
-    CHILD=$!
-    [ -n "$PIDFILE" ] && echo "$CHILD" > "$PIDFILE"
-    wait "$CHILD"
-    CODE=$?
-    CHILD=0
-    if [ "$CODE" -eq 0 ]; then
-        exit 0
-    fi
-    echo "Lemni SRCDS exited with code $CODE, restarting in 10 seconds (add -norestart to disable)"
-    sleep 10
-done
+[ -n "$PIDFILE" ] && echo $$ > "$PIDFILE"
+exec "$BIN" "${ARGS[@]}"

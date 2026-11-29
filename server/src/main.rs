@@ -4,6 +4,7 @@ mod matsys;
 mod settings;
 mod updater;
 mod watchdog;
+mod sampler;
 mod content;
 mod console;
 mod rcon;
@@ -103,6 +104,7 @@ fn main() -> Result<()> {
     physics::vehicle::set_smooth(lemni.smooth_vehicles);
     watchdog::run_if_enabled(lemni.auto_restart);
     watchdog::child_setup();
+    sampler::start();
     enable_vt();
     banner::set_color(lemni.console_colors);
     if lemni.console_banner {
@@ -113,7 +115,9 @@ fn main() -> Result<()> {
     if std::env::var_os("LEMNI_GCPAUSE").is_none() {
         std::env::set_var("LEMNI_GCPAUSE", lemni.lua_gc_pause.to_string());
     }
+    console::start_writer();
     tracing_subscriber::fmt()
+        .with_writer(|| console::QueueWriter)
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
             if lemni.console_verbose {
                 "info".into()
@@ -135,6 +139,7 @@ fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut cfg = config::parse(&args);
     content::resolve(&mut cfg)?;
+    content::ensure_steam_libs(&cfg);
     let cvars = cvar::Registry::new();
     stockcmds::install_stock_overrides(&cvars);
     server::register_core_cvars(&cvars, &cfg);
@@ -237,11 +242,23 @@ fn main() -> Result<()> {
     srv.refresh_query();
     updater::spawn_background(lemni);
     srv.run();
+    console::flush_output();
     steam::shutdown();
     let restart = updater::RESTART_FOR_UPDATE.load(std::sync::atomic::Ordering::Relaxed);
     drop(srv);
+    console::flush_output();
     if restart {
         updater::apply_staged_and_relaunch();
     }
     Ok(())
+}
+
+pub fn env_flag(name: &str) -> bool {
+    match std::env::var(name) {
+        Ok(v) => {
+            let v = v.trim().to_ascii_lowercase();
+            !(v.is_empty() || v == "0" || v == "false" || v == "no" || v == "off")
+        }
+        Err(_) => false,
+    }
 }

@@ -184,6 +184,45 @@ local argerr = __lemni_argerr
 local function wrap(f, sig)
 	local n = #sig
 	local order = sig.order
+	if n <= 4 then
+		local no = #order
+		local o1, o2, o3, o4 = order[1], order[2], order[3], order[4]
+		local function chk(i, a1, a2, a3, a4, c)
+			local e = sig[i]
+			if e == "" or e == nil then return a1, a2, a3, a4 end
+			local v = (i == 1 and a1) or (i == 2 and a2) or (i == 3 and a3) or a4
+			if i == 1 then v = a1 elseif i == 2 then v = a2 elseif i == 3 then v = a3 else v = a4 end
+			local good, conv = ok(e, v)
+			if not good then argerr(i, (e == "rawstring" and "string") or (e == "EntityOrVector" and "Entity") or e, v, i <= c, 3) end
+			if i == 1 then a1 = conv elseif i == 2 then a2 = conv elseif i == 3 then a3 = conv else a4 = conv end
+			return a1, a2, a3, a4
+		end
+		local generic = function(...)
+			local c = select("#", ...)
+			local args = { ... }
+			for _, i in ipairs(order) do
+				local e = sig[i]
+				if e ~= "" then
+					local good, conv = ok(e, args[i])
+					if not good then argerr(i, (e == "rawstring" and "string") or (e == "EntityOrVector" and "Entity") or e, args[i], i <= c, 2) end
+					args[i] = conv
+				end
+			end
+			return f(unpack(args, 1, c > n and c or n))
+		end
+		return function(...)
+			local c = select("#", ...)
+			if c > 4 then return generic(...) end
+			local a1, a2, a3, a4 = ...
+			if no >= 1 then a1, a2, a3, a4 = chk(o1, a1, a2, a3, a4, c) end
+			if no >= 2 then a1, a2, a3, a4 = chk(o2, a1, a2, a3, a4, c) end
+			if no >= 3 then a1, a2, a3, a4 = chk(o3, a1, a2, a3, a4, c) end
+			if no >= 4 then a1, a2, a3, a4 = chk(o4, a1, a2, a3, a4, c) end
+			local m = c > n and c or n
+			if m == 0 then return f() elseif m == 1 then return f(a1) elseif m == 2 then return f(a1, a2) elseif m == 3 then return f(a1, a2, a3) end
+			return f(a1, a2, a3, a4)
+		end
+	end
 	return function(...)
 		local c = select("#", ...)
 		local args = { ... }

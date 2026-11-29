@@ -163,6 +163,8 @@ pub struct World {
     pub live: Box<[u32]>,
     pub edict_high: usize,
     pub trace_gen: u64,
+    pub np_gen: u64,
+    pub np_split: usize,
     pub watch: Vec<[usize; 5]>,
     pub hot: Box<[u64]>,
     pub baselines: rustc_hash::FxHashMap<usize, Arc<Vec<Value>>>,
@@ -174,6 +176,7 @@ pub struct World {
     order_hold: Option<usize>,
     origin_prop: Vec<usize>,
     owner_prop: Vec<(bool, usize)>,
+    owner_props: Vec<(usize, usize)>,
     parent_prop: Vec<usize>,
     model_prop: Vec<usize>,
     spatial_prop: Vec<Vec<bool>>,
@@ -183,7 +186,10 @@ pub struct World {
 
 pub const PAR_CACHE_MIN: usize = 4096;
 
+pub static ENTS_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 pub const HOT_N: usize = 15;
+pub const HOT_POSFLAGS: usize = 31;
 pub const HOT_BUTTONS: usize = 28;
 pub const HOT_D: usize = 4;
 pub const HOT_STRIDE: usize = 32;
@@ -253,6 +259,7 @@ impl World {
         let model_prop: Vec<usize> = reg.classes.iter().map(|c| c.index.get("m_nModelIndex").copied().unwrap_or(usize::MAX)).collect();
         let parent_prop: Vec<usize> = reg.classes.iter().map(|c| c.index.get("moveparent").copied().unwrap_or(usize::MAX)).collect();
         let owner_prop: Vec<(bool, usize)> = reg.classes.iter().map(|c| (c.name == "CGMOD_Player", c.index.get("m_hOwner").or_else(|| c.index.get("m_hOwnerEntity")).copied().unwrap_or(usize::MAX))).collect();
+        let owner_props: Vec<(usize, usize)> = reg.classes.iter().map(|c| (c.index.get("m_hOwnerEntity").copied().unwrap_or(usize::MAX), c.index.get("m_hOwner").copied().unwrap_or(usize::MAX))).collect();
         let hotcode = reg
             .classes
             .iter()
@@ -276,7 +283,7 @@ impl World {
                 a
             })
             .collect();
-        Self { reg, ents: vec![None; MAX_ENTS], next_serial: vec![0; MAX_ENTS], tick: 1, high_water: 0, full_store: Default::default(), time: 0.0, force_next: None, free_time: vec![0.0; MAX_EDICTS], live: vec![0u32; MAX_ENTS].into_boxed_slice(), edict_high: 0, trace_gen: 0, watch, hot: vec![0u64; MAX_EDICTS * HOT_STRIDE / 2].into_boxed_slice(), baselines: Default::default(), baseline_stamp: u64::MAX, hotf: vec![0f64; MAX_EDICTS * HOT_FSTRIDE].into_boxed_slice(), hotcode, pos: vec![[0.0f32; 3]; MAX_EDICTS].into_boxed_slice(), order: Vec::new(), order_hold: None, origin_prop, owner_prop, parent_prop, model_prop, spatial_prop, spatial_gen: 1, bounds_prop }
+        Self { reg, ents: vec![None; MAX_ENTS], next_serial: vec![0; MAX_ENTS], tick: 1, high_water: 0, full_store: Default::default(), time: 0.0, force_next: None, free_time: vec![0.0; MAX_EDICTS], live: vec![0u32; MAX_ENTS].into_boxed_slice(), edict_high: 0, trace_gen: 0, np_gen: 0, np_split: 128, watch, hot: vec![0u64; MAX_EDICTS * HOT_STRIDE / 2].into_boxed_slice(), baselines: Default::default(), baseline_stamp: u64::MAX, hotf: vec![0f64; MAX_EDICTS * HOT_FSTRIDE].into_boxed_slice(), hotcode, pos: vec![[0.0f32; 3]; MAX_EDICTS].into_boxed_slice(), order: Vec::new(), order_hold: None, origin_prop, owner_prop, owner_props, parent_prop, model_prop, spatial_prop, spatial_gen: 1, bounds_prop }
     }
 
     fn hot_fill(&mut self, idx: usize) {
@@ -328,7 +335,50 @@ impl World {
         }
         hset(&mut self.hot, b + HOT_DMASK, dmask);
         hset(&mut self.hot, b + HOT_FMASK, fmask);
+        let pf = self.pos_flags(idx);
+        hset(&mut self.hot, b + HOT_POSFLAGS, pf);
         hset(&mut self.hot, b, mask);
+    }
+
+    fn pos_flags(&self, idx: usize) -> i32 {
+        let Some(e) = self.ents.get(idx).and_then(|e| e.as_ref()) else { return 0 };
+        let mut f = 0i32;
+        if self.origin_prop[e.class] != usize::MAX {
+            let pp = self.parent_prop[e.class];
+            let parented = pp != usize::MAX && matches!(&e.values[pp], Value::Int(h) if (*h as i64 & 0x7f_ffff) != 0x7f_ffff);
+            f = if parented { 3 } else { 1 };
+        }
+        let (oe, ow) = self.owner_props[e.class];
+        let mut handle = None;
+        let mut has = false;
+        for p in [oe, ow] {
+            if p != usize::MAX {
+                has = true;
+                if let Some(Value::Int(h)) = e.values.get(p) {
+                    handle = Some(*h as i64 & 0x7f_ffff);
+                    break;
+                }
+            }
+        }
+        if has {
+            f |= 1 << 7;
+            if let Some(h) = handle.filter(|h| *h != 0x7f_ffff) {
+                f |= 1 << 8;
+                f |= ((h & 0x1fff) as i32) << 9;
+            }
+        }
+        f
+    }
+
+    pub fn pos_flags_of(&self, idx: usize) -> i32 {
+        if idx >= MAX_EDICTS {
+            return 0;
+        }
+        hget(&self.hot, idx * HOT_STRIDE + HOT_POSFLAGS)
+    }
+
+    pub fn pos_ptr(&self) -> usize {
+        self.pos.as_ptr() as usize
     }
 
     pub fn hot_set(&mut self, idx: usize, slot: usize, v: i32) {
@@ -368,6 +418,7 @@ impl World {
             if e.dontsend != v {
                 e.dontsend = v;
                 self.trace_gen += 1;
+        self.np_gen += 1;
             }
         }
     }
@@ -394,7 +445,9 @@ impl World {
         }
         self.spatial_gen += 1;
         self.ents[idx] = Some(Ent { serial, class, values, prop_tick: vec![self.tick; n], created: self.tick, last_change: self.tick, history: VecDeque::new(), dontsend: false });
+        ENTS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.trace_gen += 1;
+        self.np_gen += 1;
         self.hot_fill(idx);
         self.live[idx] = serial.wrapping_add(1);
         if idx < MAX_EDICTS {
@@ -455,7 +508,9 @@ impl World {
         }
         self.spatial_gen += 1;
         self.ents[idx] = Some(e);
+        ENTS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.trace_gen += 1;
+        self.np_gen += 1;
         if idx < MAX_EDICTS {
             self.edict_high = self.edict_high.max(idx + 1);
         }
@@ -488,6 +543,7 @@ impl World {
 
     pub fn remove(&mut self, idx: usize) {
         self.spatial_gen += 1;
+        ENTS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if idx < MAX_EDICTS && self.ents[idx].is_some() {
             self.free_time[idx] = self.time;
         }
@@ -498,6 +554,7 @@ impl World {
         }
         self.ents[idx] = None;
         self.trace_gen += 1;
+        self.np_gen += 1;
         self.hot_fill(idx);
         if idx < self.live.len() {
             self.live[idx] = 0;
@@ -524,6 +581,9 @@ impl World {
                     if prop == self.origin_prop[e.class] {
                         if let Value::Vector(x) = &v {
                             self.pos[idx] = *x;
+                            if idx > self.np_split {
+                                self.np_gen += 1;
+                            }
                         }
                     }
                     let c = self.hotcode[e.class][prop];
@@ -541,14 +601,22 @@ impl World {
                         }
                     }
                 }
+                let parent_changed = prop == self.parent_prop[e.class] || prop == self.owner_props[e.class].0 || prop == self.owner_props[e.class].1;
                 e.values[prop] = v;
                 e.prop_tick[prop] = tick;
                 e.record(tick, prop);
                 watched = self.watch.get(e.class).is_some_and(|w| w.contains(&prop));
+                if parent_changed && idx < MAX_EDICTS {
+                    let pf = self.pos_flags(idx);
+                    hset(&mut self.hot, idx * HOT_STRIDE + HOT_POSFLAGS, pf);
+                }
             }
         }
         if watched {
             self.trace_gen += 1;
+            if idx > self.np_split {
+                self.np_gen += 1;
+            }
         }
     }
 
@@ -639,6 +707,10 @@ impl World {
             Value::Int(v) => Some(*v),
             _ => None,
         }
+    }
+
+    pub fn has_origin(&self, idx: usize) -> bool {
+        self.ents.get(idx).and_then(|e| e.as_ref()).is_some_and(|e| self.origin_prop[e.class] != usize::MAX)
     }
 
     pub fn origin_and_parent(&self, idx: usize) -> Option<([f32; 3], Option<usize>)> {

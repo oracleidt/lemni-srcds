@@ -40,7 +40,7 @@ pub fn meta_id(name: &str) -> Option<i32> {
 const SURFACE: &str = include_str!("../../../data/gmod_api_surface.txt");
 
 fn make_stub(rt_lua: &mlua::Lua, name: String) -> mlua::Result<mlua::Function> {
-    if std::env::var_os("LEMNI_LIST_STUBS").is_some() {
+    if crate::env_flag("LEMNI_LIST_STUBS") {
         eprintln!("stub {name}");
     }
     let reg: Table = match crate::ienv(&rt_lua).raw_get::<Value>("__lemni_stubs")? {

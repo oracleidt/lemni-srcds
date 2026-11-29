@@ -19,10 +19,12 @@ end
 
 local function get(self) return cv.__Get(NAMES[self]) end
 local GENP
+local u32ptr = __lemni_u32ptr
+function __lemni_cvar_bind(f) u32ptr = f end
 local VC = {}
 local function val(self)
 	local name = NAMES[self]
-	if not GENP then GENP = __lemni_u32ptr(cv.__GenPtr()) end
+	if not GENP then GENP = u32ptr(cv.__GenPtr()) end
 	local g = GENP[0]
 	local c = VC[name]
 	if c and c[1] == g then return c end

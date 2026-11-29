@@ -101,7 +101,7 @@ local function registerFolder(kind, global, registerFn, dirs)
 					hook.Run("PreRegister" .. (kind == "weapons" and "SWEP" or "SENT"), t, cls)
 					local ok, err = xpcall(include, __lemni_errhandler, dir .. "/" .. f)
 					if not ok and err ~= nil then __lemni_report(err) end
-					if _G[global] then registerFn(_G[global], cls) end
+					if _G[global] and (kind == "weapons" or _G[global].Type ~= nil or _G[global].Base ~= nil) then registerFn(_G[global], cls) end
 					_G[global] = nil
 				end
 			end
@@ -121,7 +121,7 @@ local function registerFolder(kind, global, registerFn, dirs)
 					if kind == "weapons" and entry == "init.lua" and not file.Exists(base .. "cl_init.lua", "LUA") then
 						Msg("\n[ERROR] AddCSLuaFile: Couldn't find '" .. base .. "cl_init.lua'\n\n")
 					end
-					if _G[global] then registerFn(_G[global], f) end
+					if _G[global] and (kind == "weapons" or _G[global].Type ~= nil or _G[global].Base ~= nil) then registerFn(_G[global], f) end
 					_G[global] = nil
 				end
 			end
@@ -130,6 +130,23 @@ local function registerFolder(kind, global, registerFn, dirs)
 end
 
 include("includes/init.lua")
+do
+	local E = __lemni_int and __lemni_int.E
+	if ents and E and E.ents_gen then
+		local inext = ipairs({})
+		local cache, gen = nil, -1
+		local getall = ents.GetAll
+		function ents.Iterator()
+			local gp = E.GENP
+			local g = gp and gp[0] or E.ents_gen()
+			if cache == nil or g ~= gen then
+				cache = getall()
+				gen = g
+			end
+			return inext, cache, 0
+		end
+	end
+end
 autorun("autorun")
 autorun("autorun/server")
 autorun("autorun/server/sensorbones")
@@ -180,7 +197,7 @@ function __lemni_autorefresh(full, rooted)
 		local ok, err = pcall(include, entry)
 		if not ok then ErrorNoHalt(tostring(err) .. "\n") end
 		if _G[global] then
-			if kind == "weapons" then weapons.Register(_G[global], cls) else scripted_ents.Register(_G[global], cls) end
+			if kind == "weapons" then weapons.Register(_G[global], cls) elseif _G[global].Type ~= nil or _G[global].Base ~= nil then scripted_ents.Register(_G[global], cls) end
 		end
 		_G[global] = prev
 		return true

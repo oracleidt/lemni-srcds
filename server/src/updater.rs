@@ -242,7 +242,7 @@ pub fn relaunch(new_version: &str) -> ! {
 pub fn startup_check(s: &crate::settings::Settings) {
     let dir = install_dir();
     cleanup_old(&dir);
-    if !s.auto_update || std::env::var_os("LEMNI_NO_UPDATE").is_some() {
+    if !s.auto_update || crate::env_flag("LEMNI_NO_UPDATE") {
         return;
     }
     if let Ok(v) = std::env::var("LEMNI_UPDATED_TO") {
@@ -276,7 +276,7 @@ pub fn startup_check(s: &crate::settings::Settings) {
 }
 
 pub fn spawn_background(s: &crate::settings::Settings) {
-    if !s.auto_update || s.update_check_minutes == 0 || std::env::var_os("LEMNI_NO_UPDATE").is_some() {
+    if !s.auto_update || s.update_check_minutes == 0 || crate::env_flag("LEMNI_NO_UPDATE") {
         return;
     }
     let base = s.update_url.clone();

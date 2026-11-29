@@ -258,10 +258,10 @@ pub fn run_due_lua(lua: &Lua, now: f64) {
         let (due, top) = {
             let timers = c.timers.lock();
             let top = timers.iter().map(|t| t.order).max();
-            let mut due: Vec<(u64, Option<String>, Function)> = timers
+            let mut due: Vec<(u64, Option<String>)> = timers
                 .iter()
                 .filter(|t| t.paused_left.is_none() && t.next <= now && floor.is_none_or(|f| t.order > f))
-                .filter_map(|t| lua.registry_value::<Function>(&t.func).ok().map(|f| (t.order, t.id.clone(), f)))
+                .map(|t| (t.order, t.id.clone()))
                 .collect();
             due.sort_by_key(|d| d.0);
             (due, top)
@@ -274,11 +274,21 @@ pub fn run_due_lua(lua: &Lua, now: f64) {
     }
 }
 
-fn run_batch(lua: &Lua, c: &crate::Ctx, now: f64, due: Vec<(u64, Option<String>, Function)>) {
-    for (order, id, f) in due {
-        {
+fn run_batch(lua: &Lua, c: &crate::Ctx, now: f64, due: Vec<(u64, Option<String>)>) {
+    for (order, id) in due {
+        let f: Function = {
             let mut timers = c.timers.lock();
-            let Some(i) = timers.iter().position(|t| t.order == order) else { continue };
+            let i = match timers.binary_search_by_key(&order, |t| t.order) {
+                Ok(i) => i,
+                Err(_) => match timers.iter().position(|t| t.order == order) {
+                    Some(i) => i,
+                    None => continue,
+                },
+            };
+            if timers[i].paused_left.is_some() || timers[i].next > now {
+                continue;
+            }
+            let Ok(f) = lua.registry_value::<Function>(&timers[i].func) else { continue };
             let t = &mut timers[i];
             t.done += 1;
             let finished = t.reps != 0 && t.done >= t.reps;
@@ -291,15 +301,16 @@ fn run_batch(lua: &Lua, c: &crate::Ctx, now: f64, due: Vec<(u64, Option<String>,
                     t.next = now + t.delay;
                 }
             }
-        }
+            f
+        };
         if let Err(e) = f.call::<MultiValue>(()) {
             let msg = crate::format_error(&e);
             let tag = crate::error_tag(&msg);
             let info = f.info();
             let at = format!("[{} (line {})]", info.source.clone().unwrap_or_default(), info.line_defined.unwrap_or(0));
             match &id {
-                Some(id) => c.print(&format!("\n{tag} {msg}\nTimer Failed! [{id}]{at}\n")),
-                None => c.print(&format!("\n{tag} {msg}\nTimer Failed! [Simple]{at}\n")),
+                Some(id) => c.print_error(&format!("\n{tag} {msg}\nTimer Failed! [{id}]{at}\n")),
+                None => c.print_error(&format!("\n{tag} {msg}\nTimer Failed! [Simple]{at}\n")),
             }
             c.shared.lock().errors += 1;
         }

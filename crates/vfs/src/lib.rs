@@ -356,6 +356,14 @@ impl Vfs {
         Ok(title)
     }
 
+    pub fn gma_region(&self, path: &str, id: PathId) -> Option<(PathBuf, u64)> {
+        let (m, cand) = self.locate(path, id)?;
+        match &m.source {
+            Source::Gma(g) => g.files.get(&cand).map(|e| (g.path.clone(), e.offset)),
+            _ => None,
+        }
+    }
+
     pub fn workshop_id_of(&self, path: &str, id: PathId) -> Option<u64> {
         let (m, _) = self.locate(path, id)?;
         match &m.source {

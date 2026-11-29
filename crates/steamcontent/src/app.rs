@@ -317,3 +317,55 @@ pub fn update_app(opts: &Options) -> Result<Report> {
     report.elapsed = t0.elapsed();
     Ok(report)
 }
+
+pub fn fetch_files(opts: &Options, wanted: &dyn Fn(&str) -> bool, dest: &Path) -> Result<Vec<String>> {
+    let mut cm = CmClient::connect().context("connecting to Steam")?;
+    cm.logon_anonymous()?;
+    let info = cm.app_info(opts.appid)?;
+    let app = info.get("appinfo").context("PICS response missing appinfo")?;
+    let branches = app.path(&["depots", "branches"]);
+    let branch = if branches.and_then(|b| b.get(&opts.branch)).is_some() { opts.branch.clone() } else { "public".to_string() };
+    let sels = select_depots(app, opts, &branch);
+    if sels.is_empty() {
+        bail!("no installable depots for app {} ({} {})", opts.appid, opts.os, branch);
+    }
+    let servers = match cdn::servers_from_cm(&mut cm, opts.appid) {
+        Ok(s) if !s.is_empty() => s,
+        _ => cdn::servers_from_webapi(cm.cell_id, opts.appid)?,
+    };
+    let cdn = Cdn::new(servers)?;
+    let mut got = Vec::new();
+    for s in &sels {
+        let key = with_owner_fallback(s, opts.appid, |app| cm.depot_key(s.depot, app))?;
+        let code = with_owner_fallback(s, opts.appid, |app| cm.manifest_request_code(app, s.depot, s.gid, &s.branch)).unwrap_or(0);
+        let m = fetch_manifest(&cdn, s.depot, s.gid, code, &key)?;
+        for f in &m.files {
+            let name = f.name.replace(char::from(92u8), "/");
+            if f.chunks.is_empty() || !wanted(&name.to_ascii_lowercase()) {
+                continue;
+            }
+            let mut buf = vec![0u8; f.size as usize];
+            for c in &f.chunks {
+                let (data, _) = install::download_chunk(&cdn, s.depot, &key, c)?;
+                let at = c.offset as usize;
+                let end = (at + data.len()).min(buf.len());
+                buf[at..end].copy_from_slice(&data[..end - at]);
+            }
+            let out = install::safe_join(dest, &name)?;
+            if let Some(p) = out.parent() {
+                std::fs::create_dir_all(p)?;
+            }
+            let tmp = out.with_extension("lemni_tmp");
+            std::fs::write(&tmp, &buf)?;
+            std::fs::rename(&tmp, &out)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o755));
+            }
+            got.push(name);
+        }
+    }
+    cm.disconnect();
+    Ok(got)
+}

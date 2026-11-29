@@ -12,6 +12,7 @@ use crate::{INCHES_TO_METERS, METERS_TO_INCHES};
 const DEG: f32 = std::f32::consts::PI / 180.0;
 const MAX_SUBSTEP: f32 = 1.0 / 60.0 + 1e-4;
 const VEHICLE_SUBSTEPS: usize = 3;
+const SLICK_WALL_FRICTION: f32 = 0.2;
 pub(crate) const WHEEL_GROUND_DOT: f32 = 0.5;
 const VEHICLE_SUBSTEP_SPEED: f32 = 50.0;
 
@@ -217,6 +218,7 @@ struct Hooks<'a> {
     players: &'a HashMap<RigidBodyHandle, PlayerCtl>,
     player_ignore: &'a HashSet<RigidBodyHandle>,
     wheels: &'a HashMap<RigidBodyHandle, RigidBodyHandle>,
+    slick: &'a HashSet<RigidBodyHandle>,
 }
 
 impl PhysicsHooks for Hooks<'_> {
@@ -247,9 +249,14 @@ impl PhysicsHooks for Hooks<'_> {
 
     fn modify_solver_contacts(&self, ctx: &mut ContactModificationContext) {
         let wheel = ctx.rigid_body1.and_then(|h| self.wheels.get(&h)).or_else(|| ctx.rigid_body2.and_then(|h| self.wheels.get(&h))).copied();
+        let slick = ctx.rigid_body1.is_some_and(|h| self.slick.contains(&h)) || ctx.rigid_body2.is_some_and(|h| self.slick.contains(&h));
         if let Some(m) = ctx.rigid_mut() {
             if wheel.is_some() {
                 *m.friction = 0.0;
+            } else if slick {
+                if m.normal.z.abs() < 0.5 {
+                    *m.friction *= SLICK_WALL_FRICTION;
+                }
             }
 
             if *m.restitution > 1.0 {
@@ -277,6 +284,7 @@ pub struct PhysWorld {
     players: HashMap<RigidBodyHandle, PlayerCtl>,
     player_ignore: HashSet<RigidBodyHandle>,
     wheels: HashMap<RigidBodyHandle, RigidBodyHandle>,
+    slick: HashSet<RigidBodyHandle>,
     world: PhysicsWorld,
     world_body: RigidBodyHandle,
     bodies: HashMap<RigidBodyHandle, BodyState>,
@@ -324,6 +332,7 @@ impl PhysWorld {
             players: HashMap::default(),
             player_ignore: HashSet::default(),
             wheels: HashMap::default(),
+            slick: HashSet::default(),
             world,
             world_body,
             bodies,
@@ -654,6 +663,7 @@ impl PhysWorld {
         self.players.remove(&id.0);
         self.player_ignore.remove(&id.0);
         self.wheels.remove(&id.0);
+        self.slick.remove(&id.0);
         if let Some(e) = self.extra.get_mut(hidx(id.0)) {
             *e = BodyExtra::default();
         }
@@ -794,6 +804,15 @@ impl PhysWorld {
 
     pub fn clear_shadow(&mut self, id: BodyId) {
         self.shadows.remove(&id.0);
+    }
+
+    pub fn set_slick_walls(&mut self, body: BodyId, on: bool) {
+        if on {
+            self.slick.insert(body.0);
+        } else {
+            self.slick.remove(&body.0);
+        }
+        self.refresh_collider_flags(body.0);
     }
 
     pub fn set_wheel_chassis(&mut self, wheel: BodyId, chassis: BodyId) {
@@ -1281,7 +1300,7 @@ impl PhysWorld {
 
     fn refresh_collider_flags(&mut self, h: RigidBodyHandle) {
         let filter = if self.nocollide_count.contains_key(&h) || self.player_ignore.contains(&h) { ActiveHooks::FILTER_CONTACT_PAIRS } else { ActiveHooks::empty() };
-        let wheel = if self.wheels.contains_key(&h) { ActiveHooks::MODIFY_SOLVER_CONTACTS } else { ActiveHooks::empty() };
+        let wheel = if self.wheels.contains_key(&h) || self.slick.contains(&h) { ActiveHooks::MODIFY_SOLVER_CONTACTS } else { ActiveHooks::empty() };
         let Some(b) = self.world.bodies.get(h) else { return };
         let colliders: Vec<ColliderHandle> = b.colliders().to_vec();
         for c in colliders {
@@ -1528,7 +1547,7 @@ impl PhysWorld {
             self.apply_shadows(sub);
             self.apply_players(sub);
             self.pre_substep(sub);
-            let hooks = Hooks { pairs: &self.nocollide, players: &self.players, player_ignore: &self.player_ignore, wheels: &self.wheels };
+            let hooks = Hooks { pairs: &self.nocollide, players: &self.players, player_ignore: &self.player_ignore, wheels: &self.wheels, slick: &self.slick };
             self.world.physics_pipeline.step(
                 self.world.gravity,
                 &self.world.integration_parameters,

@@ -1,12 +1,31 @@
-local ffi = ...
+local ffi, clockaddr = ...
+if clockaddr and clockaddr ~= 0 then
+	local clk = ffi.cast("const double*", clockaddr)
+	CurTime = function() return clk[0] end
+	UnPredictedCurTime = CurTime
+	FrameTime = function() return clk[1] end
+	if engine then
+		engine.TickCount = function() return clk[2] end
+		engine.AbsoluteFrameTime = FrameTime
+	end
+end
 local rawtype = type
 __lemni_rawtype = type
 local f32buf = ffi.new("float[1]")
 function __lemni_u32ptr(addr) if not addr or addr == 0 then return nil end return ffi.cast("uint32_t*", addr) end
 function __lemni_f64ptr(addr) if not addr or addr == 0 then return nil end return ffi.cast("double*", addr) end
+function __lemni_f32ptr(addr) if not addr or addr == 0 then return nil end return ffi.cast("float*", addr) end
 function __lemni_i32ptr(addr) if not addr or addr == 0 then return nil end return ffi.cast("int32_t*", addr) end
 function __lemni_f64buf(n) local b = ffi.new("double[?]", n) return b, tonumber(ffi.cast("uintptr_t", b)) end
-local function f32(x) f32buf[0] = x return f32buf[0] end
+local function f32(x)
+	if x == 0 then return x end
+	if x < 1e38 and x > -1e38 and (x > 1.2e-38 or x < -1.2e-38) then
+		local t = x * 536870913
+		return t - (t - x)
+	end
+	f32buf[0] = x
+	return f32buf[0]
+end
 __lemni_f32 = f32
 local rawgetmetatable = getmetatable
 __lemni_rawgetmt = rawgetmetatable
@@ -79,8 +98,8 @@ AngleMeta.__index, AngleMeta.__newindex = amt.__index, amt.__newindex
 vmt.__eq = function(a, b) if isvec(a) and isvec(b) then local f = VectorMeta.__eq if f then return f(a, b) end end return false end
 amt.__eq = function(a, b) if isang(a) and isang(b) then local f = AngleMeta.__eq if f then return f(a, b) end end return false end
 for _, name in ipairs({ "__add", "__sub", "__mul", "__div", "__unm", "__tostring" }) do
-	vmt[name] = function(...) local f = VectorMeta[name] if f then return f(...) end error("attempt to perform arithmetic on a userdata value", 2) end
-	amt[name] = function(...) local f = AngleMeta[name] if f then return f(...) end error("attempt to perform arithmetic on a userdata value", 2) end
+	vmt[name] = function(a, b) local f = VectorMeta[name] if f then return f(a, b) end error("attempt to perform arithmetic on a userdata value", 2) end
+	amt[name] = function(a, b) local f = AngleMeta[name] if f then return f(a, b) end error("attempt to perform arithmetic on a userdata value", 2) end
 end
 for _, mt in ipairs({ vmt, amt }) do
 	local function cmp(a, b)
@@ -249,6 +268,12 @@ local function angvecs(a)
 end
 function AngleMeta:Forward()
 	local sp, cp, sy, cy = angvecs(self)
+	return vct(cp * cy, cp * sy, -sp)
+end
+function __lemni_fwd_py(p, y)
+	p, y = f32(p * D2R), f32(y * D2R)
+	local sp, cp = f32(sin(p)), f32(cos(p))
+	local sy, cy = f32(sin(y)), f32(cos(y))
 	return vct(cp * cy, cp * sy, -sp)
 end
 function AngleMeta:Right()

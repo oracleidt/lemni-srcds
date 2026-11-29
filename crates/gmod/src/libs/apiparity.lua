@@ -1,5 +1,17 @@
 local argerr = __lemni_argerr
 local select, rawtype, tonumber, tostring, type = select, __lemni_rawtype, tonumber, tostring, type
+do
+	local EM = __lemni_metas.Entity
+	local inner = rawget(EM, "Remove")
+	local REM = setmetatable({}, { __mode = "k" })
+	if inner then
+		EM.Remove = function(self, ...)
+			if REM[self] then return end
+			if IsValid(self) then REM[self] = true end
+			return inner(self, ...)
+		end
+	end
+end
 
 __lemni_timer_dump = timer.__lemni_dump
 timer.__lemni_dump = nil
@@ -405,7 +417,7 @@ do
 	for _, k in ipairs({ "AddRelationship", "ConditionID", "GetWeapon", "Give", "SetExpression", "TaskFail" }) do npc(k, { { 2, "s" } }) end
 	for _, k in ipairs({ "Disposition", "IsUnforgettable", "IsUnreachable", "SetTarget", "SetUnforgettable", "TargetOrder" }) do npc(k, { { 2, "E" } }) end
 	for _, k in ipairs({ "GetBestSoundHint", "GetMinMoveStopDist", "UpdateYaw" }) do npc(k, { { 2, "n?" } }) end
-	for _, k in ipairs({ "IsInViewCone", "MoveOrder", "SetArrivalDirection", "SetLastPosition", "SetMoveVelocity", "SetViewOffset" }) do npc(k, { { 2, "V" } }) end
+	for _, k in ipairs({ "MoveOrder", "SetArrivalDirection", "SetLastPosition", "SetMoveVelocity", "SetViewOffset" }) do npc(k, { { 2, "V" } }) end
 	for _, k in ipairs({ "AddEntityRelationship", "IgnoreEnemyUntil" }) do npc(k, { { 3, "n" }, { 2, "E" } }) end
 	npc("AutoMovement", { { 2, "n" }, { 3, "E?" } })
 	npc("BecomeRagdoll", { { 2, "D" } })
@@ -517,6 +529,14 @@ if jit and jit.util then
 			if rawtype(a) == "number" then n, r = pk(pcall(O[3], a + 2, select(2, ...))) else n, r = pk(pcall(O[3], ...)) end
 			if not r[1] then error(strip(r[2]), 2) end
 			if rawtype(a) == "function" and internal(a) then return nil end
+			if rawtype(a) == "number" then
+				local fr = dgi(a + 1, "f")
+				if fr and internal(fr.func) then return nil end
+			elseif rawtype(a) == "thread" then
+				local lv = select(2, ...)
+				local fr = rawtype(lv) == "number" and dgi(a, lv, "f")
+				if fr and internal(fr.func) then return nil end
+			end
 			return unpack(r, 2, n)
 		end
 	end
@@ -526,6 +546,67 @@ if jit and jit.util then
 		local ok, r = pcall(O[4], ...)
 		if not ok then error(strip(r), 2) end
 		return r
+	end
+
+	local IENV = getfenv(1)
+	local GENV = _G
+	local rgetfenv, rsetfenv = getfenv, setfenv
+	local dgetfenv, dsetfenv, dgetreg = debug.getfenv, debug.setfenv, debug.getregistry
+	local function hide(e) if e == IENV then return GENV end return e end
+	local function frame_fn(lvl)
+		local r = dgi(lvl + 1, "f")
+		return r and r.func
+	end
+	getfenv = function(...)
+		local f = ...
+		if select("#", ...) == 0 then f = 1 end
+		local ok, r
+		if rawtype(f) == "number" then
+			if f == 0 then return rgetfenv(0) end
+			ok, r = pcall(rgetfenv, f + 2)
+		else
+			ok, r = pcall(rgetfenv, f)
+		end
+		if not ok then error(strip(r), 2) end
+		return hide(r)
+	end
+	setfenv = function(f, t)
+		if rawtype(f) == "number" and f > 0 then
+			local fn = frame_fn(f + 1)
+			if internal(fn) then error("'setfenv' cannot change environment of given object", 2) end
+			local ok, r = pcall(rsetfenv, fn or f, t)
+			if not ok then error(strip(r), 2) end
+			return r
+		end
+		if internal(f) then error("'setfenv' cannot change environment of given object", 2) end
+		local ok, r = pcall(rsetfenv, f, t)
+		if not ok then error(strip(r), 2) end
+		return r
+	end
+	if dgetfenv then
+		debug.getfenv = function(o) return hide(dgetfenv(o)) end
+	end
+	if dsetfenv then
+		debug.setfenv = function(o, t)
+			if internal(o) or o == IENV then error("'setfenv' cannot change environment of given object", 2) end
+			return dsetfenv(o, t)
+		end
+	end
+	if dgetreg then
+		local reg = dgetreg()
+		local proxy = setmetatable({}, {
+			__index = function(_, k)
+				if k == "lemni_ienv" then return nil end
+				local v = reg[k]
+				if v == IENV then return nil end
+				return v
+			end,
+			__newindex = function(_, k, v)
+				if k == "lemni_ienv" or reg[k] == IENV then return end
+				reg[k] = v
+			end,
+		})
+		debug.getregistry = function() return proxy end
 	end
 
 	local function at(path)

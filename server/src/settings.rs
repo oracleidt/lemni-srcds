@@ -38,7 +38,7 @@ impl Default for Settings {
             console_show_ip: false,
             perf_report: false,
             trim_memory: true,
-            lua_gc_pause: 150,
+            lua_gc_pause: 200,
             lua_obfuscate: 0,
             cpu_cores: Vec::new(),
             smooth_vehicles: true,
@@ -91,7 +91,7 @@ perf_report = false
 ; Give unused memory back to the system every 30 seconds.
 trim_memory = true
 ; Lua garbage collector pause in percent. Lower = less memory, more CPU.
-lua_gc_pause = 150
+lua_gc_pause = 200
 ; CPU cores reserved for this server, empty = let the system decide.
 ; The first core is dedicated to the main game thread, the others are used by
 ; the network and helper threads. Examples: 2   or   2,3   or   4-7
@@ -180,7 +180,7 @@ impl Settings {
             ("performance", "perf_report") => self.perf_report = b.unwrap_or(self.perf_report),
             ("performance", "trim_memory") => self.trim_memory = b.unwrap_or(self.trim_memory),
             ("performance", "cpu_cores") => self.cpu_cores = parse_cores(val),
-            ("performance", "lua_gc_pause") => self.lua_gc_pause = n.map(|v| v.clamp(50, 1000) as i32).unwrap_or(self.lua_gc_pause),
+            ("performance", "lua_gc_pause") => self.lua_gc_pause = n.map(|v| if v == 150 { 200 } else { v.clamp(50, 1000) as i32 }).unwrap_or(self.lua_gc_pause),
             ("gameplay", "smooth_vehicles") => self.smooth_vehicles = b.unwrap_or(self.smooth_vehicles),
             ("security", "lua_obfuscate") => self.lua_obfuscate = n.map(|v| v.clamp(0, 2) as i32).unwrap_or(self.lua_obfuscate),
             _ => {}

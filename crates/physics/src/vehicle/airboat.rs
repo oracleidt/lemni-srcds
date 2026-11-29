@@ -340,6 +340,7 @@ impl Airboat {
         };
         boat.do_steering(w, 0.0, 0.0, wpa);
         boat.steering_angle = 0.0;
+        w.set_slick_walls(body, true);
         boat
     }
 

@@ -1209,6 +1209,7 @@ impl Server {
             if let Some((rt, _, _, _)) = &lua {
                 let tb = mv.tick_base as f64;
                 rt.shared.lock().curtime = tb / self.cfg.tickrate as f64;
+                gmod::set_curtime(tb / self.cfg.tickrate as f64);
             }
             {
                 let mut g = self.game.lock();
@@ -1394,6 +1395,7 @@ impl Server {
         }
         if let Some((rt, _, _, _)) = &lua {
             rt.shared.lock().curtime = self.net_tick as f64 / self.cfg.tickrate as f64;
+            gmod::set_curtime(self.net_tick as f64 / self.cfg.tickrate as f64);
             rt.set_prediction_seed(-1);
         }
         let mut g = self.game.lock();
@@ -1856,6 +1858,9 @@ impl Server {
     }
 
     fn process_outbox(&mut self) {
+        if let Some(rt) = &self.lua {
+            let _ = rt.call_global("__lemni_nw_flush", ());
+        }
         let cmds = std::mem::take(&mut self.game.lock().outbox);
         for cmd in cmds {
             match cmd {
@@ -2288,7 +2293,16 @@ impl Server {
         match opened {
             Ok(b) => {
                 let pak = &b.lumps[bsp::LUMP_PAKFILE];
-                match self.vfs.mount_bsp_pak(&path, pak.offset as u64, pak.length as u64) {
+                let (pak_file, pak_base) = if path.is_file() {
+                    (path.clone(), 0u64)
+                } else if let Some(p) = self.vfs.disk_path(&vpath, vfs::PathId::Game) {
+                    (p, 0u64)
+                } else if let Some((g, off)) = self.vfs.gma_region(&vpath, vfs::PathId::Game) {
+                    (g, off)
+                } else {
+                    (path.clone(), 0u64)
+                };
+                match self.vfs.mount_bsp_pak(&pak_file, pak_base + pak.offset as u64, pak.length as u64) {
                     Ok(n) => info!("mounted map pakfile ({n} files)"),
                     Err(e) => warn!("map pakfile mount failed: {e}"),
                 }
@@ -2477,12 +2491,13 @@ impl Server {
         let tick_budget_div = (self.cfg.tickrate as f32).max(1.0);
         let signon_rate = self.cvars.float("net_signon_rate").max(0.0);
         let minupd = self.cvars.float("sv_minupdaterate").max(1.0);
-        let maxupd = self.cvars.float("sv_maxupdaterate").max(minupd).min(self.cfg.tickrate);
+        let maxupd = self.cvars.float("sv_maxupdaterate").max(minupd).min(self.cfg.tickrate).max(1.0);
+        let minupd = minupd.min(maxupd);
         let ft3 = Instant::now();
         self.fphase[0] += (ft1 - ft0).as_secs_f64();
         self.fphase[1] += (ft2 - ft1).as_secs_f64();
         self.fphase[2] += (ft3 - ft2).as_secs_f64();
-        if std::env::var_os("LEMNI_FDEBUG").is_some() && self.net_tick % 66 == 0 {
+        if crate::env_flag("LEMNI_FDEBUG") && self.net_tick % 66 == 0 {
             let bytes: usize = cache.delta.values().map(|e| e.0.len()).sum();
             info!("fdebug sinces {:?} now {} delta entries {} bytes {} net_limit {} took {:.3}ms", sinces, g.world.tick, cache.delta.len(), bytes, g.world.net_limit(), (ft1 - ft0).as_secs_f64() * 1000.0);
             for idx in [1usize, 2] {
@@ -2545,7 +2560,7 @@ impl Server {
                     let eye = tx.eyes.get(viewer).copied().unwrap_or([0.0; 3]);
                     let row = tx.viewer_row_extra(eye, pvs_extras.get(&viewer));
                     static PSN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-                    if c.slot == 0 && std::env::var_os("LEMNI_FDEBUG").is_some() && PSN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 10 == 5 {
+                    if c.slot == 0 && crate::env_flag("LEMNI_FDEBUG") && PSN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 10 == 5 {
                         let st = world.packet_stats(base, cache, viewer, |i| tx.visible(i, viewer, row.as_deref()));
                         let top: Vec<String> = st.iter().take(12).map(|(n, cnt, db, eb)| format!("{n}:{cnt}/{}B/{}B", db / 8, eb / 8)).collect();
                         tracing::info!("fdebug pstats base {:?} now {} {:?}", base.map(|b| b.tick), now, top);
@@ -2796,6 +2811,7 @@ impl Server {
                 pt = n;
             };
             let mut pd = self.pdetail;
+            let pd_before = self.pdetail;
             if let Some(rt) = &self.lua {
                 let now = self.net_tick as f64 / self.cfg.tickrate as f64;
                 rt.think(now, self.frame_time as f64);
@@ -2860,9 +2876,12 @@ impl Server {
             if self.tick % 66 == 0 {
                 self.drop_timed_out();
             }
-            if self.tick % 1980 == 990 && crate::settings::get().trim_memory {
+            let trim_at = Instant::now();
+            let trimmed = self.tick % 1980 == 990 && crate::settings::get().trim_memory;
+            if trimmed {
                 trim_memory();
             }
+            let trim_time = trim_at.elapsed();
             if self.tick % 66 == 7 && crate::updater::UPDATE_READY.load(std::sync::atomic::Ordering::Relaxed) && crate::settings::get().update_restart_when_empty {
                 let humans = self.clients.iter().flatten().count();
                 if humans == 0 {
@@ -2877,6 +2896,20 @@ impl Server {
                 }
             }
             let work = work_start.elapsed();
+            if work.as_secs_f64() > 0.04 && self.cvars.float("lemni_perf") >= 1.0 {
+                let names = ["hooks/timers", "ent_think", "players_think", "net_events", "bot_cmds", "map_io", "physics", "phys_events", "touches", "observer/lag", "cmd_lua_pre", "cmd_move", "cmd_lua_post"];
+                let parts: Vec<String> = names.iter().enumerate().filter(|(i, _)| self.pdetail[*i] - pd_before[*i] > 0.001).map(|(i, nm)| format!("{nm} {:.1}", (self.pdetail[i] - pd_before[i]) * 1000.0)).collect();
+                crate::conln!(
+                    "lemni_perf: slow tick {:.1} ms | {} | console/outbox {:.1} | frames {:.1} | pre {:.1} | trim {:.1}{}",
+                    work.as_secs_f64() * 1000.0,
+                    parts.join(", "),
+                    (t2 - t1).as_secs_f64() * 1000.0,
+                    (t3 - t2).as_secs_f64() * 1000.0,
+                    (t0 - work_start).as_secs_f64() * 1000.0,
+                    trim_time.as_secs_f64() * 1000.0,
+                    if trimmed { " (memory trim)" } else { "" }
+                );
+            }
             self.eng.busy = self.eng.busy * 0.95 + 0.05 * (work.as_secs_f64() / tick_interval.as_secs_f64()).min(1.0);
             self.perf.0 += work.as_secs_f64();
             self.perf.1 = self.perf.1.max(work.as_secs_f64());
@@ -2896,10 +2929,11 @@ impl Server {
                     );
                 }
                 self.pdetail = [0.0; 16];
-                if self.player_count() > 0 {
+                let in_game = self.game.lock().players.iter().filter(|p| p.is_some()).count().max(self.player_count());
+                if in_game > 0 {
                     info!(
                         "perf: {} players, tick avg {:.3} ms, max {:.3} ms ({:.1}% of {:.1} ms budget)",
-                        self.player_count(),
+                        in_game,
                         self.perf.0 / self.perf.2 as f64 * 1000.0,
                         self.perf.1 * 1000.0,
                         self.perf.0 / self.perf.2 as f64 / tick_interval.as_secs_f64() * 100.0,
@@ -2998,13 +3032,43 @@ fn download_allowed(name: &str) -> bool {
     !matches!(ext, "lua" | "dll" | "so" | "exe" | "cfg" | "ini" | "bat" | "sh" | "dylib" | "zip" | "db" | "sql")
 }
 
+#[cfg(windows)]
+fn precise_sleep(d: Duration) -> bool {
+    use windows_sys::Win32::System::Threading::{CreateWaitableTimerExW, SetWaitableTimer, WaitForSingleObject, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE};
+    thread_local! {
+        static TIMER: usize = unsafe { CreateWaitableTimerExW(std::ptr::null(), std::ptr::null(), CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, 0x1F0003) as usize };
+    }
+    let h = TIMER.with(|t| *t);
+    if h == 0 {
+        return false;
+    }
+    let due: i64 = -((d.as_nanos() / 100) as i64).max(1);
+    unsafe {
+        if SetWaitableTimer(h as _, &due, 0, None, std::ptr::null(), 0) == 0 {
+            return false;
+        }
+        WaitForSingleObject(h as _, INFINITE);
+    }
+    true
+}
+
 fn wait_until(deadline: Instant) {
-    let margin = if cfg!(windows) { Duration::from_micros(1500) } else { Duration::from_micros(300) };
     let now = Instant::now();
     if deadline <= now {
         return;
     }
     let rem = deadline - now;
+    #[cfg(windows)]
+    {
+        let margin = Duration::from_micros(250);
+        if rem > margin && precise_sleep(rem - margin) {
+            while Instant::now() < deadline {
+                std::hint::spin_loop();
+            }
+            return;
+        }
+    }
+    let margin = if cfg!(windows) { Duration::from_micros(1500) } else { Duration::from_micros(300) };
     if rem > margin {
         std::thread::sleep(rem - margin);
     }

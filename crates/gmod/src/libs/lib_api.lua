@@ -766,14 +766,38 @@ if IMat and ITex then
 		local scale = string.find(s, "{", 1, true) and (1 / 255) or 1
 		return tonumber(a) * scale, tonumber(b) * scale, tonumber(c) * scale, tonumber(d)
 	end
+	local VARFLAGS = { ["$debug"] = 1, ["$no_debug_override"] = 2, ["$no_draw"] = 4, ["$use_in_fillrate_mode"] = 8, ["$vertexcolor"] = 16, ["$vertexalpha"] = 32, ["$selfillum"] = 64, ["$additive"] = 128, ["$alphatest"] = 256, ["$znearer"] = 1024, ["$model"] = 2048, ["$flat"] = 4096, ["$nocull"] = 8192, ["$nofog"] = 16384, ["$ignorez"] = 32768, ["$decal"] = 65536, ["$envmapsphere"] = 131072, ["$noalphamod"] = 262144, ["$envmapcameraspace"] = 524288, ["$basealphaenvmapmask"] = 1048576, ["$translucent"] = 2097152, ["$normalmapalphaenvmapmask"] = 4194304, ["$opaquetexture"] = 16777216, ["$envmapmode"] = 33554432, ["$suppress_decals"] = 67108864, ["$halflambert"] = 134217728, ["$wireframe"] = 268435456, ["$allowalphatocoverage"] = 536870912, ["$ignore_alpha_modulation"] = 1073741824 }
+	local function var_flags(vals)
+		local f = 0
+		for k, bitv in pairs(VARFLAGS) do
+			local v = tonumber(vals[k])
+			if v and v ~= 0 then f = f + bitv end
+		end
+		return f
+	end
+	local ERRMAT
+	local function error_material()
+		if not ERRMAT then
+			ERRMAT = setmetatable({ _name = "___error", _shader = "UnlitGeneric", _vals = { ["$basetexture"] = "error", ["$flags"] = "2048", ["$alpha"] = "1", ["$color"] = "[1 1 1]", ["$color2"] = "[1 1 1]" }, _err = true, _tex = {} }, IMat)
+		end
+		return ERRMAT
+	end
 	function Material(name, flags)
 		name = tostring(name or "")
 		local key = string.lower(string.gsub(string.gsub(name, "\\", "/"), "%.vmt$", ""))
 		local m = MAT[key]
 		if not m then
-			local shader, vals = load_vmt(key)
-			m = setmetatable({ _name = key, _shader = shader or "VertexLitGeneric", _vals = vals or {}, _err = shader == nil, _tex = {} }, IMat)
-			if m._err and not string.find(key, "^debug/") then m._vals["$basetexture"] = "error" end
+			local shader, vals = nil, nil
+			if not string.find(key, "%.png$") and not string.find(key, "%.jpe?g$") then shader, vals = load_vmt(key) end
+			if shader == nil and not string.find(key, "^debug/") then
+				m = error_material()
+			else
+				m = setmetatable({ _name = key, _shader = shader or "VertexLitGeneric", _vals = vals or {}, _err = shader == nil, _tex = {} }, IMat)
+				if m._vals["$flags"] == nil then m._vals["$flags"] = tostring(var_flags(m._vals)) end
+				if m._vals["$alpha"] == nil then m._vals["$alpha"] = "1" end
+				if m._vals["$color"] == nil then m._vals["$color"] = "[1 1 1]" end
+				if m._vals["$color2"] == nil then m._vals["$color2"] = "[1 1 1]" end
+			end
 			MAT[key] = m
 		end
 		return m, 0

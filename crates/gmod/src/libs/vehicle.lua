@@ -431,10 +431,18 @@ function PlayerMeta:EyeAngles()
 	if IsValid(v) then return v:LocalToWorldAngles(a) end
 	return a
 end
-function PlayerMeta:GetAimVector() return self:EyeAngles():Forward() end
+local eye_py, fwd_py = E.eye_py, E.fwd_py
+function PlayerMeta:GetAimVector()
+	if DRIVER[self] == nil then
+		local p, y = eye_py(self)
+		if p then return fwd_py(p, y) end
+	end
+	return self:EyeAngles():Forward()
+end
 local base_eyepos = PlayerMeta.EyePos
 function PlayerMeta:EyePos()
 	local v = DRIVER[self]
+	if v == nil then return base_eyepos(self) end
 	if IsValid(v) then
 		local a = v:GetAttachment(v:LookupAttachment("vehicle_driver_eyes"))
 		if a then return a.Pos end

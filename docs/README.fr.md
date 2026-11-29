@@ -53,6 +53,8 @@ Testé avec DarkRP, Sandbox, ULX et ULib.
 
 Il vous faut une installation fonctionnelle du serveur dédié Garry's Mod (via SteamCMD, app 4020). Lemni SRCDS ne remplace que les exécutables, tous les fichiers du jeu restent en place.
 
+Lemni SRCDS est uniquement en 64 bits. Sous Linux, installez l'app 4020 depuis la branche `x86-64` (`app_update 4020 -beta x86-64`). Si le serveur a été installé depuis la branche 32 bits par défaut, Lemni SRCDS télécharge les bibliothèques Steam 64 bits nécessaires au premier démarrage, mais passer l'installation en `x86-64` reste recommandé.
+
 1. Téléchargez la version pour votre système sur le [CDN](https://github.com/oracleidt/cdn-lemni-srcds) : `windows.zip` ou `linux.zip`.
 2. Extrayez-la à la racine de votre serveur (le dossier qui contient `garrysmod`).
    - Windows : `srcds_win64.exe` et `srcds.exe` remplacent ceux d'origine.
@@ -126,7 +128,7 @@ Les options liées à une variable console ne changent que sa valeur par défaut
 | --- | --- | --- |
 | `perf_report` | `false` | Affiche le détail du temps par frame toutes les 10 secondes (comme `lemni_perf 1`). |
 | `trim_memory` | `true` | Rend la mémoire inutilisée au système toutes les 30 secondes. |
-| `lua_gc_pause` | `150` | Pause du ramasse-miettes Lua en pourcentage (50 à 1000). Plus bas utilise moins de mémoire et plus de CPU. |
+| `lua_gc_pause` | `200` | Pause du ramasse-miettes Lua en pourcentage (50 à 1000). Plus bas utilise moins de mémoire et plus de CPU. |
 | `cpu_cores` | vide | Cœurs CPU réservés à ce serveur. Vide laisse le système décider. Voir [Plusieurs serveurs sur une même machine](#plusieurs-serveurs-sur-une-même-machine). |
 
 ### [security]
@@ -159,7 +161,7 @@ smooth_vehicles = true
 [performance]
 perf_report = false
 trim_memory = true
-lua_gc_pause = 150
+lua_gc_pause = 200
 cpu_cores =
 
 [security]
@@ -200,13 +202,13 @@ Mettez `auto_restart = false`, ou ajoutez `-norestart` aux options de lancement,
 
 ## Modules binaires
 
-Les modules binaires (`lua/bin/gmsv_<nom>_win64.dll` sous Windows, `lua/bin/gmsv_<nom>_linux64.dll` sous Linux) se chargent avec `require` comme sur le serveur d'origine. Lemni SRCDS fournit les fonctions `lua_shared` et `tier0` utilisées par ces modules, sur les deux systèmes. Les modules 32 bits ne peuvent pas se charger dans le serveur 64 bits.
+Les modules binaires (`lua/bin/gmsv_<nom>_win64.dll` sous Windows, `lua/bin/gmsv_<nom>_linux64.dll` sous Linux) se chargent avec `require` comme sur le serveur d'origine. Lemni SRCDS fournit les fonctions `lua_shared` et `tier0` utilisées par ces modules, sur les deux systèmes. Les modules 32 bits ne peuvent pas se charger dans le serveur 64 bits, utilisez donc les versions 64 bits de vos modules (par exemple `gmsv_mysqloo_linux64.dll`, pas `gmsv_mysqloo_linux.dll`).
 
 ## Authentification Steam
 
-Les joueurs sont validés par Steam comme sur le serveur d'origine. Un joueur dont le ticket Steam est refusé, ou qui n'est pas validé dans les 60 secondes alors que Steam est connecté, est déconnecté.
+Les joueurs sont validés par Steam comme sur le serveur d'origine. Un joueur dont le ticket Steam est refusé, ou que Steam signale comme banni, connecté ailleurs ou ne possédant plus le jeu, est déconnecté. Un joueur n'est jamais expulsé simplement parce que Steam tarde à répondre.
 
-Si Steam est injoignable au démarrage, le serveur réessaie toutes les 60 secondes et refuse les joueurs en attendant, pour que personne ne puisse se connecter avec un faux Steam ID. Lancez le serveur avec `-insecure` pour accepter les joueurs sans validation Steam, ou utilisez `sv_lan 1` pour un serveur LAN.
+Les joueurs sont refusés tant que le serveur n'est pas connecté à Steam, pour que personne ne puisse entrer avec un faux Steam ID pendant le démarrage ou quand Steam est en panne. Si Steam ne peut pas être chargé au démarrage, le serveur réessaie toutes les 60 secondes. Lancez le serveur avec `-insecure` pour laisser entrer les joueurs sans connexion Steam fonctionnelle (les tickets restent vérifiés quand Steam est disponible, VAC est désactivé), ou utilisez `sv_lan 1` pour un serveur LAN.
 
 ## Mises à jour automatiques
 
@@ -235,28 +237,55 @@ Le premier cœur de la liste fait tourner le thread principal du jeu, les autres
 
 ## Compiler depuis les sources
 
-Prérequis :
+### Windows
 
-- Une version stable récente de Rust (toolchain MSVC sous Windows).
-- Pour compiler la version Linux depuis Windows : `cargo-zigbuild` et `zig` (le paquet Python `ziglang` fonctionne).
-
-Compiler le serveur :
+1. Installez la [toolchain Rust](https://rustup.rs/) (stable, `x86_64-pc-windows-msvc`) et les Visual Studio Build Tools avec la charge de travail "Développement Desktop en C++".
+2. Ouvrez un terminal dans le dossier du dépôt et compilez :
 
 ```sh
-cargo build --release -p lemni
+cargo build --profile dist -p lemni
 ```
 
-L'exécutable est `target/release/lemni` (`lemni.exe` sous Windows). Renommez-le en `srcds_win64.exe` sous Windows, ou utilisez-le comme `lemni_srcds` avec les scripts de `dist/linux` sous Linux.
+3. Le serveur est `target/dist/lemni.exe`. Copiez-le dans le dossier de votre serveur sous le nom `srcds_win64.exe` (et `srcds.exe` si vous l'utilisez).
 
-Compiler les paquets de release (les zips Windows et Linux, comme publiés sur le CDN) :
+Si la compilation de LuaJIT échoue avec une erreur "commande introuvable" dans PowerShell, videz la variable d'environnement `NoDefaultCurrentDirectoryInExePath` pour ce terminal et relancez.
+
+### Linux
+
+1. Installez les outils de compilation et la toolchain Rust :
 
 ```sh
-python dist/package.py release
+sudo apt install build-essential pkg-config git curl
+curl https://sh.rustup.rs -sSf | sh
 ```
 
-Définissez `LEMNI_SIGNING_KEY` vers un fichier de clé pour signer les paquets (`windows.zip.sig`, `linux.zip.sig`). L'outil de signature se trouve dans `tools/sign` (`lemni-sign keygen`, `lemni-sign sign`).
+2. Compilez dans le dossier du dépôt :
 
-Certains tests et exemples ont besoin des fichiers du jeu Garry's Mod. Ils les lisent dans un dossier `garrysmod` relatif, ou via la variable d'environnement `GMOD_DIR` quand elle est prise en charge.
+```sh
+cargo build --profile dist -p lemni
+```
+
+3. Le serveur est `target/dist/lemni`. Copiez-le dans le dossier de votre serveur sous le nom `lemni_srcds`, avec `dist/linux/srcds_run` et `dist/linux/srcds_run_x64`, et rendez-les exécutables (`chmod +x lemni_srcds srcds_run srcds_run_x64`).
+
+### Compiler la version Linux depuis Windows
+
+Le paquet Linux publié est compilé depuis Windows pour glibc 2.17, il fonctionne donc sur les anciennes comme sur les nouvelles distributions :
+
+1. Installez `zig` (par exemple `pip install ziglang`) et `cargo install cargo-zigbuild`.
+2. Vérifiez qu'un `make` est dans le `PATH` (MSYS2 `C:/msys64/usr/bin` convient).
+3. Compilez :
+
+```sh
+rustup target add x86_64-unknown-linux-gnu
+set LUAJIT_XCFLAGS=-DLUAJIT_UNWIND_EXTERNAL
+cargo zigbuild --profile dist -p lemni --target x86_64-unknown-linux-gnu.2.17
+```
+
+### Paquets de version
+
+`python dist/package.py release` compile les deux systèmes et produit `windows.zip`, `linux.zip` et `version.txt` (il fait la compilation Linux ci-dessus à votre place). Définissez `LEMNI_SIGNING_KEY` vers un fichier de clé pour signer les paquets (`windows.zip.sig`, `linux.zip.sig`). L'outil de signature se trouve dans `tools/sign` (`lemni-sign keygen`, `lemni-sign sign`).
+
+Certains tests et exemples ont besoin des fichiers du jeu Garry's Mod. Ils les lisent depuis un dossier `garrysmod` relatif, ou depuis la variable d'environnement `GMOD_DIR` quand elle est prise en charge.
 
 ## Organisation du projet
 

@@ -28,6 +28,7 @@ pub const CONTENTS_WATER: i32 = 0x20;
 pub const CONTENTS_LADDER: i32 = 0x2000_0000;
 pub const HULL_STAND: [f32; 3] = [16.0, 16.0, 72.0];
 pub const HULL_DUCK: [f32; 3] = [16.0, 16.0, 36.0];
+pub const DEFAULT_HULLS: [[f32; 3]; 4] = [[-16.0, -16.0, 0.0], HULL_STAND, [-16.0, -16.0, 0.0], HULL_DUCK];
 pub const VIEW_STAND: f32 = 64.0;
 pub const VIEW_DUCK: f32 = 28.0;
 const MAX_CLIMB_SPEED: f32 = 200.0;
@@ -130,6 +131,7 @@ pub struct MoveState {
     pub out_moves: [f32; 3],
     pub out_land_velocity: f32,
     pub touched: i32,
+    pub hulls: [[f32; 3]; 4],
 }
 
 impl Default for MoveState {
@@ -162,6 +164,7 @@ impl Default for MoveState {
             out_moves: [0.0; 3],
             out_land_velocity: 0.0,
             touched: -1,
+            hulls: DEFAULT_HULLS,
         }
     }
 }
@@ -276,6 +279,7 @@ pub struct Mover<'a> {
     pub solids: &'a [Solid],
     pub skip: u32,
     pub extra: Option<&'a ExtraTrace>,
+    pub hulls: [[f32; 3]; 4],
 }
 
 pub type ExtraTrace = dyn Fn([f32; 3], [f32; 3], [f32; 3], [f32; 3]) -> Option<(f32, [f32; 3], bool)> + Sync;
@@ -332,7 +336,30 @@ struct Ctx<'c> {
 
 impl<'a> Mover<'a> {
     pub fn new(cm: &'a CollisionModel, s: Settings) -> Self {
-        Self { cm, s, mins: [-16.0, -16.0, 0.0], maxs: HULL_STAND, mask: bsp::MASK_PLAYERSOLID, solids: &[], skip: u32::MAX, extra: None }
+        Self { cm, s, mins: [-16.0, -16.0, 0.0], maxs: HULL_STAND, mask: bsp::MASK_PLAYERSOLID, solids: &[], skip: u32::MAX, extra: None, hulls: DEFAULT_HULLS }
+    }
+
+    pub fn with_hulls(mut self, hulls: [[f32; 3]; 4]) -> Self {
+        self.hulls = hulls;
+        self.mins = hulls[0];
+        self.maxs = hulls[1];
+        self
+    }
+
+    fn hull(&self, ducked: bool) -> Self {
+        let mut m = *self;
+        if ducked {
+            m.mins = self.hulls[2];
+            m.maxs = self.hulls[3];
+        } else {
+            m.mins = self.hulls[0];
+            m.maxs = self.hulls[1];
+        }
+        m
+    }
+
+    fn duck_diff(&self) -> f32 {
+        (self.hulls[1][2] - self.hulls[0][2]) - (self.hulls[3][2] - self.hulls[2][2])
     }
 
     pub fn with_extra(mut self, extra: &'a ExtraTrace) -> Self {
@@ -341,13 +368,13 @@ impl<'a> Mover<'a> {
     }
 
     pub fn stuck_at(&self, origin: [f32; 3], ducked: bool) -> bool {
-        let m = self.with_hull(if ducked { HULL_DUCK } else { HULL_STAND });
+        let m = self.hull(ducked);
         let t = m.trace(origin, origin);
         t.startsolid || t.allsolid
     }
 
     pub fn trace_hull(&self, start: [f32; 3], end: [f32; 3], ducked: bool) -> bsp::TraceResult {
-        let m = self.with_hull(if ducked { HULL_DUCK } else { HULL_STAND });
+        let m = self.hull(ducked);
         m.trace(start, end)
     }
 
@@ -356,8 +383,10 @@ impl<'a> Mover<'a> {
         let len = |v: [f32; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
         let speed = len(st.velocity).max(s.maxvelocity * 1.7321) + len(st.base_velocity);
         let r = speed * frametime.max(0.0) * 2.0 + s.stepsize * 2.0 + 64.0;
-        let lo = [st.origin[0] - 16.0 - r, st.origin[1] - 16.0 - r, st.origin[2] - r];
-        let hi = [st.origin[0] + 16.0 + r, st.origin[1] + 16.0 + r, st.origin[2] + HULL_STAND[2] + r];
+        let h = st.hulls;
+        let ext = h[0][0].abs().max(h[0][1].abs()).max(h[1][0].abs()).max(h[1][1].abs()).max(16.0);
+        let lo = [st.origin[0] - ext - r, st.origin[1] - ext - r, st.origin[2] + h[0][2].min(0.0) - r];
+        let hi = [st.origin[0] + ext + r, st.origin[1] + ext + r, st.origin[2] + h[1][2].max(HULL_STAND[2]) + r];
         for sd in solids {
             if (0..3).all(|k| sd.maxs[k] >= lo[k] && sd.mins[k] <= hi[k]) {
                 out.push(sd.clone());
@@ -371,11 +400,6 @@ impl<'a> Mover<'a> {
         self
     }
 
-    fn with_hull(&self, maxs: [f32; 3]) -> Self {
-        let mut m = *self;
-        m.maxs = maxs;
-        m
-    }
 
     fn trace(&self, start: [f32; 3], end: [f32; 3]) -> bsp::TraceResult {
         self.trace_mask(start, end, self.mask)
@@ -510,9 +534,9 @@ impl<'a> Mover<'a> {
     fn can_unduck(&self, st: &MoveState) -> bool {
         let mut dest = st.origin;
         if !st.on_ground() {
-            dest[2] -= HULL_STAND[2] - HULL_DUCK[2];
+            dest[2] -= self.duck_diff();
         }
-        let t = self.with_hull(HULL_STAND).trace(st.origin, dest);
+        let t = self.hull(false).trace(st.origin, dest);
         !(t.startsolid || t.allsolid || t.fraction != 1.0)
     }
 
@@ -524,9 +548,9 @@ impl<'a> Mover<'a> {
         st.ducking = false;
         st.view_z = st.view_duck;
         if !st.on_ground() {
-            st.origin[2] += HULL_STAND[2] - HULL_DUCK[2];
+            st.origin[2] += self.duck_diff();
         }
-        let m = self.with_hull(HULL_DUCK);
+        let m = self.hull(true);
         let t = m.trace(st.origin, st.origin);
         if t.startsolid {
             let mut test = st.origin;
@@ -542,7 +566,7 @@ impl<'a> Mover<'a> {
 
     fn finish_unduck(&self, st: &mut MoveState) {
         if !st.on_ground() {
-            st.origin[2] -= HULL_STAND[2] - HULL_DUCK[2];
+            st.origin[2] -= self.duck_diff();
         }
         st.flags &= !FL_DUCKING;
         st.ducking = false;
@@ -641,6 +665,14 @@ impl<'a> Mover<'a> {
     }
 
     pub fn run_with(&self, st: &mut MoveState, cmd: &UserCmd, speeds: &PlayerSpeeds, frametime: f32, maxspeed_override: Option<f32>) {
+        if self.hulls != st.hulls {
+            let m = self.with_hulls(st.hulls);
+            return m.run_hulls(st, cmd, speeds, frametime, maxspeed_override);
+        }
+        self.run_hulls(st, cmd, speeds, frametime, maxspeed_override)
+    }
+
+    fn run_hulls(&self, st: &mut MoveState, cmd: &UserCmd, speeds: &PlayerSpeeds, frametime: f32, maxspeed_override: Option<f32>) {
         st.tick_base += 1;
         if st.flags & FL_FROZEN != 0 || st.movetype == MOVETYPE_NONE {
             st.old_buttons = cmd.buttons;
@@ -669,7 +701,7 @@ impl<'a> Mover<'a> {
         let moved = st.game_moved;
         st.game_moved = false;
         if moved && st.movetype == MOVETYPE_WALK {
-            let pre = self.with_hull(if st.ducked() { HULL_DUCK } else { HULL_STAND });
+            let pre = self.hull(st.ducked());
             let mut pctx = Ctx { st: &mut *st, cmd: &c, ft: frametime, maxspeed, fwd, right, up };
             pre.categorize_position(&mut pctx);
         } else if st.movetype == MOVETYPE_WALK && st.velocity[2] > 250.0 {
@@ -687,7 +719,7 @@ impl<'a> Mover<'a> {
         }
         self.duck(st, &c, frametime);
         st.out_moves = [c.forwardmove, c.sidemove, c.upmove];
-        let m = self.with_hull(if st.ducked() { HULL_DUCK } else { HULL_STAND });
+        let m = self.hull(st.ducked());
         let mut ctx = Ctx { st, cmd: &c, ft: frametime, maxspeed, fwd, right, up };
         match ctx.st.movetype {
             MOVETYPE_NOCLIP => m.full_noclip(&mut ctx),

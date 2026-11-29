@@ -11,8 +11,9 @@ local function u(s, i, n)
 	return v
 end
 
-function __lemni_file_object(content, mode, writePath)
+function __lemni_file_object(content, mode, writePath, base)
 	local f = setmetatable({}, FileMeta)
+	rawset(f, "_base", base or 0)
 	rawset(f, "_d", content)
 	rawset(f, "_p", 0)
 	rawset(f, "_m", mode)
@@ -21,7 +22,7 @@ function __lemni_file_object(content, mode, writePath)
 	return f
 end
 
-function FileMeta:Size() return #self._d + #table.concat(self._out) end
+function FileMeta:Size() return (self._base or 0) + #self._d + #table.concat(self._out) end
 function FileMeta:Tell() return self._p end
 function FileMeta:Seek(p) self._p = math.max(0, math.min(p, #self._d)) end
 function FileMeta:Skip(n) self:Seek(self._p + n) return self._p end

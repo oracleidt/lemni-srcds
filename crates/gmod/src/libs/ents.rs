@@ -39,7 +39,10 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     )?;
     e.set("serial", lua.create_function(|lua, idx: u32| Ok(ctx(lua).engine.lock().serial(idx)))?)?;
     e.set("serial_ptr", lua.create_function(|lua, ()| Ok(ctx(lua).engine.lock().serial_table() as f64))?)?;
+    e.set("ents_gen", lua.create_function(|lua, ()| Ok(ctx(lua).engine.lock().ents_gen() as f64))?)?;
+    e.set("ents_gen_ptr", lua.create_function(|lua, ()| Ok(ctx(lua).engine.lock().ents_gen_ptr() as f64))?)?;
     e.set("hot_ptr", lua.create_function(|lua, ()| Ok(ctx(lua).engine.lock().hot_table() as f64))?)?;
+    e.set("pos_ptr", lua.create_function(|lua, ()| Ok(ctx(lua).engine.lock().pos_table() as f64))?)?;
     e.set("hotf_ptr", lua.create_function(|lua, ()| Ok(ctx(lua).engine.lock().hotf_table() as f64))?)?;
     e.set(
         "list",
@@ -93,10 +96,11 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     )?;
     e.set(
         "setint",
-        lua.create_function(|lua, (idx, key, v): (u32, mlua::String, i64)| {
+        lua.create_function(|lua, (idx, key, v): (u32, mlua::String, f64)| {
             let c = ctx(lua);
             let k = key.to_str()?;
             pstat("setint", &k);
+            let v = if v.is_finite() && v.abs() < 9.2e18 { v.trunc() as i64 } else { i32::MIN as i64 };
             let r = c.engine.lock().set(idx, &k, EVal::Int(v));
             Ok(r)
         })?,
@@ -334,6 +338,78 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             Ok(t)
         })?,
     )?;
+    e.set("tracebuf_ptr", lua.create_function(|_, ()| Ok(TRACE_BUF.as_ptr() as usize as f64))?)?;
+    e.set(
+        "trace_n",
+        lua.create_function(|lua, a: (f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, i32, Value, Option<i32>)| {
+            let c = ctx(lua);
+            let flags = a.14.unwrap_or(0);
+            let q = crate::engine::TraceQuery {
+                start: [a.0, a.1, a.2],
+                end: [a.3, a.4, a.5],
+                mins: [a.6, a.7, a.8],
+                maxs: [a.9, a.10, a.11],
+                mask: a.12,
+                filter: match a.13 {
+                    Value::Integer(i) if i >= 0 => vec![i as u32],
+                    Value::Number(n) if n >= 0.0 => vec![n as u32],
+                    Value::Table(f) => f.sequence_values::<f64>().flatten().map(|x| x as u32).collect(),
+                    _ => Vec::new(),
+                },
+                ignore_world: flags & 1 != 0,
+                world_only: flags & 2 != 0,
+            };
+            let h = c.engine.lock().trace(&q);
+            let bits = (h.startsolid as i32) | ((h.allsolid as i32) << 1) | ((h.hitbox_tested as i32) << 2);
+            let pbhb = h.physics_bone.max(0) as f64 * 65536.0 + h.hitbox.max(0) as f64;
+            Ok((h.fraction as f64, h.endpos[0] as f64, h.endpos[1] as f64, h.endpos[2] as f64, h.normal[0] as f64, h.normal[1] as f64, h.normal[2] as f64, h.entity, bits, h.contents, h.surface_flags, h.texture, h.hitgroup, h.surface_props, h.game_material, pbhb))
+        })?,
+    )?;
+    e.set(
+        "trace_fast",
+        lua.create_function(|lua, (mask, filter, flags): (i32, Value, Option<i32>)| {
+            use std::sync::atomic::Ordering::Relaxed;
+            let c = ctx(lua);
+            let n = |i: usize| -> f32 { f64::from_bits(TRACE_BUF[i].load(Relaxed)) as f32 };
+            let q = crate::engine::TraceQuery {
+                start: [n(0), n(1), n(2)],
+                end: [n(3), n(4), n(5)],
+                mins: [n(6), n(7), n(8)],
+                maxs: [n(9), n(10), n(11)],
+                mask,
+                filter: match filter {
+                    Value::Integer(i) if i >= 0 => vec![i as u32],
+                    Value::Number(n) if n >= 0.0 => vec![n as u32],
+                    Value::Table(f) => f.sequence_values::<f64>().flatten().map(|x| x as u32).collect(),
+                    _ => Vec::new(),
+                },
+                ignore_world: flags.unwrap_or(0) & 1 != 0,
+                world_only: flags.unwrap_or(0) & 2 != 0,
+            };
+            let h = c.engine.lock().trace(&q);
+            let put = |i: usize, v: f64| TRACE_BUF[i].store(v.to_bits(), Relaxed);
+            let b = |x: bool| if x { 1.0 } else { 0.0 };
+            put(20, h.fraction as f64);
+            put(21, h.endpos[0] as f64);
+            put(22, h.endpos[1] as f64);
+            put(23, h.endpos[2] as f64);
+            put(24, h.normal[0] as f64);
+            put(25, h.normal[1] as f64);
+            put(26, h.normal[2] as f64);
+            put(27, h.entity as f64);
+            put(28, b(h.startsolid));
+            put(29, b(h.allsolid));
+            put(30, h.contents as f64);
+            put(31, h.surface_flags as f64);
+            put(33, h.hitgroup as f64);
+            put(34, h.surface_props as f64);
+            put(35, h.game_material as f64);
+            put(36, h.physics_bone as f64);
+            put(37, h.hitbox as f64);
+            put(38, b(h.hitbox_tested));
+            Ok(h.texture)
+        })?,
+    )?;
     e.set(
         "remove",
         lua.create_function(|lua, idx: u32| {
@@ -449,7 +525,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 if crate::STOCK_CC_BLOCKED.contains(&first.as_str()) {
                     c.shared.lock().errors += 1;
                     let st = crate::lua_stack(lua, 2);
-                    c.print(&format!("\n{} ConCommand is blocked! ({})\n{}\n", crate::error_tag(&st), first, st));
+                    c.print_error(&format!("\n{} ConCommand is blocked! ({})\n{}\n", crate::error_tag(&st), first, st));
                     return Ok(());
                 }
             }
@@ -583,7 +659,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
 
 fn pstat(kind: &str, key: &str) {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var_os("LEMNI_PROPSTAT").is_some()) {
+    if !*ON.get_or_init(|| crate::env_flag("LEMNI_PROPSTAT")) {
         return;
     }
     static M: std::sync::Mutex<Option<(std::collections::HashMap<String, u64>, std::time::Instant)>> = std::sync::Mutex::new(None);
@@ -599,3 +675,5 @@ fn pstat(kind: &str, key: &str) {
         *t = std::time::Instant::now();
     }
 }
+
+pub static TRACE_BUF: [std::sync::atomic::AtomicU64; 40] = [const { std::sync::atomic::AtomicU64::new(0) }; 40];

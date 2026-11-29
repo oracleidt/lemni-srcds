@@ -12,6 +12,10 @@ struct Tri {
 pub struct DispCollision {
     tris: Vec<Tri>,
     cells: Vec<Vec<u32>>,
+    czlo: Vec<f32>,
+    czhi: Vec<f32>,
+    colzlo: Vec<f32>,
+    colzhi: Vec<f32>,
     gx0: i32,
     gy0: i32,
     gw: i32,
@@ -124,7 +128,25 @@ impl DispCollision {
                 }
             }
         }
-        Some(Self { tris, cells, gx0, gy0, gw, gh, lo, hi })
+        let mut czlo = vec![f32::MAX; cells.len()];
+        let mut czhi = vec![f32::MIN; cells.len()];
+        for (ci, c) in cells.iter().enumerate() {
+            for &i in c {
+                let t = &tris[i as usize];
+                czlo[ci] = czlo[ci].min(t.lo[2]);
+                czhi[ci] = czhi[ci].max(t.hi[2]);
+            }
+        }
+        let mut colzlo = vec![f32::MAX; gw as usize];
+        let mut colzhi = vec![f32::MIN; gw as usize];
+        for x in 0..gw as usize {
+            for y in 0..gh as usize {
+                let ci = x * gh as usize + y;
+                colzlo[x] = colzlo[x].min(czlo[ci]);
+                colzhi[x] = colzhi[x].max(czhi[ci]);
+            }
+        }
+        Some(Self { tris, cells, czlo, czhi, colzlo, colzhi, gx0, gy0, gw, gh, lo, hi })
     }
 
     fn candidates(&self, start: [f32; 3], end: [f32; 3], plo: [f32; 2], phi: [f32; 2], lo: [f32; 3], hi: [f32; 3], out: &mut Vec<u32>, stamp: &mut Vec<u32>, gen: u32) {
@@ -154,10 +176,14 @@ impl DispCollision {
             let yb = start[1] + dy * tb;
             let ylo = (ya.min(yb) + plo[1]).max(lo[1]);
             let yhi = (ya.max(yb) + phi[1]).min(hi[1]);
-            let y0 = ((ylo / CELL).floor() as i32 - 1).max(self.gy0);
-            let y1 = ((yhi / CELL).floor() as i32 + 1).min(gy1);
+            let y0 = ((ylo / CELL).floor() as i32).max(self.gy0);
+            let y1 = ((yhi / CELL).floor() as i32).min(gy1);
             for y in y0..=y1 {
-                for &i in &self.cells[((x - self.gx0) * self.gh + (y - self.gy0)) as usize] {
+                let ci = ((x - self.gx0) * self.gh + (y - self.gy0)) as usize;
+                if self.czhi[ci] < lo[2] || self.czlo[ci] > hi[2] {
+                    continue;
+                }
+                for &i in &self.cells[ci] {
                     let s = &mut stamp[i as usize];
                     if *s != gen {
                         *s = gen;
@@ -327,10 +353,22 @@ impl DispCollision {
             let yb = start[1] + dy * tb;
             let ylo = (ya.min(yb) + plo[1]).max(blo[1]);
             let yhi = (ya.max(yb) + phi[1]).min(bhi[1]);
-            let y0 = ((ylo / CELL).floor() as i32 - 1).max(self.gy0);
-            let y1 = ((yhi / CELL).floor() as i32 + 1).min(gy1);
+            let y0 = ((ylo / CELL).floor() as i32).max(self.gy0);
+            let y1 = ((yhi / CELL).floor() as i32).min(gy1);
+            let za = start[2] + (end[2] - start[2]) * ta;
+            let zb = start[2] + (end[2] - start[2]) * tb;
+            let zmin = za.min(zb) + mins[2] - 1.0;
+            let zmax = za.max(zb) + maxs[2] + 1.0;
+            let col = (x - self.gx0) as usize;
+            if self.colzhi[col] < zmin || self.colzlo[col] > zmax {
+                continue;
+            }
             for y in y0..=y1 {
-                for &i in &self.cells[((x - self.gx0) * self.gh + (y - self.gy0)) as usize] {
+                let ci = ((x - self.gx0) * self.gh + (y - self.gy0)) as usize;
+                if self.czhi[ci] < zmin || self.czlo[ci] > zmax {
+                    continue;
+                }
+                for &i in &self.cells[ci] {
                     let t = &self.tris[i as usize];
                     let mut skip = false;
                     for k in 0..3 {

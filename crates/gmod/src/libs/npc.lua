@@ -2006,7 +2006,6 @@ local function npc_die(st, dmg)
 	local attacker = dmg and dmg:GetAttacker() or NULL
 	local inflictor = dmg and dmg:GetInflictor() or NULL
 	voice(st, "die")
-	if st.scripted then call_ent(e, "OnDeath", attacker, inflictor) end
 	__lemni_hrun("OnNPCKilled", e, attacker, inflictor)
 	for _, o in pairs(SCRIPTED) do
 		if o ~= e and o:IsNextBot() and valid(o) then call_ent(o, "OnOtherKilled", e, dmg) end

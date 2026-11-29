@@ -95,17 +95,25 @@ impl Ctx {
         out(s);
     }
 
+    pub fn print_color(&self, rgb: (u8, u8, u8), s: &str) {
+        self.print(&colored(rgb, s));
+    }
+
+    pub fn print_error(&self, s: &str) {
+        self.print_color(ERROR_COLOR, s);
+    }
+
     pub fn report_error(&self, err: &mlua::Error) {
         let msg = format_error(err);
         self.shared.lock().errors += 1;
-        self.print(&format!("\n{} {msg}\n", error_tag(&msg)));
+        self.print_error(&format!("\n{} {msg}\n", error_tag(&msg)));
     }
 
     pub fn report_error_caller(&self, lua: &Lua, err: &mlua::Error) {
         if let mlua::Error::SyntaxError { message, .. } = err {
             self.shared.lock().errors += 1;
             let st = lua_stack(lua, 1);
-            self.print(&format!("\n{} {}\n{st}", error_tag(&st), message.trim_end()));
+            self.print_error(&format!("\n{} {}\n{st}", error_tag(&st), message.trim_end()));
             return;
         }
         self.report_error(err);
@@ -177,7 +185,7 @@ impl Ctx {
         }
         let at = lua.inspect_stack(1).map(|d| format!("{} (line {})", d.source().source.as_deref().unwrap_or("?"), d.curr_line())).unwrap_or_default();
         let st = lua_stack(lua, 1);
-        self.print(&format!("\n{} Couldn't include file '{shown}' - File not found or is empty ({at})\n{st}", error_tag(&st)));
+        self.print_error(&format!("\n{} Couldn't include file '{shown}' - File not found or is empty ({at})\n{st}", error_tag(&st)));
     }
 
     pub fn include(&self, lua: &Lua, path: &str) -> mlua::Result<MultiValue> {
@@ -185,7 +193,7 @@ impl Ctx {
             self.print_include_missing(lua, path);
             return Ok(MultiValue::new());
         };
-        if std::env::var_os("LEMNI_TRACE_INCLUDE").is_some() {
+        if crate::env_flag("LEMNI_TRACE_INCLUDE") {
             eprintln!("include {full}");
         }
         let f = match self.compile(lua, &full, &data) {
@@ -225,7 +233,7 @@ impl Ctx {
             Some(tb) => gmod_stack(&tb),
             None => lua_stack(lua, 1),
         };
-        self.print(&format!("\n{} {}\n{}\n", error_tag(&st), msg, st));
+        self.print_error(&format!("\n{} {}\n{}\n", error_tag(&st), msg, st));
     }
 
     pub fn add_cs_lua_file(&self, path: Option<String>) -> Result<(), String> {
@@ -286,6 +294,19 @@ impl Ctx {
         *o += 1;
         *o
     }
+}
+
+pub static CLOCK: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+
+pub fn set_curtime(v: f64) {
+    CLOCK[0].store(v.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+fn set_clock(curtime: f64, frametime: f64, ticks: u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    CLOCK[0].store(curtime.to_bits(), Relaxed);
+    CLOCK[1].store(frametime.to_bits(), Relaxed);
+    CLOCK[2].store((ticks as f64).to_bits(), Relaxed);
 }
 
 pub struct Runtime {
@@ -371,8 +392,8 @@ impl Runtime {
         libs::sql::install(self)?;
         libs::net::install(self, self.net.clone())?;
         let ffi: Value = lua.load("return require('ffi')").eval()?;
-        crate::iload(&lua, include_str!("prelude.lua"), "=lemni_prelude").call::<()>(ffi)?;
-        let pause: i32 = std::env::var("LEMNI_GCPAUSE").ok().and_then(|v| v.parse().ok()).unwrap_or(150);
+        crate::iload(&lua, include_str!("prelude.lua"), "=lemni_prelude").call::<()>((ffi, CLOCK.as_ptr() as usize as f64))?;
+        let pause: i32 = std::env::var("LEMNI_GCPAUSE").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
         if pause != 200 {
             lua.load(format!("collectgarbage('setpause', {pause})")).exec()?;
         }
@@ -385,17 +406,17 @@ impl Runtime {
         crate::iload(&lua, include_str!("libs/lib_api.lua"), "=lemni_lib_api").exec()?;
         stubs::install(self, &metas)?;
         crate::iload(&lua, include_str!("libs/argcheck.lua"), "=lemni_argcheck").exec()?;
-        if std::env::var_os("LEMNI_NO_METHCHECK").is_none() {
+        if !crate::env_flag("LEMNI_NO_METHCHECK") {
             crate::iload(&lua, include_str!("libs/methcheck.lua"), "=lemni_methcheck").exec()?;
             crate::iload(&lua, include_str!("libs/methcheck_ent.lua"), "=lemni_methcheck_ent").exec()?;
         }
         let extra: String = std::env::var("LEMNI_JITOPT").unwrap_or_default().split_whitespace().map(|o| format!(", \"{o}\"")).collect();
-        crate::iload(&lua, &format!("local o = package.loaded[\"jit.opt\"] or (jit and jit.opt) if o and o.start then o.start(\"maxmcode=32768\", \"maxtrace=10000\", \"maxrecord=40000\", \"maxirconst=2000\", \"sizemcode=256\", \"maxside=500\", \"maxsnap=1000\", \"loopunroll=60\"{extra}) end"), "=lemni_jitopt").exec()?;
-        if std::env::var_os("LEMNI_DEVPROF").is_some() {
+        crate::iload(&lua, &format!("local o = package.loaded[\"jit.opt\"] or (jit and jit.opt) if o and o.start then o.start(\"maxmcode=16384\", \"maxtrace=4000\", \"maxrecord=8000\", \"maxirconst=2000\", \"sizemcode=256\", \"maxside=500\", \"maxsnap=1000\", \"loopunroll=15\"{extra}) end"), "=lemni_jitopt").exec()?;
+        if crate::env_flag("LEMNI_DEVPROF") {
             crate::iload(&lua, "__lemni_dbg_setupvalue = debug.setupvalue __lemni_dbg_jitattach = jit.attach __lemni_dbg_jitutil = jit.util", "=lemni_devprof").exec()?;
         }
         crate::iload(&lua, include_str!("libs/apiparity.lua"), "=lemni_apiparity").exec()?;
-        crate::iload(&lua, "package.loaded.ffi = nil; ffi = nil; package.preload.ffi = nil", "=lemni_ffi").exec()?;
+        crate::iload(&lua, "package.loaded.ffi = nil; ffi = nil; package.preload.ffi = nil; if __lemni_cvar_bind then __lemni_cvar_bind(__lemni_u32ptr) end __lemni_cvar_bind = nil; __lemni_u32ptr = nil; __lemni_f32ptr = nil; __lemni_i32ptr = nil; __lemni_f64ptr = nil; __lemni_f64buf = nil", "=lemni_ffi").exec()?;
         Ok(())
     }
 
@@ -533,6 +554,7 @@ impl Runtime {
             sh.curtime = curtime;
             sh.frametime = frametime;
             sh.tick_count += 1;
+            set_clock(curtime, frametime, sh.tick_count);
         }
         libs::http::pump(self);
     }
@@ -769,6 +791,14 @@ fn error_text(e: &mlua::Error) -> String {
     }
 }
 
+pub const ERROR_COLOR: (u8, u8, u8) = (136, 221, 255);
+pub const COLOR_START: char = '\u{2}';
+pub const COLOR_END: char = '\u{3}';
+
+pub fn colored(rgb: (u8, u8, u8), s: &str) -> String {
+    format!("{COLOR_START}{:02x}{:02x}{:02x}{s}{COLOR_END}", rgb.0, rgb.1, rgb.2)
+}
+
 pub fn error_tag(stack: &str) -> String {
     for line in stack.lines() {
         if let Some(i) = line.find(" - addons/") {
@@ -915,5 +945,15 @@ pub fn lua_tostring(lua: &Lua, v: &Value) -> String {
                 None => format!("{v:?}"),
             }
         }
+    }
+}
+
+pub fn env_flag(name: &str) -> bool {
+    match std::env::var(name) {
+        Ok(v) => {
+            let v = v.trim().to_ascii_lowercase();
+            !(v.is_empty() || v == "0" || v == "false" || v == "no" || v == "off")
+        }
+        Err(_) => false,
     }
 }

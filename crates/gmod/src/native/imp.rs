@@ -25,7 +25,7 @@ unsafe impl Send for Native {}
 
 impl Drop for Native {
     fn drop(&mut self) {
-        if std::env::var_os("LEMNI_NATIVE_KEEP_LOADED").is_none() {
+        if !crate::env_flag("LEMNI_NATIVE_KEEP_LOADED") {
             for h in self.handles.drain(..).rev() {
                 sys::free_library(h);
             }

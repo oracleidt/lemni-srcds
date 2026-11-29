@@ -23,6 +23,10 @@ pub struct ClassIdx {
     solid_type: Option<usize>,
     solid_flags: Option<usize>,
     ragdoll: bool,
+    life_state: Option<usize>,
+    movetype: Option<usize>,
+    collision_group: Option<usize>,
+    npc: bool,
 }
 
 fn bounds_index(g: &Game) -> &'static Vec<ClassIdx> {
@@ -40,9 +44,28 @@ fn bounds_index(g: &Game) -> &'static Vec<ClassIdx> {
                 solid_type: c.index.get("m_nSolidType").copied(),
                 solid_flags: c.index.get("m_usSolidFlags").copied(),
                 ragdoll: c.name.contains("Ragdoll"),
+                life_state: c.index.get("m_lifeState").copied(),
+                movetype: c.index.get("movetype").copied(),
+                collision_group: c.index.get("m_CollisionGroup").copied(),
+                npc: is_npc_class(&c.name),
             })
             .collect()
     })
+}
+
+fn fi(e: &world::Ent, p: Option<usize>) -> i32 {
+    match p.and_then(|p| e.values.get(p)) {
+        Some(Value::Int(v)) => *v,
+        Some(Value::Float(v)) => *v as i32,
+        _ => 0,
+    }
+}
+
+fn fv(e: &world::Ent, p: Option<usize>) -> [f32; 3] {
+    match p.and_then(|p| e.values.get(p)) {
+        Some(Value::Vector(v)) => *v,
+        _ => [0.0; 3],
+    }
 }
 
 fn geti(g: &Game, idx: usize, n: &str) -> i32 {
@@ -251,6 +274,12 @@ fn trace_candidates(g: &Game, bidx: &[ClassIdx]) -> std::sync::Arc<Vec<(u32, u32
             continue;
         }
         let mut pre = (u32::MAX, -1.0f32);
+        if idx > nplayers && bidx.get(e.class).is_some_and(|ci| ci.solid_type.is_none() || ci.origin.is_none()) {
+            continue;
+        }
+        if idx > nplayers && bidx.get(e.class).is_some_and(|ci| fi(e, ci.collision_group) == COLLISION_GROUP_VEHICLE_CLIP) {
+            continue;
+        }
         if idx > nplayers {
             if let Some(ci) = bidx.get(e.class) {
                 if let (Some(po), Some(pmn), Some(pmx)) = (ci.origin, ci.mins, ci.maxs) {
@@ -277,24 +306,177 @@ fn trace_candidates(g: &Game, bidx: &[ClassIdx]) -> std::sync::Arc<Vec<(u32, u32
                 }
             }
         }
-        out.push((idx as u32, pre.0, pre.1));
+        let brush_slot = if idx > nplayers {
+            g.world
+                .model_index(idx)
+                .filter(|mi| *mi > 0)
+                .and_then(|mi| g.tables.tables.get(TABLE_MODELPRECACHE).and_then(|t| t.get(mi as usize)).and_then(|e| e.string.strip_prefix('*').and_then(|n| n.parse::<u32>().ok())))
+                .map(|n| n + 1)
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let _ = pre.0;
+        out.push((idx as u32, brush_slot, pre.1));
     }
     let a = std::sync::Arc::new(out);
     *c = (g.world.trace_gen, hi, nplayers, a.clone());
     a
 }
 
-pub static TSTAT: [std::sync::atomic::AtomicU64; 4] = [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)];
 
-pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
-    let t0 = std::time::Instant::now();
-    let r = trace_inner(g, q);
-    TSTAT[3].fetch_add(t0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
-    r
+const PLAYER_REJECT_RADIUS: f32 = 400.0;
+
+const GRID_CELL: f32 = 256.0;
+const GRID_MARGIN: f32 = 48.0;
+const GRID_LARGE: f32 = 4096.0;
+const COLLISION_GROUP_VEHICLE_CLIP: i32 = 12;
+const GRID_MAX_AXIS: f32 = 512.0;
+
+pub struct TraceGrid {
+    minx: f32,
+    miny: f32,
+    cell: f32,
+    nx: i32,
+    ny: i32,
+    cells: Vec<Vec<(u32, u32, f32)>>,
+    large: Vec<(u32, u32, f32)>,
 }
 
-fn trace_inner(g: &Game, q: &TraceQuery) -> TraceHit {
-    let t0 = std::time::Instant::now();
+impl TraceGrid {
+    fn build(g: &Game, cands: &[(u32, u32, f32)]) -> TraceGrid {
+        let pos = &g.world.pos;
+        let mut large = Vec::new();
+        let mut items: Vec<((u32, u32, f32), [f32; 4])> = Vec::new();
+        let (mut lox, mut loy, mut hix, mut hiy) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        let brush_r = |idx: usize| -> Option<f32> {
+            let mi = g.world.model_index(idx)?;
+            if mi <= 0 {
+                return None;
+            }
+            let name = g.tables.tables.get(TABLE_MODELPRECACHE).and_then(|t| t.get(mi as usize)).map(|e| e.string.clone())?;
+            let n: usize = name.strip_prefix('*')?.parse().ok()?;
+            let m = g.collision.as_ref()?.models.get(n)?;
+            let mut r = 0.0f32;
+            for k in 0..3 {
+                r = r.max(m.mins[k].abs()).max(m.maxs[k].abs());
+            }
+            Some(r * 1.7321 + 8.0)
+        };
+        for &c0 in cands.iter().filter(|c| c.0 as usize > g.world.np_split) {
+            let idx = c0.0 as usize;
+            let c = if c0.2 < 0.0 { brush_r(idx).map(|r| (c0.0, c0.1, r)).unwrap_or(c0) } else { c0 };
+            let o = match pos.get(idx) {
+                Some(o) if c.2 >= 0.0 && c.2 < GRID_LARGE && o.iter().all(|v| v.is_finite()) => *o,
+                _ => {
+                    large.push(c);
+                    continue;
+                }
+            };
+            let r = c.2 + GRID_MARGIN;
+            let b = [o[0] - r, o[1] - r, o[0] + r, o[1] + r];
+            lox = lox.min(b[0]);
+            loy = loy.min(b[1]);
+            hix = hix.max(b[2]);
+            hiy = hiy.max(b[3]);
+            items.push((c, b));
+        }
+        if items.is_empty() {
+            return TraceGrid { minx: 0.0, miny: 0.0, cell: GRID_CELL, nx: 0, ny: 0, cells: Vec::new(), large };
+        }
+        let mut cell = GRID_CELL;
+        while ((hix - lox) / cell).max((hiy - loy) / cell) > GRID_MAX_AXIS {
+            cell *= 2.0;
+        }
+        let nx = ((hix - lox) / cell).floor() as i32 + 1;
+        let ny = ((hiy - loy) / cell).floor() as i32 + 1;
+        let mut cells: Vec<Vec<(u32, u32, f32)>> = vec![Vec::new(); (nx * ny) as usize];
+        for (c, b) in items {
+            let x0 = ((b[0] - lox) / cell).floor() as i32;
+            let y0 = ((b[1] - loy) / cell).floor() as i32;
+            let x1 = (((b[2] - lox) / cell).floor() as i32).min(nx - 1);
+            let y1 = (((b[3] - loy) / cell).floor() as i32).min(ny - 1);
+            for y in y0.max(0)..=y1 {
+                for x in x0.max(0)..=x1 {
+                    cells[(y * nx + x) as usize].push(c);
+                }
+            }
+        }
+        TraceGrid { minx: lox, miny: loy, cell, nx, ny, cells, large }
+    }
+
+    fn collect(&self, a: [f32; 3], b: [f32; 3], out: &mut Vec<(u32, u32, f32)>, seen: &mut Vec<u32>, stamp: u32) {
+        let mut push = |c: (u32, u32, f32), out: &mut Vec<(u32, u32, f32)>| {
+            let i = c.0 as usize;
+            if i < seen.len() && seen[i] != stamp {
+                seen[i] = stamp;
+                out.push(c);
+            }
+        };
+        for &c in &self.large {
+            push(c, out);
+        }
+        if self.nx == 0 {
+            return;
+        }
+        let fx = (a[0] - self.minx) / self.cell;
+        let fy = (a[1] - self.miny) / self.cell;
+        let tx = (b[0] - self.minx) / self.cell;
+        let ty = (b[1] - self.miny) / self.cell;
+        let mut cx = fx.floor() as i32;
+        let mut cy = fy.floor() as i32;
+        let ex = tx.floor() as i32;
+        let ey = ty.floor() as i32;
+        let dx = tx - fx;
+        let dy = ty - fy;
+        let sx = if dx > 0.0 { 1 } else if dx < 0.0 { -1 } else { 0 };
+        let sy = if dy > 0.0 { 1 } else if dy < 0.0 { -1 } else { 0 };
+        let tdx = if sx != 0 { (1.0 / dx).abs() } else { f32::INFINITY };
+        let tdy = if sy != 0 { (1.0 / dy).abs() } else { f32::INFINITY };
+        let mut tmx = if sx > 0 { ((cx as f32 + 1.0) - fx) * tdx } else if sx < 0 { (fx - cx as f32) * tdx } else { f32::INFINITY };
+        let mut tmy = if sy > 0 { ((cy as f32 + 1.0) - fy) * tdy } else if sy < 0 { (fy - cy as f32) * tdy } else { f32::INFINITY };
+        let steps = (ex - cx).abs() + (ey - cy).abs() + 2;
+        for _ in 0..steps.min(4096) {
+            if cx >= 0 && cy >= 0 && cx < self.nx && cy < self.ny {
+                for &c in &self.cells[(cy * self.nx + cx) as usize] {
+                    push(c, out);
+                }
+            }
+            if cx == ex && cy == ey {
+                break;
+            }
+            if (cx < 0 && sx <= 0) || (cx >= self.nx && sx >= 0) || (cy < 0 && sy <= 0) || (cy >= self.ny && sy >= 0) {
+                break;
+            }
+            if tmx < tmy {
+                cx += sx;
+                tmx += tdx;
+            } else {
+                cy += sy;
+                tmy += tdy;
+            }
+        }
+    }
+}
+
+thread_local! {
+    static WORK: std::cell::RefCell<(Vec<(u32, u32, f32)>, Vec<u32>, u32)> = std::cell::RefCell::new((Vec::new(), Vec::new(), 0));
+}
+
+fn trace_grid(g: &Game, cands: &std::sync::Arc<Vec<(u32, u32, f32)>>) -> std::sync::Arc<TraceGrid> {
+    let hi = g.world.edict_high.max(g.players.len() + 1).min(g.world.high_water);
+    let mut c = g.tgrid.lock();
+    if c.0 == g.world.np_gen && c.1 == hi {
+        if let Some(gr) = &c.2 {
+            return gr.clone();
+        }
+    }
+    let gr = std::sync::Arc::new(TraceGrid::build(g, cands));
+    *c = (g.world.np_gen, hi, Some(gr.clone()));
+    gr
+}
+
+pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
     let mut best = TraceHit { fraction: 1.0, endpos: q.end, entity: -1, ..Default::default() };
     if !q.ignore_world {
         if let Some(cm) = &g.collision {
@@ -314,8 +496,6 @@ fn trace_inner(g: &Game, q: &TraceQuery) -> TraceHit {
             }
         }
     }
-    TSTAT[0].fetch_add(t0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
-    let t0 = std::time::Instant::now();
     if !q.ignore_world {
         if let Some(d) = g.dispcol.as_ref() {
             if let Some(h) = d.trace_max(q.start, q.end, q.mins, q.maxs, if best.startsolid { 1.0 } else { best.fraction }) {
@@ -336,7 +516,6 @@ fn trace_inner(g: &Game, q: &TraceQuery) -> TraceHit {
             }
         }
     }
-    TSTAT[1].fetch_add(t0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
     if !q.world_only && best.fraction > 0.0 {
         let nplayers = g.players.len();
         let bidx = bounds_index(g);
@@ -351,9 +530,56 @@ fn trace_inner(g: &Game, q: &TraceQuery) -> TraceHit {
         }
         let cands = trace_candidates(g, bidx);
         let pos = &g.world.pos;
-        for &(cidx, coi, cr) in cands.iter() {
+        let ext = q.mins[0].abs().max(q.mins[1].abs()).max(q.maxs[0].abs()).max(q.maxs[1].abs());
+        let use_grid = ext + 4.0 <= GRID_MARGIN;
+        let work_list: Vec<(u32, u32, f32)> = if use_grid {
+            let split = cands.partition_point(|c| c.0 as usize <= g.world.np_split);
+            let grid = trace_grid(g, &cands);
+            let seg_end = [q.start[0] + (q.end[0] - q.start[0]) * reach, q.start[1] + (q.end[1] - q.start[1]) * reach, q.start[2] + (q.end[2] - q.start[2]) * reach];
+            WORK.with(|w| {
+                let mut w = w.borrow_mut();
+                let (ref mut buf, ref mut seen, ref mut stamp) = *w;
+                buf.clear();
+                if seen.len() < g.world.ents.len() {
+                    seen.resize(g.world.ents.len(), 0);
+                }
+                *stamp = stamp.wrapping_add(1);
+                if *stamp == 0 {
+                    seen.iter_mut().for_each(|v| *v = 0);
+                    *stamp = 1;
+                }
+                buf.extend_from_slice(&cands[..split]);
+                grid.collect(q.start, seg_end, buf, seen, *stamp);
+                std::mem::take(buf)
+            })
+        } else {
+            Vec::new()
+        };
+        let list: &[(u32, u32, f32)] = if use_grid { &work_list } else { &cands[..] };
+        for &(cidx, coi, cr) in list.iter() {
             let idx = cidx as usize;
+            if q.filter.contains(&(idx as u32)) {
+                continue;
+            }
             let Some(e) = g.world.ents[idx].as_ref() else { continue };
+            if idx <= nplayers && g.world.pos_flags_of(idx) & 3 == 1 {
+                if let Some(o) = pos.get(idx) {
+                    let r = match g.players.get(idx - 1).and_then(|p| p.as_ref()) {
+                        Some(p) => {
+                            let h = p.mv.hulls;
+                            let mut m = 0.0f32;
+                            for k in 0..3 {
+                                m = m.max(h[0][k].abs()).max(h[1][k].abs()).max(h[2][k].abs()).max(h[3][k].abs());
+                            }
+                            m * 1.7321 + 8.0
+                        }
+                        None => PLAYER_REJECT_RADIUS,
+                    };
+                    if o[0] + r < tlo[0] || o[0] - r > thi[0] || o[1] + r < tlo[1] || o[1] - r > thi[1] || o[2] + r < tlo[2] || o[2] - r > thi[2] {
+                        continue;
+                    }
+                }
+            }
             if cr >= 0.0 {
                 let _ = coi;
                 if let Some(o) = pos.get(idx) {
@@ -411,46 +637,43 @@ fn trace_inner(g: &Game, q: &TraceQuery) -> TraceHit {
             if q.filter.contains(&(idx as u32)) {
                 continue;
             }
+            let cix = &bidx[e.class];
             let is_player = idx <= nplayers;
             if is_player {
-                if g.players[idx - 1].is_none() || geti(g, idx, "m_lifeState") != 0 {
+                if g.players[idx - 1].is_none() || fi(e, cix.life_state) != 0 {
                     continue;
                 }
-                if matches!(geti(g, idx, "movetype"), 8 | 10) && crate::vehicle::parent_of(&g.world, idx).is_none() {
+                if matches!(fi(e, cix.movetype), 8 | 10) && crate::vehicle::parent_of(&g.world, idx).is_none() {
                     continue;
                 }
             } else {
-                let mp = geti(g, idx, "moveparent");
+                let mp = fi(e, cix.moveparent);
                 if mp != 0 && (mp as i64 & EHANDLE_INVALID) != EHANDLE_INVALID {
                     continue;
                 }
-                if geti(g, idx, "m_nSolidType") == 0 {
+                if fi(e, cix.solid_type) == 0 {
                     continue;
                 }
-                let sf = geti(g, idx, "m_usSolidFlags");
+                let sf = fi(e, cix.solid_flags);
                 if sf & (FSOLID_NOT_SOLID | FSOLID_TRIGGER) != 0 {
                     continue;
                 }
             }
-            let npc = !is_player && is_npc_class(&g.world.reg.classes[e.class].name);
-            let contents = if is_player || npc { CONTENTS_MONSTER } else if geti(g, idx, "m_CollisionGroup") == 1 { CONTENTS_DEBRIS | CONTENTS_SOLID } else { CONTENTS_SOLID };
+            let npc = !is_player && cix.npc;
+            let contents = if is_player || npc { CONTENTS_MONSTER } else if fi(e, cix.collision_group) == 1 { CONTENTS_DEBRIS | CONTENTS_SOLID } else { CONTENTS_SOLID };
             if q.mask & contents == 0 {
                 continue;
             }
-            let origin = if is_player { crate::vehicle::abs_origin(&g.world, idx) } else if idx < world::MAX_EDICTS { g.world.pos[idx] } else { getv(g, idx, "m_vecOrigin") };
+            let origin = if is_player { crate::vehicle::abs_origin(&g.world, idx) } else if idx < world::MAX_EDICTS { g.world.pos[idx] } else { fv(e, cix.origin) };
             let mi = g.world.model_index(idx).unwrap_or(0);
-            let brush = if !is_player && mi > 0 {
-                g.tables.tables.get(TABLE_MODELPRECACHE).and_then(|t| t.get(mi as usize)).and_then(|e| e.string.strip_prefix('*').and_then(|n| n.parse::<usize>().ok()))
-            } else {
-                None
-            };
+            let brush = if !is_player && mi > 0 && coi > 0 { Some((coi - 1) as usize) } else { None };
             let line = q.mins == [0.0; 3] && q.maxs == [0.0; 3];
             let mut physics_bone = 0;
             let mut studio: Option<mdl::studio::StudioTrace> = None;
             let mut hbhit: Option<crate::hitbox::HitboxHit> = None;
             let hb_mode = npc && line && q.mask & CONTENTS_HITBOX != 0 && brush.is_none();
             let hit = if hb_mode {
-                let (a, b) = (getv(g, idx, "m_vecMins"), getv(g, idx, "m_vecMaxs"));
+                let (a, b) = (fv(e, cix.mins), fv(e, cix.maxs));
                 let pad = 48.0;
                 let bmin = [a[0] + origin[0] - pad, a[1] + origin[1] - pad, a[2] + origin[2] - pad];
                 let bmax = [b[0] + origin[0] + pad, b[1] + origin[1] + pad, b[2] + origin[2] + pad];
@@ -476,8 +699,8 @@ fn trace_inner(g: &Game, q: &TraceQuery) -> TraceHit {
                     }
                 }
             } else if !is_player && line && g.is_ragdoll(idx) {
-                let o = getv(g, idx, "m_vecOrigin");
-                let (a, b) = (getv(g, idx, "m_vecMins"), getv(g, idx, "m_vecMaxs"));
+                let o = fv(e, cix.origin);
+                let (a, b) = (fv(e, cix.mins), fv(e, cix.maxs));
                 let bmin = [a[0] + o[0] - 1.0, a[1] + o[1] - 1.0, a[2] + o[2] - 1.0];
                 let bmax = [b[0] + o[0] + 1.0, b[1] + o[1] + 1.0, b[2] + o[2] + 1.0];
                 if ray_box(q.start, q.end, bmin, bmax).is_none() {
@@ -491,20 +714,31 @@ fn trace_inner(g: &Game, q: &TraceQuery) -> TraceHit {
                     None => None,
                 }
             } else if let (Some(n), Some(cm)) = (brush, g.collision.as_ref()) {
-                let r = movement::trace_rotated_brush(cm, n, origin, g.get_angles(idx), q.start, q.end, q.mins, q.maxs, q.mask | CONTENTS_SOLID);
+                let ang = g.get_angles(idx);
+                if let Some(m) = cm.models.get(n) {
+                    let (mut a, mut b) = rotated_aabb(m.mins, m.maxs, ang);
+                    for k in 0..3 {
+                        a[k] += origin[k] - q.maxs[k] - 1.0;
+                        b[k] += origin[k] - q.mins[k] + 1.0;
+                    }
+                    if ray_box(q.start, q.end, a, b).is_none() {
+                        continue;
+                    }
+                }
+                let r = movement::trace_rotated_brush(cm, n, origin, ang, q.start, q.end, q.mins, q.maxs, q.mask | CONTENTS_SOLID);
                 if r.fraction < 1.0 || r.startsolid {
                     Some((r.fraction, r.normal, r.startsolid))
                 } else {
                     None
                 }
-            } else if let (false, false, true, Some(body), Some(p)) = (is_player, npc, geti(g, idx, "m_nSolidType") == 6, g.phys_body(idx), g.phys.as_ref()) {
+            } else if let (false, false, true, Some(body), Some(p)) = (is_player, npc, fi(e, cix.solid_type) == 6, g.phys_body(idx), g.phys.as_ref()) {
                 let len = ((q.end[0] - q.start[0]).powi(2) + (q.end[1] - q.start[1]).powi(2) + (q.end[2] - q.start[2]).powi(2)).sqrt();
                 let eps = if len > 0.0 { 0.03125 / len } else { 0.0 };
                 p.world.sweep_box_body(body, q.start, q.end, q.mins, q.maxs).map(|(f, n, ss)| (if ss { 0.0 } else { (f - eps).max(0.0) }, n, ss))
             } else {
                 let ang = if is_player || npc { [0.0; 3] } else { g.get_angles(idx) };
-                if !is_player && !npc && geti(g, idx, "m_nSolidType") != 2 && (ang != [0.0; 3] || g.classname(idx).starts_with("prop_vehicle")) {
-                    let (a, b) = (getv(g, idx, "m_vecMins"), getv(g, idx, "m_vecMaxs"));
+                if !is_player && !npc && fi(e, cix.solid_type) != 2 && (ang != [0.0; 3] || g.classname(idx).starts_with("prop_vehicle")) {
+                    let (a, b) = (fv(e, cix.mins), fv(e, cix.maxs));
                     if a == b {
                         continue;
                     }
@@ -522,8 +756,8 @@ fn trace_inner(g: &Game, q: &TraceQuery) -> TraceHit {
                 let (mut mins, mut maxs) = if is_player {
                     g.lag_size(idx)
                 } else {
-                    let (a, b) = (getv(g, idx, "m_vecMins"), getv(g, idx, "m_vecMaxs"));
-                    if npc || geti(g, idx, "m_nSolidType") == 2 {
+                    let (a, b) = (fv(e, cix.mins), fv(e, cix.maxs));
+                    if npc || fi(e, cix.solid_type) == 2 {
                         (a, b)
                     } else {
                         rotated_aabb(a, b, g.get_angles(idx))
@@ -583,6 +817,16 @@ fn trace_inner(g: &Game, q: &TraceQuery) -> TraceHit {
                     }
                 }
             }
+        }
+        if use_grid {
+            let mut v = work_list;
+            v.clear();
+            WORK.with(|w| {
+                let mut w = w.borrow_mut();
+                if w.0.capacity() < v.capacity() {
+                    w.0 = v;
+                }
+            });
         }
     }
     for k in 0..3 {

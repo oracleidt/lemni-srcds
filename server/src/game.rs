@@ -67,6 +67,7 @@ impl PlayerSlot {
 
 pub struct Game {
     pub tcache: parking_lot::Mutex<(u64, usize, usize, std::sync::Arc<Vec<(u32, u32, f32)>>)>,
+    pub tgrid: parking_lot::Mutex<(u64, usize, Option<std::sync::Arc<crate::trace::TraceGrid>>)>,
     pub world: World,
     pub players: Vec<Option<PlayerSlot>>,
     pub outbox: Vec<EngineCmd>,
@@ -125,9 +126,11 @@ pub struct Game {
 }
 
 impl Game {
-    pub fn new(world: World, max_players: usize) -> Self {
+    pub fn new(mut world: World, max_players: usize) -> Self {
+        world.np_split = max_players;
         Self {
             tcache: parking_lot::Mutex::new((u64::MAX, 0, 0, std::sync::Arc::new(Vec::new()))),
+            tgrid: parking_lot::Mutex::new((u64::MAX, 0, None)),
             world,
             players: (0..max_players).map(|_| None).collect(),
             outbox: Vec::new(),
@@ -314,14 +317,16 @@ impl Game {
         put(w, 4, Value::Int(mv.flags));
         put(w, 5, Value::Float(mv.fall_velocity));
         w.hot_set(idx, world::HOT_WATER, mv.water_level);
-        let hull_z = if mv.flags & movement::FL_DUCKING != 0 { movement::HULL_DUCK[2] } else { movement::HULL_STAND[2] };
-        let maxs = Value::Vector([16.0, 16.0, hull_z]);
+        let (hmin, hmax) = if mv.flags & movement::FL_DUCKING != 0 { (mv.hulls[2], mv.hulls[3]) } else { (mv.hulls[0], mv.hulls[1]) };
+        let maxs = Value::Vector(hmax);
+        let mins = Value::Vector(hmin);
         let cur_maxs = sl[6].last().and_then(|&p| w.ents[idx].as_ref().and_then(|e| e.values.get(p)));
-        if cur_maxs != Some(&maxs) {
+        let cur_mins = sl[8].last().and_then(|&p| w.ents[idx].as_ref().and_then(|e| e.values.get(p)));
+        if cur_maxs != Some(&maxs) || cur_mins != Some(&mins) {
             put(w, 6, maxs.clone());
             put(w, 7, maxs);
-            put(w, 8, Value::Vector([-16.0, -16.0, 0.0]));
-            put(w, 9, Value::Vector([-16.0, -16.0, 0.0]));
+            put(w, 8, mins.clone());
+            put(w, 9, mins);
         }
         put(w, 10, Value::Int(mv.movetype));
         put(w, 11, Value::Int(mv.tick_base));
@@ -581,6 +586,10 @@ impl Engine for GameEngine {
         self.0.lock().world.hot_ptr()
     }
 
+    fn pos_table(&self) -> usize {
+        self.0.lock().world.pos_ptr()
+    }
+
     fn hotf_table(&self) -> usize {
         self.0.lock().world.hotf_ptr()
     }
@@ -589,10 +598,29 @@ impl Engine for GameEngine {
         self.0.lock().world.live.as_ptr() as usize
     }
 
+    fn ents_gen(&self) -> u64 {
+        world::ENTS_GEN.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn ents_gen_ptr(&self) -> usize {
+        &world::ENTS_GEN as *const std::sync::atomic::AtomicU64 as usize
+    }
+
     fn get(&self, index: u32, key: &str) -> EVal {
-        if key == "tracestats" {
-            let l = |i: usize| crate::trace::TSTAT[i].swap(0, std::sync::atomic::Ordering::Relaxed);
-            return EVal::Str(format!("{} {} {} {}", l(0), l(1), l(2), l(3)));
+        if key == "owner" {
+            let g = self.0.lock();
+            let idx = index as usize;
+            if g.world.ents.get(idx).and_then(|e| e.as_ref()).is_none() {
+                return EVal::Nil;
+            }
+            if let Some(Value::Int(h)) = g.world.get(idx, "m_hOwnerEntity").or_else(|| g.world.get(idx, "m_hOwner")) {
+                let h = *h as i64 & EHANDLE_INVALID;
+                if h == EHANDLE_INVALID {
+                    return EVal::Nil;
+                }
+                return EVal::Int(h & 0x1fff);
+            }
+            return EVal::Nil;
         }
         let plain = !key.contains(':');
         if !plain {
@@ -625,10 +653,11 @@ impl Engine for GameEngine {
             return match (g.world.get(idx, &prop), kind) {
                 (Some(Value::Int(h)), "entity") => {
                     let h = *h as i64 & EHANDLE_INVALID;
-                    if h == EHANDLE_INVALID {
+                    let i = (h & 0x1fff) as usize;
+                    if h == EHANDLE_INVALID || (g.handle(i) & EHANDLE_INVALID) != h {
                         EVal::Int(-1)
                     } else {
-                        EVal::Int(h & 0x1fff)
+                        EVal::Int(i as i64)
                     }
                 }
                 (Some(Value::Int(b)), "bool") => EVal::Bool(*b != 0),
@@ -849,6 +878,17 @@ impl Engine for GameEngine {
                 g.prevent_transmit.remove(&idx);
             }
             return true;
+        }
+        if let Some(h) = key.strip_prefix("hull:").and_then(|h| h.parse::<usize>().ok()) {
+            if let (true, EVal::Vec(a)) = (h < 4 && idx >= 1, &v) {
+                if a.iter().all(|x| x.is_finite()) {
+                    if let Some(Some(p)) = g.players.get_mut(idx - 1) {
+                        p.mv.hulls[h] = *a;
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
         if let Some(r) = crate::anim::engine_set(&mut g, idx, key, &v) {
             return r;
@@ -1199,13 +1239,14 @@ impl Engine for GameEngine {
         let g = self.0.lock();
         let idx = index as usize;
         if idx >= 1 && idx <= g.players.len() {
-            let e = g.world.ents.get(idx)?.as_ref()?;
-            if g.world.reg.classes[e.class].name == "CGMOD_Player" {
-                return g.players[idx - 1].as_ref().map(|p| p.mv.origin);
+            if let Some(p) = g.players[idx - 1].as_ref() {
+                if g.world.ents.get(idx).is_some_and(|e| e.is_some()) {
+                    return Some(p.mv.origin);
+                }
             }
         }
         match g.world.origin_and_parent(idx) {
-            Some((o, None)) if g.world.ents[idx].as_ref().is_some_and(|e| g.world.reg.classes[e.class].index.contains_key("m_vecOrigin")) => Some(o),
+            Some((o, None)) if g.world.has_origin(idx) => Some(o),
             _ => None,
         }
     }
@@ -1809,7 +1850,7 @@ impl Game {
         self.classnames.insert(idx, "player".into());
         let spawn = if self.spawns.is_empty() { ([0.0, 0.0, 64.0], 0.0) } else { self.spawns[(rand::random::<u32>() as usize) % self.spawns.len()] };
         if let Some(Some(p)) = self.players.get_mut(slot) {
-            p.mv = movement::MoveState { origin: spawn.0, tick_base: tick, ..Default::default() };
+            p.mv = movement::MoveState { origin: spawn.0, tick_base: tick, hulls: p.mv.hulls, ..Default::default() };
             p.viewangles = [0.0, spawn.1, 0.0];
             p.last_cmd = 0;
         }

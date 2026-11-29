@@ -72,7 +72,7 @@ pub fn decode_file(b: &Bits) -> Result<FileMsg<'_>> {
 
 fn dict_for(len: usize, min: u32) -> u32 {
     let need = (len.max(4096) as u32).next_power_of_two();
-    need.clamp(min.max(4096), 1 << 24)
+    need.max(min.max(4096)).min(1 << 24)
 }
 
 pub fn lzma_compress(data: &[u8], level: u32) -> Option<Vec<u8>> {

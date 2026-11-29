@@ -215,6 +215,46 @@ LJLIB_CF(ffi_meta___concat)	LJLIB_REC(cdata_arith MM_concat)
 /* Forward declaration. */
 static int lj_cf_ffi_new(lua_State *L);
 
+static CTypeID ffi_f3_ok[4];
+static CTState *ffi_f3_okc[4];
+static CTypeID ffi_f3_bad[8];
+static CTState *ffi_f3_badc[8];
+
+static int ffi_f3_check(lua_State *L, CTState *cts, CTypeID id)
+{
+  int i, n = 0;
+  CType *ct;
+  CTypeID fid;
+  for (i = 0; i < 4; i++) if (ffi_f3_ok[i] == id && ffi_f3_okc[i] == cts) return 1;
+  for (i = 0; i < 8; i++) if (ffi_f3_bad[i] == id && ffi_f3_badc[i] == cts) return 0;
+  ct = ctype_raw(cts, id);
+  if (ctype_isstruct(ct->info) && ct->size == 12 && !lj_ctype_meta(cts, id, MM_new)) {
+    cTValue *tv = lj_tab_getinth(cts->miscmap, -(int32_t)id);
+    if (!(tv && tvistab(tv) && lj_meta_fast(L, tabV(tv), MM_gc))) {
+      CType *fct = ct;
+      fid = ct->sib;
+      while (fid) {
+	fct = ctype_get(cts, fid);
+	fid = fct->sib;
+	if (ctype_isfield(fct->info)) {
+	  CType *ft = ctype_rawchild(cts, fct);
+	  if (!(ctype_isnum(ft->info) && (ft->info & CTF_FP) && ft->size == 4 && fct->size == (CTSize)n * 4)) { n = -1; break; }
+	  n++;
+	} else {
+	  n = -1;
+	  break;
+	}
+      }
+    }
+  }
+  if (n == 3) {
+    for (i = 0; i < 4; i++) if (!ffi_f3_ok[i]) { ffi_f3_ok[i] = id; ffi_f3_okc[i] = cts; break; }
+    return 1;
+  }
+  for (i = 0; i < 8; i++) if (!ffi_f3_bad[i]) { ffi_f3_bad[i] = id; ffi_f3_badc[i] = cts; break; }
+  return 0;
+}
+
 LJLIB_CF(ffi_meta___call)	LJLIB_REC(cdata_call)
 {
   CTState *cts = ctype_cts(L);
@@ -224,8 +264,20 @@ LJLIB_CF(ffi_meta___call)	LJLIB_REC(cdata_call)
   cTValue *tv;
   MMS mm = MM_call;
   if (cd->ctypeid == CTID_CTYPEID) {
+    TValue *b = L->base;
     id = *(CTypeID *)cdataptr(cd);
     mm = MM_new;
+    if (L->top - b == 4 && tvisnum(b+1) && tvisnum(b+2) && tvisnum(b+3) && ffi_f3_check(L, cts, id)) {
+      GCcdata *nd = lj_cdata_new(cts, id, 12);
+      float *f = (float *)cdataptr(nd);
+      f[0] = (float)numV(b+1);
+      f[1] = (float)numV(b+2);
+      f[2] = (float)numV(b+3);
+      setcdataV(L, b, nd);
+      L->top = b+1;
+      lj_gc_check(L);
+      return 1;
+    }
   } else {
     int ret = lj_ccall_func(L, cd);
     if (ret >= 0)

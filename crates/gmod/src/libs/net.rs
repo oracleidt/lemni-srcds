@@ -313,7 +313,7 @@ pub fn install(rt: &Runtime, st: Arc<Mutex<NetState>>) -> mlua::Result<()> {
                 let c = ctx(lua);
                 c.shared.lock().errors += 1;
                 let stk = crate::lua_stack(lua, 1);
-                c.print(&format!("\n{} Warning! A net message ({prev}) is already started! Discarding in favor of the new message! ({name})\n{}\n", crate::error_tag(&stk), stk));
+                c.print_error(&format!("\n{} Warning! A net message ({prev}) is already started! Discarding in favor of the new message! ({name})\n{}\n", crate::error_tag(&stk), stk));
             }
             let c = ctx(lua);
             let id = c.shared.lock().net_lookup.get(&name.to_ascii_lowercase()).copied();
@@ -468,7 +468,7 @@ pub fn install(rt: &Runtime, st: Arc<Mutex<NetState>>) -> mlua::Result<()> {
                     let c = ctx(lua);
                     c.shared.lock().errors += 1;
                     let stk = crate::lua_stack(lua, 1);
-                    c.print(&format!("\n{} net.WriteData: Invalid length {req}!\n{}\n", crate::error_tag(&stk), stk));
+                    c.print_error(&format!("\n{} net.WriteData: Invalid length {req}!\n{}\n", crate::error_tag(&stk), stk));
                     return Ok(());
                 }
                 let l = if req <= 0 { 0 } else { (req as usize).min(b.len()) };

@@ -166,9 +166,24 @@ pub struct ModelPose {
 }
 
 impl Game {
-    fn read_model(&self, name: &str) -> Option<Vec<u8>> {
+    fn read_model(&self, name: &str) -> Option<std::sync::Arc<Vec<u8>>> {
+        let key = name.to_ascii_lowercase().replace(char::from(92u8), "/");
+        if let Some(d) = MODEL_BYTES.lock().get(&key) {
+            return Some(d.clone());
+        }
         let vfs = self.vfs.clone()?;
-        vfs.read(&name.to_ascii_lowercase().replace('\\', "/"), vfs::PathId::Game)
+        let d = std::sync::Arc::new(vfs.read(&key, vfs::PathId::Game)?);
+        MODEL_BYTES.lock().insert(key, d.clone());
+        Some(d)
+    }
+
+    fn cached_phy(&self, path: &str) -> Option<std::sync::Arc<PhyFile>> {
+        if let Some(p) = PHY_CACHE.lock().get(path) {
+            return Some(p.clone());
+        }
+        let p = std::sync::Arc::new(PhyFile::parse(&self.read_model(path)?).ok()?);
+        PHY_CACHE.lock().insert(path.to_string(), p.clone());
+        Some(p)
     }
 
     pub fn model_pose(&self, model: &str, seq: i32, cycle: f32) -> Option<ModelPose> {
@@ -229,7 +244,7 @@ impl Game {
         let Some(model) = self.model_name(idx) else { return false };
         let key = model.to_ascii_lowercase().replace('\\', "/");
         let phy_path = format!("{}.phy", key.strip_suffix(".mdl").unwrap_or(&key));
-        let Some(phy) = self.read_model(&phy_path).and_then(|d| PhyFile::parse(&d).ok()) else { return false };
+        let Some(phy) = self.cached_phy(&phy_path) else { return false };
         if phy.solids.len() < 2 {
             return false;
         }
@@ -632,3 +647,6 @@ pub fn rag_set(g: &mut Game, idx: usize, bone: Option<usize>, key: &str, v: &EVa
         _ => None,
     }
 }
+
+static MODEL_BYTES: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashMap<String, std::sync::Arc<Vec<u8>>>>> = std::sync::LazyLock::new(|| parking_lot::Mutex::new(std::collections::HashMap::new()));
+static PHY_CACHE: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashMap<String, std::sync::Arc<PhyFile>>>> = std::sync::LazyLock::new(|| parking_lot::Mutex::new(std::collections::HashMap::new()));

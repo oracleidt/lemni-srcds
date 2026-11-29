@@ -220,7 +220,10 @@ end
 local SCALE_ANIM = {}
 local function apply_scale(e, i, s)
 	E.setnum(i, "modelscale", s)
-	if e:IsPlayer() then return end
+	if e:IsPlayer() then
+		if __lemni_player_hull then __lemni_player_hull(e) end
+		return
+	end
 	local a, b, c = E.get(i, "prop:m_vecMinsPreScaled")
 	local d, f, g = E.get(i, "prop:m_vecMaxsPreScaled")
 	if a and d then
@@ -533,7 +536,14 @@ function EntityMeta:RemoveFlags(f)
 	s.fflags = band(s.fflags or 0, bnot(floor(tonumber(f) or 0)))
 end
 function EntityMeta:IsFlagSet(f) return band(self:GetFlags(), f) ~= 0 end
-function EntityMeta:IsOnGround() return band(self:GetFlags(), FL_ONGROUND or 1) ~= 0 end
+function EntityMeta:IsOnGround()
+	local i, hp = ix(self), E.HOTP
+	if hp and i and i >= 0 and i < 8192 then
+		local m = hp[i * 32]
+		if m ~= 0 and band(m, 2) ~= 0 then return band(hp[i * 32 + 1], 1) ~= 0 end
+	end
+	return band(self:GetFlags(), FL_ONGROUND or 1) ~= 0
+end
 EntityMeta.OnGround = EntityMeta.IsOnGround
 
 function EntityMeta:GetEFlags() local s = STATE[self] return s and s.eflags or 0 end
@@ -1190,7 +1200,7 @@ end
 function EntityMeta:GetSequenceInfo(i)
 	local s = seqinfo(self, i)
 	if not s then return nil end
-	return { label = s.name, activityname = s.act, activity = s.actid or self:GetSequenceActivity(i), actweight = s.weight, flags = s.flags, numevents = 0, numblends = s.blends or 1, bbmin = V(n3(s.bbmin or {})), bbmax = V(n3(s.bbmax or {})), fadeintime = s.fadein or 0.2, fadeouttime = s.fadeout or 0.2, localentrynode = s.entry or 0, localexitnode = s.exit or 0, nodeflags = s.nodeflags or 0, lastframe = (s.frames or 1) - 1, nextseq = -1, pose = 0, cycleposeindex = -1, anims = {}, groupsize = { 1, 1 }, paramindex = { -1, -1 }, paramstart = { 0, 0 }, paramend = { 0, 0 }, paramparent = 0 }
+	return { label = s.name, activityname = s.act, activity = s.actid or self:GetSequenceActivity(i), actweight = s.weight, flags = s.flags, numevents = 0, numblends = s.blends or 1, bbmin = V(n3(s.bbmin or {})), bbmax = V(n3(s.bbmax or {})), fadeintime = s.fadein or 0.2, fadeouttime = s.fadeout or 0.2, localentrynode = s.entry or 0, localexitnode = s.exit or 0, nodeflags = s.nodeflags or 0, lastframe = (s.frames or 1) - 1, nextseq = -1, pose = 0, cycleposeindex = -1, anims = { floor(tonumber(i) or num(self, "prop:m_nSequence", 0)) }, groupsize = { 1, 1 }, paramindex = { -1, -1 }, paramstart = { 0, 0 }, paramend = { 0, 0 }, paramparent = 0 }
 end
 function EntityMeta:FindTransitionSequence(cur, goal)
 	local m = emdl(self)
@@ -1831,6 +1841,7 @@ local DATADESC = {
 	m_vecVelocity = function(e) return e:GetVelocity() end,
 	m_vecAbsVelocity = function(e) return e:GetVelocity() end,
 	m_vecAngVelocity = function(e) local a = e:GetLocalAngularVelocity() return V(a.p, a.y, a.r) end,
+	m_vecSmoothedVelocity = function(e) if e:IsPlayer() then return e:GetVelocity() end end,
 	m_hParent = function(e) return e:GetParent() end,
 	m_pParent = function(e) return e:GetParent() end,
 	m_hMoveParent = function(e) return e:GetParent() end,
@@ -1931,6 +1942,7 @@ local DATADESC_SET = {
 I.DATADESC, I.DATADESC_SET = DATADESC, DATADESC_SET
 local prev_giv, prev_gst = EntityMeta.GetInternalVariable, EntityMeta.GetSaveTable
 local own_giv
+local NPC_SAVE_DEFAULTS = { m_iDamageCount = 0, m_flLastDamageTime = 0, m_flLastAttackTime = 0, m_flLastEnemyTime = 0, m_flNextWeaponSearchTime = 0, m_iInteractionState = 0, m_flSumDamage = 0, m_flLastSawPlayerTime = 0 }
 function EntityMeta:GetInternalVariable(k)
 	k = tostring(k)
 	local r = own_giv(self, k)
@@ -1960,13 +1972,14 @@ own_giv = function(self, k)
 		end
 	end
 	local s = STATE[self]
-	if not s then return nil end
+	if not s then return NPC_SAVE_DEFAULTS[k] ~= nil and self:IsNPC() and NPC_SAVE_DEFAULTS[k] or nil end
 	local v = s.kv[k]
 	if v == nil then
 		local lk = string.lower(k)
 		for kk, vv in pairs(s.kv) do if string.lower(kk) == lk then v = vv break end end
 	end
 	if s.save and s.save[k] ~= nil then return s.save[k] end
+	if v == nil and NPC_SAVE_DEFAULTS[k] ~= nil and self:IsNPC() then return NPC_SAVE_DEFAULTS[k] end
 	if type(v) == "string" and tonumber(v) and not string.find(v, "%s") then return tonumber(v) end
 	return v
 end

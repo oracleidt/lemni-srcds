@@ -359,6 +359,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             if bad_path(&name) || blocked(&name, id) {
                 return Ok(Value::Nil);
             }
+            let mut append_base: u64 = 0;
             let content: Option<Vec<u8>> = if reading {
                 if id == PathId::Data {
                     data_path(lua, &name).filter(|p| p.is_file()).and_then(|p| std::fs::read(p).ok())
@@ -383,7 +384,8 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                     if std::fs::OpenOptions::new().create(true).append(true).open(&p).is_err() {
                         return Ok(Value::Nil);
                     }
-                    Some(std::fs::read(&p).unwrap_or_default())
+                    append_base = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                    Some(Vec::new())
                 } else {
                     if std::fs::File::create(&p).is_err() {
                         return Ok(Value::Nil);
@@ -394,7 +396,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             let Some(content) = content else { return Ok(Value::Nil) };
             let ctor: mlua::Function = crate::ienv(&lua).get("__lemni_file_object")?;
             let write_path = if !reading { data_path(lua, &name.to_ascii_lowercase()).map(|p| p.to_string_lossy().into_owned()) } else { None };
-            ctor.call::<Value>((lua.create_string(&content)?, mode, write_path))
+            ctor.call::<Value>((lua.create_string(&content)?, mode, write_path, append_base as f64))
         })?,
     )?;
     f.set(

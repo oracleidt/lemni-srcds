@@ -49,14 +49,14 @@ impl Game {
     fn player_hull_stuck(&self, cm: &bsp::CollisionModel, solids: &[movement::Solid], slot: usize, origin: [f32; 3], ducked: bool) -> bool {
         let d = self.dispcol.clone();
         let disp_fn = move |s: [f32; 3], e: [f32; 3], mn: [f32; 3], mx: [f32; 3]| d.as_ref().and_then(|d| d.sweep(s, e, mn, mx));
-        let m = movement::Mover::new(cm, movement::Settings::default()).with_solids(solids, slot as u32 + 1).with_extra(&disp_fn);
+        let m = movement::Mover::new(cm, movement::Settings::default()).with_solids(solids, slot as u32 + 1).with_extra(&disp_fn).with_hulls(self.players.get(slot).and_then(|p| p.as_ref()).map(|p| p.mv.hulls).unwrap_or(movement::DEFAULT_HULLS));
         m.stuck_at(origin, ducked)
     }
 
     fn player_trace_up(&self, cm: &bsp::CollisionModel, solids: &[movement::Solid], slot: usize, start: [f32; 3], end: [f32; 3], ducked: bool) -> [f32; 3] {
         let d = self.dispcol.clone();
         let disp_fn = move |s: [f32; 3], e: [f32; 3], mn: [f32; 3], mx: [f32; 3]| d.as_ref().and_then(|d| d.sweep(s, e, mn, mx));
-        let m = movement::Mover::new(cm, movement::Settings::default()).with_solids(solids, slot as u32 + 1).with_extra(&disp_fn);
+        let m = movement::Mover::new(cm, movement::Settings::default()).with_solids(solids, slot as u32 + 1).with_extra(&disp_fn).with_hulls(self.players.get(slot).and_then(|p| p.as_ref()).map(|p| p.mv.hulls).unwrap_or(movement::DEFAULT_HULLS));
         m.trace_hull(start, end, ducked).endpos
     }
 

@@ -22,6 +22,14 @@
 #include "lj_strscan.h"
 #include "lj_strfmt.h"
 #include "lj_lib.h"
+#if LJ_HASFFI
+#include "lj_ctype.h"
+#include "lj_cdata.h"
+#endif
+#if LJ_HASJIT
+#include "lj_jit.h"
+#include "lj_dispatch.h"
+#endif
 
 /* -- Metamethod handling ------------------------------------------------- */
 
@@ -132,9 +140,68 @@ static TValue *mmcall(lua_State *L, ASMFunction cont, cTValue *mo,
 /* -- C helpers for some instructions, called from assembler VM ----------- */
 
 /* Helper for TGET*. __index chain and metamethod. */
+#if LJ_HASFFI
+#if defined(_MSC_VER)
+static __declspec(thread) TValue meta_cdtv;
+#else
+static __thread TValue meta_cdtv;
+#endif
+
+static cTValue *meta_cdata_get(lua_State *L, cTValue *o, cTValue *k)
+{
+  CTState *cts = ctype_cts(L);
+  GCcdata *cd = cdataV(o);
+  CType *ct = ctype_raw(cts, cd->ctypeid);
+  uint8_t *p;
+  CType *vt;
+  if (ctype_isptr(ct->info) && ct->size == CTSIZE_PTR && tvisnumber(k)) {
+    lua_Number n = tvisint(k) ? (lua_Number)intV(k) : numV(k);
+    ptrdiff_t idx = (ptrdiff_t)n;
+    if ((lua_Number)idx != n) return NULL;
+    vt = ctype_rawchild(cts, ct);
+    if (!ctype_isnum(vt->info) || (vt->info & CTF_BOOL)) return NULL;
+    p = (uint8_t *)cdata_getptr(cdataptr(cd), CTSIZE_PTR);
+    if (!p) return NULL;
+    p += idx * (ptrdiff_t)vt->size;
+  } else if (ctype_isstruct(ct->info) && tvisstr(k)) {
+    CTSize ofs;
+    CType *fct = lj_ctype_getfield(cts, ct, strV(k), &ofs);
+    if (!fct || !ctype_isfield(fct->info)) return NULL;
+    vt = ctype_rawchild(cts, fct);
+    if (!ctype_isnum(vt->info) || (vt->info & CTF_BOOL)) return NULL;
+    p = (uint8_t *)cdataptr(cd) + ofs;
+  } else {
+    return NULL;
+  }
+  if (vt->info & CTF_FP) {
+    lua_Number n;
+    if (vt->size == 4) n = (lua_Number)*(float *)p;
+    else if (vt->size == 8) n = *(double *)p;
+    else return NULL;
+    if (LJ_UNLIKELY(n != n)) setnanV(&meta_cdtv); else setnumV(&meta_cdtv, n);
+  } else if (vt->size == 4) {
+    if (vt->info & CTF_UNSIGNED) setnumV(&meta_cdtv, (lua_Number)*(uint32_t *)p);
+    else setnumV(&meta_cdtv, (lua_Number)*(int32_t *)p);
+  } else {
+    return NULL;
+  }
+  return &meta_cdtv;
+}
+#endif
+
 cTValue *lj_meta_tget(lua_State *L, cTValue *o, cTValue *k)
 {
   int loop;
+#if LJ_HASFFI
+  if (tviscdata(o)
+#if LJ_HASJIT
+      && !(L2J(L)->state & LJ_TRACE_ACTIVE)
+#endif
+      ) {
+    cTValue *tv = meta_cdata_get(L, o, k);
+    if (tv) return tv;
+  }
+#endif
   for (loop = 0; loop < LJ_MAX_IDXCHAIN; loop++) {
     cTValue *mo;
     if (LJ_LIKELY(tvistab(o))) {
