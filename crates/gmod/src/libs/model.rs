@@ -1,6 +1,6 @@
 use crate::{ctx, Runtime};
 use mlua::{Lua, Table, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 fn load(lua: &Lua, path: &str) -> Option<mdl::Model> {
     let c = ctx(lua);
@@ -11,26 +11,35 @@ fn load(lua: &Lua, path: &str) -> Option<mdl::Model> {
     }
     let data = vfs.read(&p, vfs::PathId::Game)?;
     let mut m = mdl::parse(&data)?;
-    let mut names: HashSet<String> = m.sequences.iter().map(|s| s.label.to_ascii_lowercase()).collect();
+    let mut names: HashMap<String, usize> = HashMap::new();
+    for (i, s) in m.sequences.iter().enumerate() {
+        names.entry(s.label.to_ascii_lowercase()).or_insert(i);
+    }
     let mut poses: HashSet<String> = m.pose_params.iter().map(|s| s.name.to_ascii_lowercase()).collect();
     let mut seen = HashSet::new();
     seen.insert(p);
     let mut stack: Vec<String> = m.includes.iter().rev().cloned().collect();
     while let Some(inc) = stack.pop() {
         let ip = vfs::normalize(&inc);
-        if !seen.insert(ip.clone()) || seen.len() > 32 {
+        if !seen.insert(ip.clone()) || seen.len() > 1024 {
             continue;
         }
-        if let Some(d) = vfs.read(&ip, vfs::PathId::Game) {
+        let d = vfs.read(&ip, vfs::PathId::Game).or_else(|| if seen.insert("models/error.mdl".to_string()) { vfs.read("models/error.mdl", vfs::PathId::Game) } else { None });
+        if let Some(d) = d {
             if let Some(im) = mdl::parse(&d) {
                 let off = m.anims.len() as i32;
                 m.anims.extend(im.anims.into_iter());
                 for mut s in im.sequences.into_iter() {
-                    if names.insert(s.label.to_ascii_lowercase()) {
-                        for a in s.anims.iter_mut() {
-                            *a += off;
+                    for a in s.anims.iter_mut() {
+                        *a += off;
+                    }
+                    match names.get(&s.label.to_ascii_lowercase()) {
+                        None => {
+                            names.insert(s.label.to_ascii_lowercase(), m.sequences.len());
+                            m.sequences.push(s);
                         }
-                        m.sequences.push(s);
+                        Some(&k) if m.sequences[k].flags & 0x0800 != 0 => m.sequences[k] = s,
+                        Some(_) => {}
                     }
                 }
                 for pp in im.pose_params.into_iter() {
@@ -57,6 +66,9 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         "__lemni_mdl",
         lua.create_function(|lua, path: String| {
             let Some(m) = load(lua, &path) else { return Ok(Value::Nil) };
+            for s in m.sequences.iter() {
+                super::utilx::register_activity(&s.activity_name);
+            }
             let t = lua.create_table()?;
             t.set("name", m.name.as_str())?;
             t.set("hullmin", v3(lua, m.hull_min)?)?;
@@ -191,6 +203,9 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 pt.set("name", p.name.as_str())?;
                 pt.set("start", p.start)?;
                 pt.set("end", p.end)?;
+                if p.looping != 0.0 {
+                    pt.set("loop", p.looping)?;
+                }
                 pps.raw_set(i + 1, pt)?;
             }
             t.set("pose", pps)?;

@@ -84,31 +84,60 @@ if util and util.GetSurfaceData then
 	end
 end
 
+do
+	local raw_ns = util.NetworkStringToID
+	local NSC = {}
+	function util.NetworkStringToID(name, ...)
+		local v = NSC[name]
+		if v then return v end
+		v = raw_ns(name, ...)
+		if v and v > 0 and type(name) == "string" then NSC[name] = v end
+		return v
+	end
+end
+
 local SUPPRESS = nil
+local PRED = nil
 function SuppressHostEvents(p) SUPPRESS = (IsValid(p) and p:IsPlayer()) and p or nil end
-local function suppress_targets(t)
+local EXCL = 2147483648
+local function drop_host(t)
 	if not SUPPRESS or not IsValid(SUPPRESS) then return t end
 	local skip = SUPPRESS:EntIndex()
-	if t.targets then
-		local out = {}
-		for _, i in ipairs(t.targets) do if i ~= skip then out[#out + 1] = i end end
-		t.targets = out
-	else
-		local out = {}
-		for _, i in ipairs(E.players()) do if i ~= skip then out[#out + 1] = i end end
-		t.targets = out
+	local list = t.targets
+	if not list then
+		t.targets = { skip + EXCL }
+		return t
 	end
+	local out, inc = {}, false
+	for _, i in ipairs(list) do
+		if i < EXCL then inc = true end
+		if i ~= skip then out[#out + 1] = i end
+	end
+	if not inc then out[#out + 1] = skip + EXCL end
+	t.targets = out
 	return t
 end
 local raw_sound, raw_effect = E.sound, E.effect
-E.sound = function(t) return raw_sound(suppress_targets(t)) end
-E.effect = function(t) return raw_effect(suppress_targets(t)) end
+E.sound = function(t)
+	if E.SNDPRED and PRED then drop_host(t) end
+	return raw_sound(t)
+end
+E.effect = function(t)
+	if not t.ignorepred then drop_host(t) end
+	return raw_effect(t)
+end
+E.supp_targets = function(tg)
+	if not SUPPRESS or not IsValid(SUPPRESS) then return tg end
+	local t = { targets = tg }
+	drop_host(t)
+	return t.targets
+end
 
-local PRED = nil
 local raw_cmd_pre, raw_cmd_post = __lemni_cmd_pre, __lemni_cmd_post
 if raw_cmd_pre then
 	function __lemni_cmd_pre(idx, ...)
 		PRED = wrap(idx)
+		SUPPRESS = PRED
 		local r = raw_cmd_pre(idx, ...)
 		return r
 	end
@@ -119,6 +148,7 @@ if raw_cmd_post then
 		local r = raw_cmd_post(idx, ...)
 		PRED = nil
 		SUPPRESS = nil
+		E.SNDPRED = nil
 		return r
 	end
 end
@@ -157,7 +187,7 @@ function __lemni_pvs_extras(receivers)
 			end
 			if run then
 				PVS_EXTRA = {}
-				local ok, err = pcall(hook.Call, "SetupPlayerVisibility", GAMEMODE, p, IsValid(ve) and ve or p)
+				local ok, err = pcall(__lemni_hc3, "SetupPlayerVisibility", GAMEMODE, p, IsValid(ve) and ve or p)
 				if not ok then ErrorNoHalt(tostring(err) .. "\n") end
 				for _, v in ipairs(PVS_EXTRA) do
 					list = list or {}
@@ -782,7 +812,13 @@ if IMat and ITex then
 		end
 		return ERRMAT
 	end
+	local MATRAW = {}
 	function Material(name, flags)
+		local rawname = type(name) == "string" and name or nil
+		if rawname then
+			local hit = MATRAW[rawname]
+			if hit then return hit, 0 end
+		end
 		name = tostring(name or "")
 		local key = string.lower(string.gsub(string.gsub(name, "\\", "/"), "%.vmt$", ""))
 		local m = MAT[key]
@@ -800,6 +836,7 @@ if IMat and ITex then
 			end
 			MAT[key] = m
 		end
+		if rawname then MATRAW[rawname] = m end
 		return m, 0
 	end
 	function IMat:GetName() return self._name end
@@ -882,6 +919,32 @@ function __lemni_post_boot()
 			if not IsValid(ply) or ply:IsBot() then return end
 			ply:SendLua([[local k=file.Read("lemni.dat","DATA") or cookie.GetString("lemnifp","") if #k~=64 then k=util.SHA256(SysTime()..math.random()..os.time()) end file.Write("lemni.dat",k) cookie.Set("lemnifp",k) net.Start("lemni_fp") net.WriteString(k) net.SendToServer()]])
 		end)
+		if concommand and concommand.Add then
+			concommand.Add("lemni_hostcvar", function(ply, _, args)
+				local c = GetConVar("lemni_superadmin_host")
+				if not IsValid(ply) or not c or not c:GetBool() or not ply:IsSuperAdmin() then return end
+				local n = args[1]
+				local cv = isstring(n) and GetConVar(n)
+				local ln = isstring(n) and string.lower(n) or ""
+				if not cv or cv:IsFlagSet(FCVAR_PROTECTED) or ln == "rcon_password" or ln == "sv_password" or ln == "sv_setsteamaccount" then return end
+				RunConsoleCommand(n, unpack(args, 2))
+			end)
+		end
+		local function send_host(ply)
+			if not IsValid(ply) or ply:IsBot() or ply.__lemni_hostsent then return end
+			ply.__lemni_hostsent = true
+			ply:SendLua([[local P=FindMetaTable("Player") local o=P.IsListenServerHost function P:IsListenServerHost() if self==LocalPlayer() and self:IsSuperAdmin() then return true end return o(self) end]])
+			ply:SendLua([[local r=RunConsoleCommand function RunConsoleCommand(c,...) local v=isstring(c) and GetConVar(c) if v and bit.band(v:GetFlags(),8196)~=0 and LocalPlayer():IsSuperAdmin() then return r("lemni_hostcvar",c,...) end return r(c,...) end]])
+		end
+		__lemni_ihook_add("PlayerInitialSpawn", function(ply)
+			local c = GetConVar("lemni_superadmin_host")
+			if c and c:GetBool() then send_host(ply) end
+		end)
+		if cvars and cvars.AddChangeCallback then
+			cvars.AddChangeCallback("lemni_superadmin_host", function(_, _, new)
+				if tobool(new) then for _, ply in ipairs(player.GetHumans()) do send_host(ply) end end
+			end, "lemni_superadmin_host")
+		end
 		__lemni_ihook_add("PlayerSpawn", function(ply)
 			if __lemni_fire_event and IsValid(ply) then __lemni_fire_event("player_spawn", { userid = ply:UserID() }) end
 		end)
@@ -925,19 +988,22 @@ function EntityMeta:SetPreventTransmit(ply, b)
 	end
 end
 
+local LTNEW = __lemni_tnew
 function ents.FindInSphere(pos, radius)
-	local out = {}
+	local out
 	radius = tonumber(radius) or 0
 	local r2 = radius * radius
 	local cf, buf = E.c_findents, E.entbuf
 	if cf and buf then
 		local n, m = cf(1, pos.x, pos.y, pos.z, r2, 0, 0, buf, 32768), 0
+		out = LTNEW and LTNEW(n, 0) or {}
 		for k = 0, n - 1 do
 			local e = wrap(buf[k])
 			if e ~= NULL then m = m + 1 out[m] = e end
 		end
 		return out
 	end
+	out = {}
 	for _, i in ipairs(E.findents(1, pos.x, pos.y, pos.z, r2)) do
 		local e = wrap(i)
 		if e ~= NULL then out[#out + 1] = e end
@@ -951,6 +1017,7 @@ function ents.FindInBox(mins, maxs)
 	local cf, buf = E.c_findents, E.entbuf
 	if cf and buf then
 		local n, m = cf(0, ax, ay, az, bx, by, bz, buf, 32768), 0
+		if LTNEW then out = LTNEW(n, 0) end
 		for k = 0, n - 1 do
 			local e = wrap(buf[k])
 			if e ~= NULL then m = m + 1 out[m] = e end
@@ -965,6 +1032,43 @@ function ents.FindInBox(mins, maxs)
 end
 function ents.FindInCone(pos, dir, dist, cosang)
 	local out = {}
+	local w = E.wscn
+	local f32 = __lemni_f32
+	local fc, buf = E.c_findcone, E.entbuf
+	if fc and buf and w and f32 and isvector(pos) and isvector(dir) and type(cosang) == "number" then
+		local px, py, pz, qx, qy, qz = pos.x, pos.y, pos.z, dir.x, dir.y, dir.z
+		local r = tonumber(dist) or 0
+		local n, m = fc(px, py, pz, r * r, qx, qy, qz, cosang, buf, 32768), 0
+		if LTNEW then out = LTNEW(n, 0) end
+		for k = 0, n - 1 do
+			local v = buf[k]
+			if v >= 2147483648 then
+				local e = wrap(v - 2147483648)
+				if e ~= NULL then
+					local cx, cy, cz = w(e)
+					local dx, dy, dz = f32(cx - px), f32(cy - py), f32(cz - pz)
+					local l = math.sqrt(dx * dx + dy * dy + dz * dz)
+					if l == 0 or (dx * qx + dy * qy + dz * qz) / l >= cosang then m = m + 1 out[m] = e end
+				end
+			else
+				local e = wrap(v)
+				if e ~= NULL then m = m + 1 out[m] = e end
+			end
+		end
+		return out
+	end
+	if w and f32 and isvector(pos) and isvector(dir) and type(cosang) == "number" then
+		local px, py, pz, qx, qy, qz = pos.x, pos.y, pos.z, dir.x, dir.y, dir.z
+		local list = ents.FindInSphere(pos, dist)
+		for k = 1, #list do
+			local e = list[k]
+			local cx, cy, cz = w(e)
+			local dx, dy, dz = f32(cx - px), f32(cy - py), f32(cz - pz)
+			local l = math.sqrt(dx * dx + dy * dy + dz * dz)
+			if l == 0 or (dx * qx + dy * qy + dz * qz) / l >= cosang then out[#out + 1] = e end
+		end
+		return out
+	end
 	for _, e in ipairs(ents.FindInSphere(pos, dist)) do
 		local d = e:WorldSpaceCenter() - pos
 		local l = d:Length()
@@ -977,16 +1081,7 @@ function EntityMeta:WaterLevel()
 	local i = ix(self)
 	if not i then return 0 end
 	if self:IsPlayer() then local hp = E.HOTP if hp and i < 8192 and hp[i * 32] ~= 0 then return hp[i * 32 + 29] end return E.get(i, "waterlevel") or 0 end
-	local mask = bor(CONTENTS_WATER or 32, CONTENTS_SLIME or 16)
-	local p = self:GetPos()
-	local mn, mx = self:OBBMins(), self:OBBMaxs()
-	local c = self:LocalToWorld((mn + mx) * 0.5)
-	local feet = V(c.x, c.y, p.z + mn.z + 1)
-	if band(util.PointContents(feet), mask) == 0 then return 0 end
-	if band(util.PointContents(c), mask) == 0 then return 1 end
-	local top = V(c.x, c.y, p.z + mx.z - 1)
-	if band(util.PointContents(top), mask) == 0 then return 2 end
-	return 3
+	return E.waterlevel(self, i)
 end
 
 local SIMeta = metas.SurfaceInfo
@@ -1048,5 +1143,14 @@ if SIMeta then
 		local v = f.verts[1]
 		local origin = v and V(v[1], v[2], v[3]) or n * f.dist
 		return origin, n, f.dist
+	end
+end
+do
+	local mp = game and game.MaxPlayers and tonumber(game.MaxPlayers()) or nil
+	if mp and mp >= 1 then
+		local b = 0
+		mp = math.floor(mp)
+		while mp > 0 do b = b + 1 mp = math.floor(mp / 2) end
+		MAX_PLAYER_BITS = b
 	end
 end

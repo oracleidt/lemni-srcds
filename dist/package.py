@@ -18,7 +18,8 @@ def run(cmd, env=None):
 
 def build(skip):
     env = dict(os.environ)
-    env.pop('NoDefaultCurrentDirectoryInExePath', None)
+    for k in [k for k in env if k.upper() == 'NODEFAULTCURRENTDIRECTORYINEXEPATH']:
+        env.pop(k, None)
     profile = env.get('LEMNI_PGO_PROFILE')
     if profile and os.path.exists(profile):
         flags = '-Cprofile-use=%s -Cllvm-args=-no-pgo-warn-mismatch' % profile.replace('\\', '/')
@@ -90,7 +91,8 @@ def sign(v):
         return
     env = dict(os.environ)
     env.pop('RUSTFLAGS', None)
-    env.pop('NoDefaultCurrentDirectoryInExePath', None)
+    for k in [k for k in env if k.upper() == 'NODEFAULTCURRENTDIRECTORYINEXEPATH']:
+        env.pop(k, None)
     run(['cargo', 'build', '--profile', 'dist', '-p', 'lemni-sign'], env)
     tool = os.path.join(TARGET_DIR, 'dist', 'lemni-sign.exe' if os.name == 'nt' else 'lemni-sign')
     for z in zips:

@@ -32,7 +32,7 @@ pub struct CollisionModel {
     bbox: Vec<[f32; 6]>,
     sides: Vec<BrushSide>,
     pub models: Vec<Model>,
-    pub surfaces: Vec<(i32, String)>,
+    pub surfaces: Vec<(i32, std::sync::Arc<str>)>,
 }
 
 thread_local! {
@@ -99,12 +99,12 @@ impl CollisionModel {
             models: b.models()?,
             surfaces: {
                 let names = b.texdata_names().unwrap_or_default();
-                b.texinfos().unwrap_or_default().into_iter().map(|t| (t.flags, names.get(t.texdata.max(0) as usize).cloned().unwrap_or_default())).collect()
+                b.texinfos().unwrap_or_default().into_iter().map(|t| (t.flags, std::sync::Arc::<str>::from(names.get(t.texdata.max(0) as usize).map(|s| s.as_str()).unwrap_or("")))).collect()
             },
         })
     }
 
-    pub fn surface(&self, texinfo: i32) -> Option<&(i32, String)> {
+    pub fn surface(&self, texinfo: i32) -> Option<&(i32, std::sync::Arc<str>)> {
         if texinfo < 0 {
             return None;
         }

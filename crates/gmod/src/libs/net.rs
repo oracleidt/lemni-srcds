@@ -301,12 +301,24 @@ fn targets_of(lua: &Lua, v: &Value) -> Vec<u32> {
 
 static FNET: parking_lot::RwLock<Option<Arc<Mutex<NetState>>>> = parking_lot::RwLock::new(None);
 
+static FNET_GEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+thread_local! {
+    static FNET_TL: std::cell::RefCell<(u32, Option<Arc<Mutex<NetState>>>)> = const { std::cell::RefCell::new((0, None)) };
+}
+
 fn fnet<R>(def: R, f: impl FnOnce(&mut NetState) -> R) -> R {
-    let g = FNET.read();
-    match g.as_ref() {
-        Some(s) => f(&mut s.lock()),
-        None => def,
-    }
+    let gen = FNET_GEN.load(std::sync::atomic::Ordering::Acquire);
+    FNET_TL.with(|c| {
+        if c.borrow().0 != gen {
+            *c.borrow_mut() = (gen, FNET.read().clone());
+        }
+        let b = c.borrow();
+        match b.1.as_ref() {
+            Some(s) => f(&mut s.lock()),
+            None => def,
+        }
+    })
 }
 
 extern "C" fn ffi_start(id: u32, unrel: i32) -> i32 {
@@ -339,6 +351,63 @@ extern "C" fn ffi_wuint(v: f64, bits: f64, signed: i32) {
     })
 }
 
+extern "C" fn ffi_wstr(p: *const u8, len: usize) {
+    if p.is_null() {
+        return;
+    }
+    let b = unsafe { std::slice::from_raw_parts(p, len) };
+    fnet((), |g| {
+        if let Some((w, _)) = g.out.as_mut() {
+            w.string(b);
+        }
+    })
+}
+
+extern "C" fn ffi_wnum(v: f64, kind: i32) {
+    fnet((), |g| {
+        if let Some((w, _)) = g.out.as_mut() {
+            match kind {
+                0 => w.raw_u64((v as f32).to_bits() as u64, 32),
+                1 => w.raw_u64(v.to_bits(), 64),
+                _ => w.one_bit(v != 0.0),
+            }
+        }
+    })
+}
+
+extern "C" fn ffi_wvec(x: f64, y: f64, z: f64, kind: i32) {
+    fnet((), |g| {
+        if let Some((w, _)) = g.out.as_mut() {
+            let v = [x as f32, y as f32, z as f32];
+            if kind == 2 {
+                w.vec3_normal(v);
+            } else {
+                w.vec3_coord(v);
+            }
+        }
+    })
+}
+
+extern "C" fn ffi_send(list: *const u32, n: i32, mode: i32) {
+    if list.is_null() || n < 0 {
+        return;
+    }
+    let ids = unsafe { std::slice::from_raw_parts(list, n as usize) }.to_vec();
+    let Some((b, unreliable)) = fnet(None, |g| g.out.take()) else { return };
+    if b.overflow {
+        return;
+    }
+    let bits = b.w.bits_written();
+    let target = if mode == 1 { Target::AllExcept(ids) } else { Target::Players(ids) };
+    let mut data = Some(b.w.into_bytes());
+    let mut tgt = Some(target);
+    if !crate::ffiapi::with_direct(|e| e.push_net(tgt.take().unwrap_or(Target::All), data.take().unwrap_or_default(), bits, unreliable)) {
+        if let (Some(data), Some(target)) = (data, tgt) {
+            crate::ffiapi::with_mut((), |e| e.command(EngineCmd::Net { target, data, bits, unreliable }));
+        }
+    }
+}
+
 extern "C" fn ffi_broadcast() {
     let Some((b, unreliable)) = fnet(None, |g| g.out.take()) else { return };
     if b.overflow {
@@ -357,11 +426,16 @@ pub fn install(rt: &Runtime, st: Arc<Mutex<NetState>>) -> mlua::Result<()> {
     let lua = &rt.lua;
     let n = lua.create_table()?;
     *FNET.write() = Some(st.clone());
+    FNET_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     let ff = lua.create_table()?;
     ff.set("start", ffi_start as extern "C" fn(u32, i32) -> i32 as usize as f64)?;
     ff.set("started", ffi_started as extern "C" fn() -> i32 as usize as f64)?;
     ff.set("wuint", ffi_wuint as extern "C" fn(f64, f64, i32) as usize as f64)?;
     ff.set("broadcast", ffi_broadcast as extern "C" fn() as usize as f64)?;
+    ff.set("wstr", ffi_wstr as extern "C" fn(*const u8, usize) as usize as f64)?;
+    ff.set("wnum", ffi_wnum as extern "C" fn(f64, i32) as usize as f64)?;
+    ff.set("wvec", ffi_wvec as extern "C" fn(f64, f64, f64, i32) as usize as f64)?;
+    ff.set("send", ffi_send as extern "C" fn(*const u32, i32, i32) as usize as f64)?;
     n.set("__ffi", ff)?;
     let s2 = st.clone();
     n.set(

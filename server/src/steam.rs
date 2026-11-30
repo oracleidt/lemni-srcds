@@ -66,7 +66,33 @@ fn gs() -> Option<Arc<GameServer>> {
     GS.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+static P2P: AtomicBool = AtomicBool::new(false);
+static P2P_RELIABLE: AtomicBool = AtomicBool::new(false);
+
+pub fn p2p_active() -> bool {
+    P2P.load(Ordering::Relaxed)
+}
+
+pub fn send_p2p(steam_id: u64, data: &[u8]) {
+    if let Some(g) = gs() {
+        let reliable = P2P_RELIABLE.load(Ordering::Relaxed) || data.len() > 1200;
+        if data.len() > 0x10_0000 {
+            crate::conln!("Packet too large ({}) for P2P?", data.len());
+        }
+        g.send_p2p(steam_id, data, reliable);
+    }
+}
+
+pub fn read_p2p(buf: &mut Vec<u8>) -> Option<u64> {
+    if !p2p_active() {
+        return None;
+    }
+    gs()?.read_p2p(buf)
+}
+
 pub fn register(cvars: &cvar::Registry) {
+    cvars.register("p2p_enabled", "1", 0, "Allow clients to connect to your listen server via Steam's peer-to-peer API.");
+    cvars.register("p2p_force_reliable", "0", 0, "Force all messages to be sent through the reliable P2P channel.");
     cvars.register(
         "sv_steamblockingcheck",
         "0",
@@ -187,6 +213,9 @@ fn init(srv: &mut Server) {
     let lan = srv.cvars.int("sv_lan") != 0 || srv.cfg.lan;
     LAN.store(lan, Ordering::Relaxed);
     if lan {
+        if srv.cfg.p2p {
+            crate::conln!("     Steam P2P cannot function with sv_lan 1!");
+        }
         info!("sv_lan 1: Steam authentication and master server registration disabled, LAN clients only");
         state().mode = Mode::Lan;
         return;
@@ -329,6 +358,7 @@ static LAST_PLAYERS: Mutex<Option<Instant>> = Mutex::new(None);
 const STEAM_RETRY: Duration = Duration::from_secs(60);
 
 pub fn frame(srv: &mut Server) {
+    P2P_RELIABLE.store(srv.cvars.int("p2p_force_reliable") != 0, Ordering::Relaxed);
     let retry = {
         let mut st = state();
         if st.mode == Mode::Unavailable && st.init_retry_at.is_some_and(|t| Instant::now() >= t) {
@@ -440,8 +470,23 @@ fn handle_event(srv: &mut Server, gs: &GameServer, ev: Event) {
                 srv.steam_id = id;
                 srv.refresh_query();
             }
+            if srv.cfg.p2p && id != 0 && gs.has_p2p() {
+                P2P.store(true, Ordering::Relaxed);
+                crate::conln!("");
+                crate::conln!("------------------------ Steam P2P ------------------------");
+                crate::conln!("Run the following command in a client's console to connect:");
+                crate::conln!("         `connect p2p:{id}`");
+                crate::conln!("-----------------------------------------------------------");
+                crate::conln!("");
+            }
             state().synced = None;
         }
+        Event::P2PSessionRequest { steam_id } => {
+            if P2P.load(Ordering::Relaxed) && srv.cvars.int("p2p_enabled") != 0 {
+                gs.accept_p2p(steam_id);
+            }
+        }
+        Event::P2PSessionConnectFail { .. } => {}
         Event::ServerConnectFailure { result, still_retrying } => {
             let using_token = state().using_token;
             warn!("Could not establish connection to Steam servers. ({})", steam::eresult_name(result));

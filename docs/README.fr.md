@@ -26,6 +26,8 @@
 - [Connexion rapide](#connexion-rapide)
 - [Véhicules fluides](#véhicules-fluides)
 - [Anti-crash](#anti-crash)
+- [Pair à pair (P2P)](#pair-à-pair-p2p)
+- [Superadmins comme hôte](#superadmins-comme-hôte)
 - [Modules binaires](#modules-binaires)
 - [Authentification Steam](#authentification-steam)
 - [Mises à jour automatiques](#mises-à-jour-automatiques)
@@ -97,6 +99,7 @@ Les options liées à une variable console ne changent que sa valeur par défaut
 | --- | --- | --- |
 | `fast_join` | `true` | Envoie le Lua côté client en quelques paquets compressés au lieu de centaines de fichiers. Voir [Connexion rapide](#connexion-rapide). |
 | `auto_restart` | `true` | Redémarre automatiquement le serveur quand il crashe. Voir [Anti-crash](#anti-crash). |
+| `p2p` | `false` | Permet aux joueurs de rejoindre via le pair à pair de Steam, sans ouvrir de port. Identique à l'option de lancement `-p2p`. Voir [Pair à pair (P2P)](#pair-à-pair-p2p). |
 
 ### [updates]
 
@@ -121,6 +124,8 @@ Les options liées à une variable console ne changent que sa valeur par défaut
 | Option | Défaut | Description |
 | --- | --- | --- |
 | `smooth_vehicles` | `true` | Conduite plus fluide que celle d'origine. Voir [Véhicules fluides](#véhicules-fluides). `false` redonne la conduite Source d'origine. |
+| `bot_wander` | `false` | Les bots ajoutés avec la commande `bot` se déplacent seuls et tournent devant les murs. `false` les laisse immobiles comme sur le serveur d'origine. |
+| `superadmin_host` | `false` | Les superadmins comptent comme l'hôte du serveur. Voir [Superadmins comme hôte](#superadmins-comme-hôte). |
 
 ### [performance]
 
@@ -143,6 +148,7 @@ Les options liées à une variable console ne changent que sa valeur par défaut
 [general]
 fast_join = true
 auto_restart = true
+p2p = false
 
 [updates]
 auto_update = true
@@ -157,6 +163,8 @@ show_ip = false
 
 [gameplay]
 smooth_vehicles = true
+bot_wander = false
+superadmin_host = false
 
 [performance]
 perf_report = false
@@ -200,9 +208,36 @@ Si le serveur crashe juste après chaque démarrage (par exemple un addon cassé
 
 Mettez `auto_restart = false`, ou ajoutez `-norestart` aux options de lancement, pour le désactiver.
 
+## Pair à pair (P2P)
+
+Comme le serveur dédié d'origine, Lemni SRCDS peut accueillir les joueurs via le réseau pair à pair de Steam. Les joueurs se connectent alors au Steam ID du serveur au lieu de son adresse IP, donc le serveur fonctionne derrière une box ou un pare-feu sans ouvrir de port.
+
+Activez-le avec l'option de lancement `-p2p`, ou avec `p2p = true` dans la section `[general]` de `lemni.ini`. Une fois le serveur connecté à Steam, la console affiche la commande à utiliser :
+
+```
+------------------------ Steam P2P ------------------------
+Run the following command in a client's console to connect:
+         `connect p2p:90298587634253825`
+-----------------------------------------------------------
+```
+
+- Le P2P a besoin de Steam, il ne fonctionne donc pas avec `sv_lan 1`.
+- Les connexions par IP continuent de fonctionner en même temps.
+- Une connexion anonyme donne un nouveau Steam ID au serveur à chaque démarrage. Utilisez `sv_setsteamaccount` avec un jeton de serveur de jeu pour garder la même adresse `p2p:`.
+- `status` affiche `address : p2p:<steam id>` et les joueurs P2P ont `p2p:<steam id>` comme adresse.
+- `p2p_enabled 0` refuse les nouveaux joueurs P2P. `p2p_force_reliable 1` envoie chaque paquet par le canal P2P fiable (utile sur une mauvaise connexion, au prix d'un peu de latence).
+
+## Superadmins comme hôte
+
+Sur un serveur dédié personne n'est l'hôte, donc `IsListenServerHost()` renvoie toujours false et les options réservées à l'hôte du menu NPCs (Disable Thinking, Ignore Players, Keep Corpses, etc.) restent grisées. C'est pareil sur le serveur d'origine.
+
+Avec `superadmin_host = true` dans la section `[gameplay]` de `lemni.ini`, chaque superadmin compte comme l'hôte : `IsListenServerHost()` renvoie true pour lui sur le serveur et dans son jeu, et ces options du menu fonctionnent pour lui. Ses changements sont appliqués au serveur, sauf les réglages protégés comme `rcon_password` et `sv_password`. Les autres joueurs ne sont pas concernés. C'est désactivé par défaut, ce qui garde le comportement d'origine. La variable console `lemni_superadmin_host` le change pendant que le serveur tourne.
+
 ## Modules binaires
 
 Les modules binaires (`lua/bin/gmsv_<nom>_win64.dll` sous Windows, `lua/bin/gmsv_<nom>_linux64.dll` sous Linux) se chargent avec `require` comme sur le serveur d'origine. Lemni SRCDS fournit les fonctions `lua_shared` et `tier0` utilisées par ces modules, sur les deux systèmes. Les modules 32 bits ne peuvent pas se charger dans le serveur 64 bits, utilisez donc les versions 64 bits de vos modules (par exemple `gmsv_mysqloo_linux64.dll`, pas `gmsv_mysqloo_linux.dll`).
+
+Sous Linux, les modules qui cherchent eux-mêmes `lua_shared.so` par son chemin (par exemple le module wOS crypt) le trouvent aussi. Si un module binaire fait crasher le serveur, la console affiche le module et la fonction responsables.
 
 ## Authentification Steam
 

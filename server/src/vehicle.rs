@@ -132,7 +132,7 @@ fn load_model(vfs: &vfs::Vfs, path: &str) -> Option<mdl::Model> {
     let mut queue = m.includes.clone();
     while let Some(inc) = queue.pop() {
         let ip = inc.replace('\\', "/").to_ascii_lowercase();
-        if !seen.insert(ip.clone()) || seen.len() > 32 {
+        if !seen.insert(ip.clone()) || seen.len() > 1024 {
             continue;
         }
         if let Some(d) = vfs.read(&ip, vfs::PathId::Game) {

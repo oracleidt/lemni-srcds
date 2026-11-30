@@ -174,6 +174,10 @@ pub struct World {
     pub baseline_stamp: u64,
     pub hotf: Box<[f64]>,
     pub hotcode: Vec<Box<[u8]>>,
+    pub mirror: Box<[f64]>,
+    pub mvalid: Box<[u64]>,
+    mirror_names: Vec<String>,
+    mirror_code: Vec<Box<[u8]>>,
     pub pos: Box<[[f32; 3]]>,
     pub ang: Box<[[f32; 3]]>,
     pub order: Vec<u32>,
@@ -198,6 +202,35 @@ pub const HOT_POSFLAGS: usize = 31;
 pub const HOT_BUTTONS: usize = 28;
 pub const HOT_D: usize = 4;
 pub const HOT_STRIDE: usize = 32;
+pub const MSLOTS: usize = 64;
+
+fn mirror_write(mirror: &mut [f64], mvalid: &mut [u64], idx: usize, slot: usize, v: &Value) {
+    let base = idx * MSLOTS + slot;
+    match v {
+        Value::Vector(x) if slot + 2 < MSLOTS && base + 2 < mirror.len() => {
+            mirror[base] = x[0] as f64;
+            mirror[base + 1] = x[1] as f64;
+            mirror[base + 2] = x[2] as f64;
+            mvalid[idx] |= 1u64 << slot;
+        }
+        _ => match mirror_value(v) {
+            Some(f) if base < mirror.len() => {
+                mirror[base] = f;
+                mvalid[idx] |= 1u64 << slot;
+            }
+            _ => mvalid[idx] &= !(1u64 << slot),
+        },
+    }
+}
+
+fn mirror_value(v: &Value) -> Option<f64> {
+    match v {
+        Value::Int(i) => Some(*i as f64),
+        Value::Float(f) => Some(*f as f64),
+        Value::VectorXY(x) => Some(f64::from_bits(((x[1].to_bits() as u64) << 32) | x[0].to_bits() as u64)),
+        _ => None,
+    }
+}
 pub const HOT_ACTIVE: usize = 17;
 pub const HOT_WGEN: usize = 18;
 pub const HOT_DMASK: usize = 19;
@@ -289,13 +322,60 @@ impl World {
                 a
             })
             .collect();
-        Self { reg, ents: vec![None; MAX_ENTS], next_serial: vec![0; MAX_ENTS], tick: 1, high_water: 0, full_store: Default::default(), time: 0.0, force_next: None, free_time: vec![0.0; MAX_EDICTS], free_ok: (0..MAX_EDICTS as u32).collect(), free_wait: VecDeque::new(), nonedict_hint: MAX_EDICTS, live: vec![0u32; MAX_ENTS].into_boxed_slice(), edict_high: 0, trace_gen: 0, np_gen: 0, np_split: 128, watch, hot: vec![0u64; MAX_EDICTS * HOT_STRIDE / 2].into_boxed_slice(), baselines: Default::default(), baseline_stamp: u64::MAX, hotf: vec![0f64; MAX_EDICTS * HOT_FSTRIDE].into_boxed_slice(), hotcode, pos: vec![[0.0f32; 3]; MAX_EDICTS].into_boxed_slice(), ang: vec![[0.0f32; 3]; MAX_EDICTS].into_boxed_slice(), order: Vec::new(), order_hold: None, origin_prop, script_prop, owner_prop, owner_props, parent_prop, model_prop, spatial_prop, spatial_gen: 1, bounds_prop }
+        let mirror_code: Vec<Box<[u8]>> = reg.classes.iter().map(|c| vec![0u8; c.flat.len()].into_boxed_slice()).collect();
+        Self { reg, ents: vec![None; MAX_ENTS], next_serial: vec![0; MAX_ENTS], tick: 1, high_water: 0, full_store: Default::default(), time: 0.0, force_next: None, free_time: vec![0.0; MAX_EDICTS], free_ok: (0..MAX_EDICTS as u32).collect(), free_wait: VecDeque::new(), nonedict_hint: MAX_EDICTS, live: vec![0u32; MAX_ENTS].into_boxed_slice(), edict_high: 0, trace_gen: 0, np_gen: 0, np_split: 128, watch, hot: vec![0u64; MAX_EDICTS * HOT_STRIDE / 2].into_boxed_slice(), baselines: Default::default(), baseline_stamp: u64::MAX, hotf: vec![0f64; MAX_EDICTS * HOT_FSTRIDE].into_boxed_slice(), mirror_code, hotcode, mirror: vec![0f64; MAX_EDICTS * MSLOTS].into_boxed_slice(), mvalid: vec![0u64; MAX_EDICTS].into_boxed_slice(), mirror_names: Vec::new(), pos: vec![[0.0f32; 3]; MAX_EDICTS].into_boxed_slice(), ang: vec![[0.0f32; 3]; MAX_EDICTS].into_boxed_slice(), order: Vec::new(), order_hold: None, origin_prop, script_prop, owner_prop, owner_props, parent_prop, model_prop, spatial_prop, spatial_gen: 1, bounds_prop }
+    }
+
+    pub fn mirror_register(&mut self, name: &str) -> Option<usize> {
+        if let Some(s) = self.mirror_names.iter().position(|n| n == name) {
+            return Some(s);
+        }
+        let vector = self.reg.classes.iter().any(|c| c.index.get(name).is_some_and(|&p| c.flat.get(p).is_some_and(|f| f.kind == sendtable::PropType::Vector)));
+        let width = if vector { 3 } else { 1 };
+        if self.mirror_names.len() + width > MSLOTS {
+            return None;
+        }
+        let slot = self.mirror_names.len();
+        self.mirror_names.push(name.to_string());
+        for _ in 1..width {
+            self.mirror_names.push(String::new());
+        }
+        for (ci, c) in self.reg.classes.iter().enumerate() {
+            if let Some(&p) = c.index.get(name) {
+                if p < self.mirror_code[ci].len() {
+                    self.mirror_code[ci][p] = slot as u8 + 1;
+                }
+            }
+        }
+        for idx in 0..self.edict_high.min(MAX_EDICTS) {
+            let Some(e) = self.ents[idx].as_ref() else { continue };
+            let Some(&p) = self.reg.classes[e.class].index.get(name) else { continue };
+            if let Some(v) = e.values.get(p) {
+                mirror_write(&mut self.mirror, &mut self.mvalid, idx, slot, v);
+            }
+        }
+        Some(slot)
+    }
+
+    fn mirror_fill(&mut self, idx: usize) {
+        self.mvalid[idx] = 0;
+        let Some(e) = self.ents[idx].as_ref() else { return };
+        let code = &self.mirror_code[e.class];
+        for (p, &c) in code.iter().enumerate() {
+            if c == 0 {
+                continue;
+            }
+            if let Some(v) = e.values.get(p) {
+                mirror_write(&mut self.mirror, &mut self.mvalid, idx, (c - 1) as usize, v);
+            }
+        }
     }
 
     fn hot_fill(&mut self, idx: usize) {
         if idx >= MAX_EDICTS {
             return;
         }
+        self.mirror_fill(idx);
         let b = idx * HOT_STRIDE;
         let wgen = hget(&self.hot, b + HOT_WGEN);
         for k in 0..HOT_STRIDE {
@@ -649,6 +729,12 @@ impl World {
                     }
                 }
                 let parent_changed = prop == self.parent_prop[e.class] || prop == self.owner_props[e.class].0 || prop == self.owner_props[e.class].1;
+                if idx < MAX_EDICTS {
+                    let c = self.mirror_code[e.class].get(prop).copied().unwrap_or(0);
+                    if c != 0 {
+                        mirror_write(&mut self.mirror, &mut self.mvalid, idx, (c - 1) as usize, &v);
+                    }
+                }
                 e.values[prop] = v;
                 e.prop_tick[prop] = tick;
                 e.record(tick, prop);

@@ -97,7 +97,10 @@ pub fn create_phys_for(g: &mut Game, idx: usize) -> bool {
         }
         return false;
     }
-    if (cls.starts_with("prop_dynamic") || cls == "prop_door_rotating") && solid == 6 {
+    if cls.starts_with("prop_dynamic") {
+        return g.phys_create_model_shadow(idx);
+    }
+    if cls == "prop_door_rotating" && solid == 6 {
         return g.phys_create(idx, "model", [0.0; 3], false);
     }
     false

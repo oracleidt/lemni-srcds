@@ -207,7 +207,6 @@ local function checker(e)
 	return c
 end
 local gen = __lemni_loadstring
-__lemni_loadstring = nil
 local function wrap(f, sig)
 	local n = #sig
 	local order = sig.order

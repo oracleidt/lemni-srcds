@@ -15,4 +15,7 @@ if off and getinfo and getup then
 		f = nxt
 	end
 end
+if off and __lemni_hook_nojit then
+	for _, f in ipairs(__lemni_hook_nojit) do off(f, true) end
+end
 if __lemni_jitflush then __lemni_jitflush() end

@@ -26,6 +26,8 @@
 - [Fast join](#fast-join)
 - [Smooth vehicles](#smooth-vehicles)
 - [Anti-crash](#anti-crash)
+- [Peer to peer (P2P)](#peer-to-peer-p2p)
+- [Superadmins as host](#superadmins-as-host)
 - [Binary modules](#binary-modules)
 - [Steam authentication](#steam-authentication)
 - [Automatic updates](#automatic-updates)
@@ -97,6 +99,7 @@ Options that map to a console variable only change its default value, so `server
 | --- | --- | --- |
 | `fast_join` | `true` | Send clientside Lua as a few compressed packs instead of hundreds of files. See [Fast join](#fast-join). |
 | `auto_restart` | `true` | Restart the server automatically when it crashes. See [Anti-crash](#anti-crash). |
+| `p2p` | `false` | Let players join through Steam peer to peer, without port forwarding. Same as the `-p2p` launch option. See [Peer to peer (P2P)](#peer-to-peer-p2p). |
 
 ### [updates]
 
@@ -121,6 +124,8 @@ Options that map to a console variable only change its default value, so `server
 | Option | Default | Description |
 | --- | --- | --- |
 | `smooth_vehicles` | `true` | Smoother vehicle handling than stock. See [Smooth vehicles](#smooth-vehicles). `false` gives the stock Source handling. |
+| `bot_wander` | `false` | Bots added with the `bot` command walk around on their own and turn at walls. `false` keeps them standing still like on a stock server. |
+| `superadmin_host` | `false` | Superadmins count as the listen server host. See [Superadmins as host](#superadmins-as-host). |
 
 ### [performance]
 
@@ -143,6 +148,7 @@ Options that map to a console variable only change its default value, so `server
 [general]
 fast_join = true
 auto_restart = true
+p2p = false
 
 [updates]
 auto_update = true
@@ -157,6 +163,8 @@ show_ip = false
 
 [gameplay]
 smooth_vehicles = true
+bot_wander = false
+superadmin_host = false
 
 [performance]
 perf_report = false
@@ -200,9 +208,36 @@ If the server keeps crashing right after starting (for example a broken addon or
 
 Set `auto_restart = false`, or add `-norestart` to the launch options, to disable it.
 
+## Peer to peer (P2P)
+
+Like the stock dedicated server, Lemni SRCDS can accept players through Steam's peer to peer network. Players then connect to the server's Steam ID instead of its IP address, so the server works behind a router or a firewall without opening any port.
+
+Turn it on with the `-p2p` launch option, or with `p2p = true` in the `[general]` section of `lemni.ini`. Once the server is logged on to Steam, the console shows the command players need:
+
+```
+------------------------ Steam P2P ------------------------
+Run the following command in a client's console to connect:
+         `connect p2p:90298587634253825`
+-----------------------------------------------------------
+```
+
+- P2P needs Steam, so it does not work with `sv_lan 1`.
+- Normal IP connections keep working at the same time.
+- An anonymous login gives the server a new Steam ID at every start. Use `sv_setsteamaccount` with a game server token to keep the same `p2p:` address.
+- `status` shows `address : p2p:<steam id>` and P2P players show `p2p:<steam id>` as their address.
+- `p2p_enabled 0` refuses new P2P players. `p2p_force_reliable 1` sends every packet through the reliable P2P channel (it can help on a bad connection, at the cost of a little latency).
+
+## Superadmins as host
+
+On a dedicated server nobody is the listen server host, so `IsListenServerHost()` is always false and the host only options of the NPCs menu (Disable Thinking, Ignore Players, Keep Corpses, and so on) stay greyed out. This is the same on the stock server.
+
+With `superadmin_host = true` in the `[gameplay]` section of `lemni.ini`, every superadmin counts as the host: `IsListenServerHost()` returns true for them on the server and on their game, and those menu options work for them. The changes they make are applied to the server, except protected settings such as `rcon_password` and `sv_password`. Other players are not affected. It is off by default, which keeps the stock behaviour. The `lemni_superadmin_host` console variable changes it while the server runs.
+
 ## Binary modules
 
 Binary modules (`lua/bin/gmsv_<name>_win64.dll` on Windows, `lua/bin/gmsv_<name>_linux64.dll` on Linux) load with `require` as on the stock server. Lemni SRCDS provides the `lua_shared` and `tier0` functions these modules use, on both systems. 32-bit modules cannot load in the 64-bit server, so use the 64-bit builds of your modules (for example `gmsv_mysqloo_linux64.dll`, not `gmsv_mysqloo_linux.dll`).
+
+On Linux, modules that look up `lua_shared.so` by path themselves (for example the wOS crypt module) find it too. If a binary module crashes the server, the console prints the module and the function that caused it.
 
 ## Steam authentication
 

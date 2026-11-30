@@ -493,7 +493,7 @@ impl Server {
             user_id: client.user_id,
             name: c.name.clone(),
             steam_id64: c.steam_id,
-            address: from.to_string(),
+            address: crate::net::display_addr(&from),
             bot: false,
             ping: 0,
             connect_time: self.start.elapsed().as_secs_f64(),
@@ -504,6 +504,7 @@ impl Server {
             timeout: 0.0,
         };
         self.game.lock().players[slot] = Some(PlayerSlot::new(pd));
+        gmod::userinfo_changed(slot + 1);
         self.clients[slot] = Some(client);
         self.update_userinfo(slot);
         self.net.send(from, &connless::encode_connection(c.client_challenge));
@@ -511,10 +512,10 @@ impl Server {
             use gmod::EventValue as Ev;
             let nid = crate::userinfo::steam_guid(c.steam_id);
             let uid = self.clients[slot].as_ref().map(|c| c.user_id).unwrap_or(0) as i64;
-            rt.fire_game_event("player_connect", &[("name", Ev::Str(c.name.clone())), ("index", Ev::Int(slot as i64)), ("userid", Ev::Int(uid)), ("networkid", Ev::Str(nid.clone())), ("address", Ev::Str(from.to_string())), ("bot", Ev::Int(0))]);
+            rt.fire_game_event("player_connect", &[("name", Ev::Str(c.name.clone())), ("index", Ev::Int(slot as i64)), ("userid", Ev::Int(uid)), ("networkid", Ev::Str(nid.clone())), ("address", Ev::Str(crate::net::display_addr(&from))), ("bot", Ev::Int(0))]);
             rt.fire_game_event("player_connect_client", &[("name", Ev::Str(c.name.clone())), ("index", Ev::Int(slot as i64)), ("userid", Ev::Int(uid)), ("networkid", Ev::Str(nid.clone())), ("bot", Ev::Int(0))]);
             rt.fire_game_event("player_info", &[("name", Ev::Str(c.name.clone())), ("index", Ev::Int(slot as i64)), ("userid", Ev::Int(uid)), ("friendsid", Ev::Int(if c.steam_id == steam::LAN_ID { 0 } else { (c.steam_id & 0xffff_ffff) as i64 })), ("networkid", Ev::Str(nid)), ("bot", Ev::Bool(false))]);
-            rt.hook_call("PlayerConnect", (c.name.clone(), from.to_string()));
+            rt.hook_call("PlayerConnect", (c.name.clone(), crate::net::display_addr(&from)));
         }
         self.refresh_query();
     }
@@ -544,6 +545,7 @@ impl Server {
         {
             let mut g = self.game.lock();
             g.players[slot] = None;
+            gmod::userinfo_changed(slot + 1);
         }
         self.update_userinfo(slot);
         self.refresh_query();
@@ -573,6 +575,7 @@ impl Server {
                 p.convars = convars;
                 p.data.name = name;
             }
+            gmod::userinfo_changed(slot + 1);
         }
         for ev in events {
             self.handle_client_event(slot, ev);
@@ -1125,6 +1128,7 @@ impl Server {
         crate::conln!("Dropped {} (0) from server ({})", pd.name, reason);
         self.remove_player_entity(slot);
         self.game.lock().players[slot] = None;
+        gmod::userinfo_changed(slot + 1);
         self.update_userinfo(slot);
         self.refresh_query();
     }
@@ -1652,6 +1656,8 @@ impl Server {
                         let ply = rt.entity_value(slot as u32 + 1);
                         rt.hook_call("PlayerSpawn", ply);
                     }
+                    self.game.lock().create_viewmodels_rest(slot);
+                    self.fire_pending_created();
                     self.sync_lua_tables();
                 }
                 let mut msgs = Vec::new();
@@ -2325,9 +2331,13 @@ impl Server {
         let ip = crate::engcmds::host_ip(a.ip());
         crate::conln!("hostname: {}", self.cvars.string("hostname"));
         crate::conln!("version : {PRODUCT_VERSION}/{PROTOCOL_VERSION} {} {}", ENGINE_BUILD, if crate::steam::secure() { "secure" } else { "insecure" });
-        match crate::steam::game_server().filter(|_| crate::steam::logged_on()).and_then(|g| g.public_ip()) {
-            Some(pip) => crate::conln!("udp/ip  : {}:{}  (public ip: {})", ip, a.port(), pip),
-            None => crate::conln!("udp/ip  : {}:{}", ip, a.port()),
+        if crate::steam::p2p_active() && self.steam_id != 0 {
+            crate::conln!("address : p2p:{}", self.steam_id);
+        } else {
+            match crate::steam::game_server().filter(|_| crate::steam::logged_on()).and_then(|g| g.public_ip()) {
+                Some(pip) => crate::conln!("udp/ip  : {}:{}  (public ip: {})", ip, a.port(), pip),
+                None => crate::conln!("udp/ip  : {}:{}", ip, a.port()),
+            }
         }
         if self.steam_id != 0 && crate::steam::logged_on() {
             crate::conln!("steamid : {} ({})", steam::render_steam3(self.steam_id), self.steam_id);
@@ -2352,7 +2362,7 @@ impl Server {
             let conn = if el >= 3600 { format!("{}:{:02}:{:02}", el / 3600, (el / 60) % 60, el % 60) } else { format!("{:02}:{:02}", el / 60, el % 60) };
             let nid = if p.data.authed || !crate::steam::secure() { steam::render_steam2(c.steam_id) } else { "STEAM_ID_PENDING".to_string() };
             let state = if c.signon >= SIGNON_SPAWN { "active" } else if c.signon >= crate::session::SIGNON_CONNECTED { "spawning" } else { "connecting" };
-            crate::conln!("# {:6} {:<19} {:<19} {:<9} {:4} {:4} {} {}", p.data.user_id, name, nid, conn, p.data.ping, p.data.loss.round() as i64, state, c.addr);
+            crate::conln!("# {:6} {:<19} {:<19} {:<9} {:4} {:4} {} {}", p.data.user_id, name, nid, conn, p.data.ping, p.data.loss.round() as i64, state, crate::net::display_addr(&c.addr));
         }
     }
 
@@ -2410,6 +2420,7 @@ impl Server {
                         .collect();
                     g.collision = bsp::CollisionModel::from_bsp(&b).ok().map(Arc::new);
                     gmod::set_point_contents(g.collision.clone().map(|cm| Arc::new(move |p: [f32; 3]| cm.point_contents(p)) as gmod::PointContentsFn));
+                    gmod::set_in_world(g.collision.clone().map(|cm| Arc::new(move |p: [f32; 3]| cm.leaf_at(p).is_some_and(|l| l.cluster >= 0)) as gmod::InWorldFn));
                     g.vis = b.visibility().map(Arc::new);
                     g.vfs = Some(self.vfs.clone());
                     g.phys = Some(crate::phys::PhysState::new(&b, self.cvars.float("sv_gravity"), Some(&self.vfs)));
@@ -2844,6 +2855,7 @@ impl Server {
         let out: gmod::Output = Arc::new(|s: &str| crate::console::write(s));
         let data_dir = self.cfg.data_dir.clone().unwrap_or_else(|| self.cfg.game_dir.join("data"));
         let _ = std::fs::create_dir_all(&data_dir);
+        gmod::set_default_max_players(self.cfg.max_players);
         let rt = match gmod::Runtime::new(self.vfs.clone(), self.cvars.clone(), out, data_dir) {
             Ok(rt) => rt,
             Err(e) => {

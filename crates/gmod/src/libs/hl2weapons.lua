@@ -624,6 +624,8 @@ local function allows_from(w) local D = engine_w(w) and DEF[CLASSES[w]] if D the
 
 function __lemni_should_autoswitch(cur, w)
 	if not IsValid(w) or not allows_to(w) or not allows_from(cur) then return false end
+	local o = w:GetOwner()
+	if IsValid(o) and o:IsPlayer() and not o:IsBot() and (tonumber(o:GetInfo("cl_autowepswitch")) or 1) <= 0 then return false end
 	return weight_of(w) > weight_of(cur)
 end
 local can_holster, can_switch_to

@@ -110,6 +110,9 @@ impl Server {
             }
             let only_exc = !any_inc && t.iter().any(|v| v & 0x8000_0000 != 0);
             let has = |m: &[u64; 4], i: usize| i < 256 && m[i >> 6] & (1 << (i & 63)) != 0;
+            if only_exc && origin.is_some() {
+                return self.recipients(&None, origin, g).into_iter().filter(|&s| !has(&exc, s + 1)).collect();
+            }
             return full.into_iter().filter(|&s| (only_exc || has(&inc, s + 1)) && !has(&exc, s + 1)).collect();
         }
         let (Some(o), Some(vis), Some(cm)) = (origin, g.vis.as_ref(), g.collision.as_ref()) else { return full };
@@ -210,7 +213,7 @@ impl Server {
             sound_num: sound_num as u32,
             ..Default::default()
         };
-        let who = self.recipients(&cmd.targets, if level > 0.0 && cmd.targets.is_none() { Some(origin) } else { None }, &g);
+        let who = self.recipients(&cmd.targets, if level > 0.0 && exclusion_only(&cmd.targets) { Some(origin) } else { None }, &g);
         drop(g);
         for s in who {
             if let Some(c) = self.clients[s].as_mut() {
@@ -238,7 +241,7 @@ impl Server {
             is_sentence: true,
             ..Default::default()
         };
-        let who = self.recipients(&cmd.targets, if level > 0.0 && cmd.targets.is_none() { Some(origin) } else { None }, &g);
+        let who = self.recipients(&cmd.targets, if level > 0.0 && exclusion_only(&cmd.targets) { Some(origin) } else { None }, &g);
         drop(g);
         for s in who {
             if let Some(c) = self.clients[s].as_mut() {
@@ -273,7 +276,7 @@ impl Server {
         };
         let reg = g.world.reg.clone();
         let Some(te) = data.to_tempent(&reg, 0.0) else { return };
-        let who = self.recipients(&cmd.targets, if cmd.targets.is_none() { Some(cmd.origin) } else { None }, &g);
+        let who = self.recipients(&cmd.targets, if exclusion_only(&cmd.targets) { Some(cmd.origin) } else { None }, &g);
         drop(g);
         let te = std::sync::Arc::new(tempent::SharedTe::new(te));
         for s in who {
@@ -506,4 +509,8 @@ pub fn sound_query(g: &mut Game, key: &str) -> Option<gmod::engine::EVal> {
         return Some(EVal::Int(g.sentences.list.len() as i64));
     }
     None
+}
+
+fn exclusion_only(t: &Option<Vec<u32>>) -> bool {
+    t.as_ref().map_or(true, |t| t.iter().all(|v| v & 0x8000_0000 != 0))
 }

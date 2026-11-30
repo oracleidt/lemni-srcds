@@ -19,6 +19,8 @@ const CB_SERVERS_DISCONNECTED: i32 = 103;
 const CB_GS_POLICY_RESPONSE: i32 = 115;
 const CB_VALIDATE_AUTH_TICKET_RESPONSE: i32 = 143;
 const CB_API_CALL_COMPLETED: i32 = 703;
+const CB_P2P_SESSION_REQUEST: i32 = 1202;
+const CB_P2P_SESSION_CONNECT_FAIL: i32 = 1203;
 pub const CB_UGC_QUERY_COMPLETED: i32 = 3401;
 const CB_ITEM_INSTALLED: i32 = 3405;
 const CB_DOWNLOAD_ITEM_RESULT: i32 = 3406;
@@ -138,6 +140,8 @@ pub enum Event {
     DownloadItemResult { app_id: u32, file_id: u64, result: i32 },
     ItemInstalled { app_id: u32, file_id: u64 },
     CallResult { call: u64, callback: i32, failed: bool, data: Vec<u8> },
+    P2PSessionRequest { steam_id: u64 },
+    P2PSessionConnectFail { steam_id: u64, error: u8 },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -201,6 +205,7 @@ struct SteamIpAddress {
 
 type Gs = *mut c_void;
 type Ugc = *mut c_void;
+type Net = *mut c_void;
 type Cstr = *const c_char;
 
 macro_rules! fns {
@@ -273,6 +278,12 @@ fns! {
     ugc_get_result = "SteamAPI_ISteamUGC_GetQueryUGCResult": fn(Ugc, u64, u32, *mut u8) -> bool;
     ugc_get_children = "SteamAPI_ISteamUGC_GetQueryUGCChildren": fn(Ugc, u64, u32, *mut u64, u32) -> bool;
     ugc_release_query = "SteamAPI_ISteamUGC_ReleaseQueryUGCRequest": fn(Ugc, u64) -> bool;
+    net_interface = "SteamAPI_SteamGameServerNetworking_v006": fn() -> Net;
+    net_send_p2p = "SteamAPI_ISteamNetworking_SendP2PPacket": fn(Net, u64, *const c_void, u32, i32, i32) -> bool;
+    net_is_p2p_available = "SteamAPI_ISteamNetworking_IsP2PPacketAvailable": fn(Net, *mut u32, i32) -> bool;
+    net_read_p2p = "SteamAPI_ISteamNetworking_ReadP2PPacket": fn(Net, *mut c_void, u32, *mut u32, *mut u64, i32) -> bool;
+    net_accept_p2p = "SteamAPI_ISteamNetworking_AcceptP2PSessionWithUser": fn(Net, u64) -> bool;
+    net_close_p2p = "SteamAPI_ISteamNetworking_CloseP2PSessionWithUser": fn(Net, u64) -> bool;
 }
 
 struct Inner {
@@ -280,6 +291,7 @@ struct Inner {
     gs: Gs,
     pipe: i32,
     ugc: Ugc,
+    net: Net,
 }
 
 pub struct GameServer {
@@ -343,7 +355,8 @@ impl GameServer {
         unsafe { (fns.md_init)() };
         let pipe = unsafe { (fns.get_pipe)() };
         let ugc = unsafe { (fns.ugc_interface)() };
-        Ok(GameServer { fns, lib, inner: Mutex::new(Inner { shut: false, gs, pipe, ugc }) })
+        let net = unsafe { (fns.net_interface)() };
+        Ok(GameServer { fns, lib, inner: Mutex::new(Inner { shut: false, gs, pipe, ugc, net }) })
     }
 
     pub fn library_path(&self) -> &Path {
@@ -403,6 +416,51 @@ impl GameServer {
             }
         }
         out
+    }
+
+    fn with_net<R>(&self, f: impl FnOnce(&Fns, Net) -> R) -> Option<R> {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.shut || g.net.is_null() {
+            return None;
+        }
+        Some(f(&self.fns, g.net))
+    }
+
+    pub fn has_p2p(&self) -> bool {
+        self.with_net(|_, _| ()).is_some()
+    }
+
+    pub fn send_p2p(&self, steam_id: u64, data: &[u8], reliable: bool) -> bool {
+        if data.len() > u32::MAX as usize {
+            return false;
+        }
+        self.with_net(|f, n| unsafe { (f.net_send_p2p)(n, steam_id, data.as_ptr() as *const c_void, data.len() as u32, if reliable { 2 } else { 0 }, 0) }).unwrap_or(false)
+    }
+
+    pub fn read_p2p(&self, buf: &mut Vec<u8>) -> Option<u64> {
+        self.with_net(|f, n| unsafe {
+            let mut size = 0u32;
+            if !(f.net_is_p2p_available)(n, &mut size, 0) {
+                return None;
+            }
+            buf.resize((size as usize).max(1), 0);
+            let mut got = 0u32;
+            let mut from = 0u64;
+            if !(f.net_read_p2p)(n, buf.as_mut_ptr() as *mut c_void, buf.len() as u32, &mut got, &mut from, 0) {
+                return None;
+            }
+            buf.truncate(got as usize);
+            Some(from)
+        })
+        .flatten()
+    }
+
+    pub fn accept_p2p(&self, steam_id: u64) -> bool {
+        self.with_net(|f, n| unsafe { (f.net_accept_p2p)(n, steam_id) }).unwrap_or(false)
+    }
+
+    pub fn close_p2p(&self, steam_id: u64) -> bool {
+        self.with_net(|f, n| unsafe { (f.net_close_p2p)(n, steam_id) }).unwrap_or(false)
     }
 
     pub fn set_product(&self, s: &str) {
@@ -698,6 +756,8 @@ fn decode_event(id: i32, d: &[u8]) -> Option<Event> {
         CB_SERVER_CONNECT_FAILURE => Event::ServerConnectFailure { result: rd_i32(d, 0), still_retrying: d.get(4).is_some_and(|&b| b != 0) },
         CB_SERVERS_DISCONNECTED => Event::ServersDisconnected { result: rd_i32(d, 0) },
         CB_GS_POLICY_RESPONSE => Event::PolicyResponse { secure: d.first().is_some_and(|&b| b != 0) },
+        CB_P2P_SESSION_REQUEST if d.len() >= 8 => Event::P2PSessionRequest { steam_id: rd_u64(d, 0) },
+        CB_P2P_SESSION_CONNECT_FAIL if d.len() >= 9 => Event::P2PSessionConnectFail { steam_id: rd_u64(d, 0), error: d[8] },
         CB_DOWNLOAD_ITEM_RESULT => Event::DownloadItemResult { app_id: rd_i32(d, 0) as u32, file_id: rd_u64(d, U64_AFTER_U32), result: rd_i32(d, U64_AFTER_U32 + 8) },
         CB_ITEM_INSTALLED => Event::ItemInstalled { app_id: rd_i32(d, 0) as u32, file_id: rd_u64(d, U64_AFTER_U32) },
         CB_VALIDATE_AUTH_TICKET_RESPONSE => {

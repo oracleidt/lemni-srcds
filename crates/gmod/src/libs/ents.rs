@@ -61,6 +61,16 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             Ok((v[0] as f64, v[1] as f64, v[2] as f64))
         })?,
     )?;
+    e.set("keyid", lua.create_function(|_, name: String| Ok(crate::ffiapi::key_id(&name)))?)?;
+    e.set("propstat", crate::env_flag("LEMNI_PROPSTAT"))?;
+    e.set("mreg", lua.create_function(|lua, name: String| Ok(ctx(lua).engine.lock().mirror_register(&name)))?)?;
+    e.set(
+        "mptrs",
+        lua.create_function(|lua, ()| {
+            let (a, b) = ctx(lua).engine.lock().mirror_ptrs();
+            Ok((a as f64, b as f64))
+        })?,
+    )?;
     e.set("ang_ptr", lua.create_function(|lua, ()| Ok(ctx(lua).engine.lock().ang_table() as f64))?)?;
     e.set("hotf_ptr", lua.create_function(|lua, ()| Ok(ctx(lua).engine.lock().hotf_table() as f64))?)?;
     e.set(
@@ -216,6 +226,56 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         })?,
     )?;
     e.set(
+        "effect_n",
+        lua.create_function(|lua, a: MultiValue| {
+            let v: Vec<Value> = a.into_iter().collect();
+            let f = |k: usize| -> f32 {
+                match v.get(k) {
+                    Some(Value::Number(n)) => *n as f32,
+                    Some(Value::Integer(n)) => *n as f32,
+                    _ => 0.0,
+                }
+            };
+            let n = |k: usize| -> i32 {
+                match v.get(k) {
+                    Some(Value::Number(x)) => *x as i32,
+                    Some(Value::Integer(x)) => *x as i32,
+                    _ => 0,
+                }
+            };
+            let name = match v.first() {
+                Some(Value::String(s)) => s.to_string_lossy(),
+                _ => String::new(),
+            };
+            let targets = match v.get(25) {
+                Some(Value::Table(t)) => Some(t.sequence_values::<f64>().flatten().map(|x| x as u32).collect()),
+                _ => None,
+            };
+            let cmd = crate::engine::EffectCmd {
+                name,
+                origin: [f(1), f(2), f(3)],
+                start: [f(4), f(5), f(6)],
+                normal: [f(7), f(8), f(9)],
+                angles: [f(10), f(11), f(12)],
+                flags: n(13),
+                magnitude: f(14),
+                scale: f(15),
+                radius: f(16),
+                attachment: n(17),
+                entindex: n(18),
+                surface_prop: n(19),
+                material: n(20),
+                damage_type: n(21),
+                hitbox: n(22),
+                color: n(23),
+                allow_override: matches!(v.get(24), Some(Value::Boolean(true))),
+                targets,
+            };
+            ctx(lua).engine.lock().command(EngineCmd::Effect(cmd));
+            Ok(())
+        })?,
+    )?;
+    e.set(
         "decal",
         lua.create_function(|lua, t: Table| {
             let name: String = t.get("name").unwrap_or_default();
@@ -347,7 +407,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             t.raw_set(10, h.allsolid)?;
             t.raw_set(11, h.contents)?;
             t.raw_set(12, h.surface_flags)?;
-            t.raw_set(13, h.texture)?;
+            t.raw_set(13, &*h.texture)?;
             t.raw_set(14, h.hitgroup)?;
             t.raw_set(15, h.surface_props)?;
             t.raw_set(16, h.game_material)?;
@@ -383,7 +443,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             let h = c.engine.lock().trace(&q);
             let bits = (h.startsolid as i32) | ((h.allsolid as i32) << 1) | ((h.hitbox_tested as i32) << 2);
             let pbhb = h.physics_bone.max(0) as f64 * 65536.0 + h.hitbox.max(0) as f64;
-            Ok((h.fraction as f64, h.endpos[0] as f64, h.endpos[1] as f64, h.endpos[2] as f64, h.normal[0] as f64, h.normal[1] as f64, h.normal[2] as f64, h.entity, bits, h.contents, h.surface_flags, h.texture, h.hitgroup, h.surface_props, h.game_material, pbhb))
+            Ok((h.fraction as f64, h.endpos[0] as f64, h.endpos[1] as f64, h.endpos[2] as f64, h.normal[0] as f64, h.normal[1] as f64, h.normal[2] as f64, h.entity, bits, h.contents, h.surface_flags, h.texture.to_string(), h.hitgroup, h.surface_props, h.game_material, pbhb))
         })?,
     )?;
     e.set(
@@ -428,7 +488,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             put(36, h.physics_bone as f64);
             put(37, h.hitbox as f64);
             put(38, b(h.hitbox_tested));
-            Ok(h.texture)
+            Ok(h.texture.to_string())
         })?,
     )?;
     e.set(
@@ -698,3 +758,4 @@ fn pstat(kind: &str, key: &str) {
 }
 
 pub static TRACE_BUF: [std::sync::atomic::AtomicU64; 40] = [const { std::sync::atomic::AtomicU64::new(0) }; 40];
+

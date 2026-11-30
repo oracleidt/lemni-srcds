@@ -1,6 +1,6 @@
 pub mod engine;
 mod ffiapi;
-pub use ffiapi::{set_direct_engine, set_point_contents, DirectEngine, PointContentsFn};
+pub use ffiapi::{set_direct_engine, set_in_world, set_point_contents, userinfo_changed, DirectEngine, InWorldFn, PointContentsFn};
 mod fswatch;
 pub use libs::game::{CleanupRequest, EventValue, ExtState, PhysEnv, PhysPerformance, PhysSim};
 pub mod kv;
@@ -16,6 +16,12 @@ use std::time::Instant;
 use vfs::{PathId, Vfs};
 
 pub type Output = Arc<dyn Fn(&str) + Send + Sync>;
+
+pub static DEFAULT_MAX_PLAYERS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(16);
+
+pub fn set_default_max_players(n: u32) {
+    DEFAULT_MAX_PLAYERS.store(n, std::sync::atomic::Ordering::Relaxed);
+}
 
 pub struct Shared {
     pub vfs: Arc<Vfs>,
@@ -337,7 +343,39 @@ impl Ctx {
         let r = f.call::<MultiValue>(());
         self.shared.lock().include_stack.pop();
         match r {
-            Ok(v) => Ok(v),
+            Ok(v) => {
+                if full.ends_with("includes/extensions/table.lua") {
+                    if let Ok(accel) = crate::ienv(lua).get::<mlua::Function>("__lemni_table_accel") {
+                        let mut h: u64 = 0xcbf29ce484222325;
+                        for &b in data.iter().filter(|&&b| b != 13u8) {
+                            h ^= b as u64;
+                            h = h.wrapping_mul(0x100000001b3);
+                        }
+                        let _ = accel.call::<()>(format!("{h:016x}"));
+                    }
+                }
+                if full.ends_with("includes/extensions/string.lua") {
+                    if let Ok(accel) = crate::ienv(lua).get::<mlua::Function>("__lemni_string_accel") {
+                        let mut h: u64 = 0xcbf29ce484222325;
+                        for &b in data.iter().filter(|&&b| b != 13u8) {
+                            h ^= b as u64;
+                            h = h.wrapping_mul(0x100000001b3);
+                        }
+                        let _ = accel.call::<()>(format!("{h:016x}"));
+                    }
+                }
+                if full.ends_with("/hook.lua") {
+                    if let Ok(accel) = crate::ienv(lua).get::<mlua::Function>("__lemni_hook_accel") {
+                        let mut h: u64 = 0xcbf29ce484222325;
+                        for &b in data.iter().filter(|&&b| b != 13u8) {
+                            h ^= b as u64;
+                            h = h.wrapping_mul(0x100000001b3);
+                        }
+                        let _ = accel.call::<()>((full.as_str(), format!("{h:016x}")));
+                    }
+                }
+                Ok(v)
+            }
             Err(e) => {
                 self.report_runtime(lua, &e);
                 Ok(MultiValue::new())
@@ -464,7 +502,7 @@ impl Runtime {
             tick_count: 0,
             map: String::new(),
             gamemode: "sandbox".into(),
-            max_players: 16,
+            max_players: DEFAULT_MAX_PLAYERS.load(std::sync::atomic::Ordering::Relaxed),
             cs_files: Vec::new(),
             cs_set: HashSet::new(),
             include_stack: Vec::new(),
@@ -518,7 +556,8 @@ impl Runtime {
         libs::sql::install(self)?;
         libs::net::install(self, self.net.clone())?;
         let ffi: Value = lua.load("return require('ffi')").eval()?;
-        crate::iload(&lua, include_str!("prelude.lua"), "=lemni_prelude").call::<()>((ffi, CLOCK.as_ptr() as usize as f64))?;
+        crate::ffiapi::set_start(self.shared.lock().start);
+        crate::iload(&lua, include_str!("prelude.lua"), "=lemni_prelude").call::<()>((ffi, CLOCK.as_ptr() as usize as f64, crate::ffiapi::rotate_axis as extern "C" fn(*mut f32) as usize as f64))?;
         let pause: i32 = std::env::var("LEMNI_GCPAUSE").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
         if pause != 200 {
             lua.load(format!("collectgarbage('setpause', {pause})")).exec()?;
@@ -532,6 +571,7 @@ impl Runtime {
         crate::iload(&lua, include_str!("libs/lib_api.lua"), "=lemni_lib_api").exec()?;
         stubs::install(self, &metas)?;
         crate::iload(&lua, include_str!("libs/argcheck.lua"), "=lemni_argcheck").exec()?;
+        crate::iload(&lua, include_str!("libs/hookaccel.lua"), "=lemni_hookaccel").exec()?;
         if !crate::env_flag("LEMNI_NO_METHCHECK") {
             crate::iload(&lua, include_str!("libs/methcheck.lua"), "=lemni_methcheck").exec()?;
             crate::iload(&lua, include_str!("libs/methcheck_ent.lua"), "=lemni_methcheck_ent").exec()?;
@@ -540,12 +580,12 @@ impl Runtime {
             unsafe { lj_itern_nyi = 1 };
         }
         let extra: String = std::env::var("LEMNI_JITOPT").unwrap_or_default().split_whitespace().map(|o| format!(", \"{o}\"")).collect();
-        crate::iload(&lua, &format!("local o = package.loaded[\"jit.opt\"] or (jit and jit.opt) __lemni_jitflush = jit and jit.flush __lemni_jitoff = jit and jit.off __lemni_dgetinfo = debug.getinfo __lemni_dgetup = debug.getupvalue if o and o.start then o.start(\"maxmcode=16384\", \"maxtrace=4000\", \"maxrecord=4000\", \"maxirconst=500\", \"sizemcode=64\", \"maxside=100\", \"maxsnap=500\", \"loopunroll=15\"{extra}) end"), "=lemni_jitopt").exec()?;
+        crate::iload(&lua, &format!("local o = package.loaded[\"jit.opt\"] or (jit and jit.opt) __lemni_jitflush = jit and jit.flush __lemni_jitoff = jit and jit.off __lemni_dgetinfo = debug.getinfo __lemni_dgetup = debug.getupvalue if o and o.start then o.start(\"maxmcode=65536\", \"maxtrace=16000\", \"maxrecord=8000\", \"maxirconst=2000\", \"sizemcode=64\", \"maxside=100\", \"maxsnap=500\", \"loopunroll=60\"{extra}) end"), "=lemni_jitopt").exec()?;
         if crate::env_flag("LEMNI_DEVPROF") {
             crate::iload(&lua, "__lemni_dbg_setupvalue = debug.setupvalue __lemni_dbg_jitattach = jit.attach __lemni_dbg_jitutil = jit.util LEMNI_DEVPROF = { jitattach = jit.attach, jitutil = jit.util }", "=lemni_devprof").exec()?;
         }
         crate::iload(&lua, include_str!("libs/apiparity.lua"), "=lemni_apiparity").exec()?;
-        crate::iload(&lua, "package.loaded.ffi = nil; ffi = nil; package.preload.ffi = nil; if __lemni_cvar_bind then __lemni_cvar_bind(__lemni_u32ptr) end __lemni_cvar_bind = nil; if __lemni_net_ffibind then __lemni_net_ffibind(__lemni_cfunc) end __lemni_net_ffibind = nil; if __lemni_timer_ffibind then __lemni_timer_ffibind(__lemni_cfunc) end __lemni_timer_ffibind = nil; __lemni_u32ptr = nil; __lemni_f32ptr = nil; __lemni_i32ptr = nil; __lemni_f64ptr = nil; __lemni_f64buf = nil; __lemni_cfunc = nil; __lemni_cfbuf = nil; __lemni_entbuf = nil; __lemni_entbufs = nil", "=lemni_ffi").exec()?;
+        crate::iload(&lua, "package.loaded.ffi = nil; ffi = nil; package.preload.ffi = nil; if __lemni_cvar_bind then __lemni_cvar_bind(__lemni_u32ptr) end __lemni_cvar_bind = nil; if __lemni_net_ffibind then __lemni_net_ffibind(__lemni_cfunc, __lemni_sendbuf) end __lemni_net_ffibind = nil; if __lemni_timer_ffibind then __lemni_timer_ffibind(__lemni_cfunc) end __lemni_timer_ffibind = nil; __lemni_u32ptr = nil; __lemni_f32ptr = nil; __lemni_i32ptr = nil; __lemni_f64ptr = nil; __lemni_f64buf = nil; __lemni_cfunc = nil; __lemni_cfbuf = nil; __lemni_entbuf = nil; __lemni_entbufs = nil; __lemni_egetbuf = nil; __lemni_egetsp = nil; __lemni_sendbuf = nil; __lemni_ffistring = nil; __lemni_u8buf = nil", "=lemni_ffi").exec()?;
         Ok(())
     }
 

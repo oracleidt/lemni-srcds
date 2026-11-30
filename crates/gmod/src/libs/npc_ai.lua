@@ -254,6 +254,8 @@ local I = __lemni_npc
 if not I or not I.NAV then return end
 local V = __lemni_vec
 local NPCS, BRAINS, DEFS, SQUADS = I.NPCS, I.BRAINS, I.DEFS, I.SQUADS
+local AIDX = __lemni_int and __lemni_int.IDX
+local function AIX(e) if AIDX then return AIDX[e] or -1 end return e:EntIndex() end
 local floor, abs, sqrt, min, max, random = math.floor, math.abs, math.sqrt, math.min, math.max, math.random
 local D_HT, D_FR, D_LI, D_NU = 1, 2, 3, 4
 local MASK_SHOT, MASK_BLOCKLOS_AND_NPCS, MASK_NPCSOLID = 1174421507, 16449 + 33554432, 33701899
@@ -1309,13 +1311,17 @@ function NPCMeta:SetSchedule(id)
 end
 local base_cur = NPCMeta.GetCurrentSchedule
 function NPCMeta:GetCurrentSchedule()
-	local st = NPCS[self:EntIndex()]
+	local st = NPCS[AIX(self)]
 	if st and st.e == self and st.brain == "sched" then return st.cur and AI.sched_id[st.cur.name] or 0 end
 	return base_cur(self)
 end
-function NPCMeta:IsCurrentSchedule(id) return self:GetCurrentSchedule() == id end
+function NPCMeta:IsCurrentSchedule(id)
+	local st = NPCS[AIX(self)]
+	if st and st.e == self and st.brain == "sched" then return (st.cur and AI.sched_id[st.cur.name] or 0) == id end
+	return base_cur(self) == id
+end
 local base_has, base_setc, base_clr, base_cn = NPCMeta.HasCondition, NPCMeta.SetCondition, NPCMeta.ClearCondition, NPCMeta.ConditionName
-local function sst(self) local st = NPCS[self:EntIndex()] if st and st.e == self and st.brain == "sched" then return st end return nil end
+local function sst(self) local st = NPCS[AIX(self)] if st and st.e == self and st.brain == "sched" then return st end return nil end
 function NPCMeta:HasCondition(c)
 	local st = sst(self)
 	if not st then return base_has(self, c) end
@@ -1335,16 +1341,16 @@ function NPCMeta:ClearCondition(c)
 	if name and st.conds then st.conds[name] = nil end
 end
 function NPCMeta:ConditionName(c) return AI.COND_NAMES[c] or base_cn(self, c) end
-function NPCMeta:GetHintGroup() local st = NPCS[self:EntIndex()] return st and st.hintgroup or "" end
-function NPCMeta:SetHintGroup(g) local st = NPCS[self:EntIndex()] if st then st.hintgroup = tostring(g or "") end end
+function NPCMeta:GetHintGroup() local st = NPCS[AIX(self)] return st and st.hintgroup or "" end
+function NPCMeta:SetHintGroup(g) local st = NPCS[AIX(self)] if st then st.hintgroup = tostring(g or "") end end
 function NPCMeta:GetHintNode() return NULL end
-function NPCMeta:GetSquadSlot() local st = NPCS[self:EntIndex()] return st and st.slot or -1 end
-function NPCMeta:OccupyStrategySlot(s) local st = NPCS[self:EntIndex()] return st ~= nil and AI.occupy(st, s) end
-function NPCMeta:OccupyStrategySlotRange(a, b) local st = NPCS[self:EntIndex()] return st ~= nil and AI.occupy_range(st, a, b) end
-function NPCMeta:VacateStrategySlot() local st = NPCS[self:EntIndex()] if st then AI.vacate(st) end end
-function NPCMeta:IsStrategySlotRangeOccupied(a, b) local st = NPCS[self:EntIndex()] return st ~= nil and AI.range_occupied(st, a, b) end
+function NPCMeta:GetSquadSlot() local st = NPCS[AIX(self)] return st and st.slot or -1 end
+function NPCMeta:OccupyStrategySlot(s) local st = NPCS[AIX(self)] return st ~= nil and AI.occupy(st, s) end
+function NPCMeta:OccupyStrategySlotRange(a, b) local st = NPCS[AIX(self)] return st ~= nil and AI.occupy_range(st, a, b) end
+function NPCMeta:VacateStrategySlot() local st = NPCS[AIX(self)] if st then AI.vacate(st) end end
+function NPCMeta:IsStrategySlotRangeOccupied(a, b) local st = NPCS[AIX(self)] return st ~= nil and AI.range_occupied(st, a, b) end
 function NPCMeta:FindCoverPos(threat, mind, maxd)
-	local st = NPCS[self:EntIndex()]
+	local st = NPCS[AIX(self)]
 	if not st then return nil end
 	local p = AI.find_cover_node(st, self:GetPos(), threat, threat + V(0, 0, 64), mind or 0, maxd or 784)
 	return p

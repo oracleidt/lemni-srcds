@@ -1172,6 +1172,16 @@ impl PhysWorld {
         self.world.wake_up(id.0, true);
     }
 
+    pub fn detach_collisions(&mut self, id: BodyId) {
+        let colliders: Vec<ColliderHandle> = self.world.bodies.get(id.0).map(|b| b.colliders().to_vec()).unwrap_or_default();
+        for c in colliders {
+            if let Some(co) = self.world.colliders.get_mut(c) {
+                co.set_collision_groups(InteractionGroups::none());
+                co.set_enabled(false);
+            }
+        }
+    }
+
     pub fn is_collision_enabled(&self, id: BodyId) -> bool {
         self.bodies.get(&id.0).is_some_and(|s| s.collisions)
     }

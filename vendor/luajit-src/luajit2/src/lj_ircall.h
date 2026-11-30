@@ -18,6 +18,7 @@ extern double lj_vm_gm_tanh(double x);
 extern double lj_vm_gm_exp(double x);
 extern double lj_vm_gm_log10(double x);
 extern double lj_vm_gm_atan2(double y, double x);
+extern double lj_vm_gm_fmod(double x, double y);
 
 #include "lj_obj.h"
 #include "lj_ir.h"
@@ -232,6 +233,7 @@ typedef struct CCallInfo {
   _(ANY,	lj_vm_log2,		1,   N, NUM, XA_FP) \
   _(ANY,	pow,			2,   N, NUM, XA2_FP) \
   _(ANY,	lj_vm_gm_atan2,		2,   N, NUM, XA2_FP) \
+  _(ANY,	lj_vm_gm_fmod,		2,   N, NUM, XA2_FP) \
   _(ANY,	ldexp,			2,   N, NUM, XA_FP) \
   _(SOFTFP,	lj_vm_tobit,		1,   N, INT, XA_FP32) \
   _(SOFTFP,	softfp_add,		2,   N, NUM, XA2_FP32) \

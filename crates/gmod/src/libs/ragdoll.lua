@@ -7,12 +7,17 @@ local PhysMeta = FindMetaTable("PhysObj")
 
 local function israg_i(i) return i ~= nil and i > 0 and E.get(i, "physrag_is") == true end
 local function israg(e) return IsValid(e) and israg_i(IDX[e]) end
+local CLS = I.CLASSES
 local function pinfo(p)
 	local d = PH[p]
-	if not d or not IsValid(d.ent) then return nil end
-	local i = IDX[d.ent]
-	if not israg_i(i) and (d.bone or 0) <= 0 then return nil end
-	return d.ent, i, d.bone or 0
+	if not d then return nil end
+	local e = d.ent
+	local b = d.bone or 0
+	if b <= 0 and CLS[e] ~= "prop_ragdoll" then return nil end
+	if not IsValid(e) then return nil end
+	local i = IDX[e]
+	if b <= 0 and not israg_i(i) then return nil end
+	return e, i, b
 end
 local function key(b, op) if b > 0 then return "physb" .. b .. "_" .. op end return "phys_" .. op end
 local function vget(i, k) local x, y, z = E.get(i, k) return Vector(x or 0, y or 0, z or 0) end
@@ -22,10 +27,10 @@ __lemni_ragdoll = { israg = israg }
 
 local function override(name, fn)
 	local base = PhysMeta[name]
-	PhysMeta[name] = function(self, ...)
+	PhysMeta[name] = function(self, x, y, z, w)
 		local e, i, b = pinfo(self)
-		if e then return fn(self, e, i, b, ...) end
-		if base then return base(self, ...) end
+		if e then return fn(self, e, i, b, x, y, z, w) end
+		if base then return base(self, x, y, z, w) end
 	end
 end
 

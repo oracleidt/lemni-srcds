@@ -337,6 +337,9 @@ local base_getseq, base_setseq, base_resetseq = EntityMeta.GetSequence, EntityMe
 local base_getcycle, base_setcycle = EntityMeta.GetCycle, EntityMeta.SetCycle
 local base_getrate, base_setrate = EntityMeta.GetPlaybackRate, EntityMeta.SetPlaybackRate
 local base_getpose, base_setpose = EntityMeta.GetPoseParameter, EntityMeta.SetPoseParameter
+local POSEKEY = {}
+E.ATT = setmetatable({}, { __mode = "k" })
+for k = 0, 23 do POSEKEY[k] = string.format("prop:m_flPoseParameter.%03d", k) end
 local base_seqdur = EntityMeta.SequenceDuration
 local base_bonepos = EntityMeta.GetBonePosition
 
@@ -438,7 +441,33 @@ function EntityMeta:SetPoseParameter(name, v)
 		aset(i, "anim:pose:" .. p, tonumber(v) or 0)
 		return
 	end
-	return base_setpose(self, name, v)
+	local i = IDX[self]
+	local npcset = E.npc_setpose
+	if not npcset or not i or i < 0 then return base_setpose(self, name, v) end
+	local idx = type(name) == "number" and name or self:LookupPoseParameter(name)
+	if not idx or idx < 0 then npcset(self, name, v) return end
+	if idx > 23 then npcset(self, idx, v) return end
+	local fv = tonumber(v) or 0
+	local note = E.npc_posenote
+	local n
+	if note then n = note(self, idx, fv) else npcset(self, idx, v) end
+	if not n then
+		local m = emdl(self)
+		local p = m and m.pose[idx + 1]
+		if not p then return end
+		if E.posecalc then
+			n = E.posecalc(p, fv)
+		else
+			local lo, hi = p.start, p["end"]
+			if hi == lo then E.setnum(i, POSEKEY[idx], 0) return end
+			n = (fv - lo) / (hi - lo)
+			if n < 0 then n = 0 elseif n > 1 then n = 1 end
+		end
+	end
+	E.setnum(i, POSEKEY[idx], n)
+	local tk = engine.TickCount()
+	local att = E.ATT
+	if att[self] ~= tk then att[self] = tk E.setint(i, "animtime", 1) end
 end
 function EntityMeta:GetPoseParameterRange(p)
 	local i = pidx(self)

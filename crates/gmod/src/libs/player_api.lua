@@ -35,7 +35,7 @@ function __lemni_fire_event(name, data)
 	if __lemni_netevent then __lemni_netevent(name, data) end
 	if not E.event_listened(name) then return end
 	if hook and hook.Call then
-		local ok, err = pcall(hook.Call, name, nil, data)
+		local ok, err = pcall(__lemni_hc3, name, nil, data)
 		if not ok then ErrorNoHalt(tostring(err) .. "\n") end
 	end
 end
@@ -266,7 +266,7 @@ function PlayerMeta:LagCompensation(b) state(self).lagcomp_active = b and true o
 function PlayerMeta:MotionSensorPos() return V(0, 0, 0) end
 function PlayerMeta:OwnerSteamID64() return self:SteamID64() or "0" end
 function PlayerMeta:IsTyping() local i = IDX[self] if not i or i < 0 then return false end return (__lemni_hprop(i, "m_bIsTyping") or 0) ~= 0 end
-function PlayerMeta:IsListenServerHost() return false end
+function PlayerMeta:IsListenServerHost() local c = GetConVar("lemni_superadmin_host") return c and c:GetBool() and self:IsSuperAdmin() or false end
 function PlayerMeta:IsFullyAuthenticated() return self:SteamID() ~= "STEAM_ID_LAN" end
 function PlayerMeta:IsMuted() return false end
 function PlayerMeta:IsSpeaking()
@@ -837,8 +837,16 @@ function PlayerMeta:IPAddress()
 	return raw_ipaddress(self)
 end
 local raw_uniqueid = PlayerMeta.UniqueID
+local BOTUID = setmetatable({}, { __mode = "k" })
 function PlayerMeta:UniqueID()
-	if self:IsBot() then return util.CRC(self:Nick()) end
+	if self:IsBot() then
+		local n = self:Nick()
+		local c = BOTUID[self]
+		if c and c[1] == n then return c[2] end
+		local r = util.CRC(n)
+		BOTUID[self] = { n, r }
+		return r
+	end
 	return raw_uniqueid(self)
 end
 

@@ -508,6 +508,16 @@ fn should_collide(a: i32, b: i32) -> bool {
     true
 }
 
+fn tex_disp() -> std::sync::Arc<str> {
+    static T: std::sync::OnceLock<std::sync::Arc<str>> = std::sync::OnceLock::new();
+    T.get_or_init(|| std::sync::Arc::from("**displacement**")).clone()
+}
+
+fn tex_studio() -> std::sync::Arc<str> {
+    static T: std::sync::OnceLock<std::sync::Arc<str>> = std::sync::OnceLock::new();
+    T.get_or_init(|| std::sync::Arc::from("**studio**")).clone()
+}
+
 pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
     let mut best = TraceHit { fraction: 1.0, endpos: q.end, entity: -1, ..Default::default() };
     if !q.ignore_world {
@@ -542,7 +552,7 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                         best.entity = 0;
                         best.contents = CONTENTS_SOLID;
                         best.surface_flags = 0;
-                        best.texture = "**displacement**".into();
+                        best.texture = tex_disp();
                     }
                 }
             }
@@ -835,7 +845,7 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                     best.allsolid = startsolid;
                     best.contents = contents;
                     best.surface_flags = 0;
-                    best.texture = "**studio**".into();
+                    best.texture = tex_studio();
                     best.surface_props = g.phys_surface_index(idx);
                     best.hitgroup = hbhit.map(|h| h.group).unwrap_or(0);
                     best.hitbox = hbhit.map(|h| h.hitbox).unwrap_or(0);

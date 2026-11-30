@@ -11,6 +11,7 @@ pub struct LaunchConfig {
     pub console_commands: Vec<String>,
     pub insecure: bool,
     pub lan: bool,
+    pub p2p: bool,
     pub data_dir: Option<PathBuf>,
     pub no_workshop: bool,
     pub game_dir_explicit: bool,
@@ -33,6 +34,7 @@ impl Default for LaunchConfig {
             console_commands: Vec::new(),
             insecure: false,
             lan: false,
+            p2p: false,
             data_dir: None,
             no_workshop: false,
             game_dir_explicit: false,
@@ -87,6 +89,7 @@ pub fn parse(args: &[String]) -> LaunchConfig {
                 "maxplayers" => c.max_players = take().parse().unwrap_or(c.max_players),
                 "tickrate" => c.tickrate = take().parse().unwrap_or(c.tickrate),
                 "insecure" => c.insecure = true,
+                "p2p" => c.p2p = true,
                 "noworkshop" => c.no_workshop = true,
                 "datadir" => c.data_dir = Some(PathBuf::from(take())),
                 _ => {}

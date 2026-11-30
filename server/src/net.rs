@@ -7,6 +7,39 @@ use std::net::{SocketAddr, UdpSocket};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+const P2P_PREFIX: u64 = 0xfd70_3270_0000_0000;
+
+pub fn p2p_addr(steam_id: u64) -> SocketAddr {
+    let ip = std::net::Ipv6Addr::from(((P2P_PREFIX as u128) << 64) | steam_id as u128);
+    SocketAddr::new(std::net::IpAddr::V6(ip), 0)
+}
+
+pub fn p2p_id(a: &SocketAddr) -> Option<u64> {
+    match a {
+        SocketAddr::V6(v) if a.port() == 0 => {
+            let n = u128::from(*v.ip());
+            ((n >> 64) as u64 == P2P_PREFIX).then_some(n as u64)
+        }
+        _ => None,
+    }
+}
+
+pub fn display_addr(a: &SocketAddr) -> String {
+    match p2p_id(a) {
+        Some(id) => format!("p2p:{id}"),
+        None => a.to_string(),
+    }
+}
+
+fn raw_send(socket: &UdpSocket, data: &[u8], to: SocketAddr) {
+    match p2p_id(&to) {
+        Some(id) => crate::steam::send_p2p(id, data),
+        None => {
+            let _ = socket.send_to(data, to);
+        }
+    }
+}
+
 pub enum Inbound {
     Connectionless { from: SocketAddr, data: Vec<u8> },
     Netchan { from: SocketAddr, data: Vec<u8> },
@@ -53,9 +86,7 @@ fn send_loop(socket: Arc<UdpSocket>, rx: Receiver<Outbound>, rate: Arc<std::sync
             match j {
                 Outbound::One(to, data) => match dests.get_mut(&to) {
                     Some(d) => d.queue.push_back(data),
-                    None => {
-                        let _ = socket.send_to(&data, to);
-                    }
+                    None => raw_send(&socket, &data, to),
                 },
                 Outbound::Split(to, parts) => {
                     let d = dests.entry(to).or_insert_with(|| Dest { queue: std::collections::VecDeque::new(), next: now });
@@ -71,7 +102,7 @@ fn send_loop(socket: Arc<UdpSocket>, rx: Receiver<Outbound>, rate: Arc<std::sync
             }
             while d.next <= now {
                 let Some(p) = d.queue.pop_front() else { break };
-                let _ = socket.send_to(&p, *to);
+                raw_send(&socket, &p, *to);
                 d.next += Duration::from_secs_f64(p.len() as f64 / bps);
             }
             !d.queue.is_empty()
@@ -144,6 +175,7 @@ pub fn spawn(socket: UdpSocket, query: Arc<RwLock<QueryState>>) -> (NetHandle, R
         })
         .unwrap();
     let h2 = handle.clone();
+    let (tx2, q2, h3) = (tx.clone(), query.clone(), handle.clone());
     std::thread::Builder::new()
         .name("net-recv".into())
         .spawn(move || {
@@ -151,14 +183,50 @@ pub fn spawn(socket: UdpSocket, query: Arc<RwLock<QueryState>>) -> (NetHandle, R
             recv_loop(socket, tx, query, h2)
         })
         .unwrap();
+    std::thread::Builder::new()
+        .name("net-p2p".into())
+        .spawn(move || {
+            crate::settings::pin_helper(0);
+            p2p_loop(tx2, q2, h3)
+        })
+        .unwrap();
     (handle, rx)
+}
+
+struct RecvState {
+    splits: HashMap<SocketAddr, (split::Reassembler, Instant)>,
+    last_gc: Instant,
+    responder: a2s::Responder,
+}
+
+impl RecvState {
+    fn new() -> Self {
+        RecvState { splits: HashMap::new(), last_gc: Instant::now(), responder: a2s::Responder::default() }
+    }
+}
+
+fn p2p_loop(tx: Sender<Inbound>, query: Arc<RwLock<QueryState>>, out: NetHandle) {
+    let mut st = RecvState::new();
+    let mut buf = Vec::with_capacity(65536);
+    loop {
+        if !crate::steam::p2p_active() {
+            std::thread::sleep(Duration::from_millis(250));
+            continue;
+        }
+        let mut any = false;
+        while let Some(id) = crate::steam::read_p2p(&mut buf) {
+            any = true;
+            handle_packet(&mut st, buf.clone(), p2p_addr(id), &tx, &query, &out);
+        }
+        if !any {
+            std::thread::sleep(Duration::from_micros(500));
+        }
+    }
 }
 
 fn recv_loop(socket: Arc<UdpSocket>, tx: Sender<Inbound>, query: Arc<RwLock<QueryState>>, out: NetHandle) {
     let mut buf = vec![0u8; 65536];
-    let mut splits: HashMap<SocketAddr, (split::Reassembler, Instant)> = HashMap::new();
-    let mut last_gc = Instant::now();
-    let mut responder = a2s::Responder::default();
+    let mut st = RecvState::new();
     loop {
         let (n, from) = match socket.recv_from(&mut buf) {
             Ok(v) => v,
@@ -167,20 +235,27 @@ fn recv_loop(socket: Arc<UdpSocket>, tx: Sender<Inbound>, query: Arc<RwLock<Quer
         if crate::bans::ip_filtered(from.ip()) {
             continue;
         }
-        let mut data = buf[..n].to_vec();
-        if last_gc.elapsed() > Duration::from_secs(5) {
+        handle_packet(&mut st, buf[..n].to_vec(), from, &tx, &query, &out);
+    }
+}
+
+fn handle_packet(st: &mut RecvState, mut data: Vec<u8>, from: SocketAddr, tx: &Sender<Inbound>, query: &Arc<RwLock<QueryState>>, out: &NetHandle) {
+    let splits = &mut st.splits;
+    let responder = &mut st.responder;
+    {
+        if st.last_gc.elapsed() > Duration::from_secs(5) {
             splits.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(10));
-            last_gc = Instant::now();
+            st.last_gc = Instant::now();
         }
         if classify(&data) == Some(PacketKind::Split) {
             if splits.len() > 4096 && !splits.contains_key(&from) {
-                continue;
+                return;
             }
             let e = splits.entry(from).or_insert_with(|| (split::Reassembler::default(), Instant::now()));
             e.1 = Instant::now();
             match e.0.push(&data) {
                 Ok(Some(full)) => data = full,
-                _ => continue,
+                _ => return,
             }
         }
         match classify(&data) {
@@ -188,7 +263,7 @@ fn recv_loop(socket: Arc<UdpSocket>, tx: Sender<Inbound>, query: Arc<RwLock<Quer
                 if matches!(data.get(4), Some(b'T' | b'U' | b'V' | b'W')) {
                     let q = query.read();
                     if let Some(resp) = responder.handle(from.ip(), &data, &*q) {
-                        if resp.len() > split::MAX_ROUTABLE_PAYLOAD {
+                        if resp.len() > split::MAX_ROUTABLE_PAYLOAD && p2p_id(&from).is_none() {
                             if let Ok(parts) = split::split(&resp, rand::random::<i32>() & 0x7fff_ffff, split::DEFAULT_SPLIT_SIZE) {
                                 for p in parts {
                                     out.send(from, &p);
@@ -198,11 +273,11 @@ fn recv_loop(socket: Arc<UdpSocket>, tx: Sender<Inbound>, query: Arc<RwLock<Quer
                             out.send(from, &resp);
                         }
                     }
-                    continue;
+                    return;
                 }
                 if !matches!(data.get(4), Some(&proto::connless::A2S_GETCHALLENGE | &proto::connless::C2S_CONNECT)) {
                     crate::steam::handle_incoming(&data, from);
-                    continue;
+                    return;
                 }
                 let _ = tx.try_send(Inbound::Connectionless { from, data });
             }

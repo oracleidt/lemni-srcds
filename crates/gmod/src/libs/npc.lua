@@ -213,7 +213,7 @@ DEFS = {
 	npc_helicopter = { model = "models/combine_helicopter.mdl", bounds = { -100, -100, -60, 100, 100, 60 }, hp = 600, cls = 9, blood = 3, brain = "static", eye = 0, fly = true },
 	npc_combinegunship = { model = "models/gunship.mdl", bounds = { -100, -100, -60, 100, 100, 60 }, hp = 600, cls = 10, blood = 3, brain = "static", eye = 0, fly = true },
 	npc_combinedropship = { model = "models/combine_dropship.mdl", bounds = { -200, -200, -100, 200, 200, 100 }, hp = 1000, cls = 9, blood = 3, brain = "static", eye = 0, fly = true },
-	npc_bullseye = { hidden = true, bounds = { -4, -4, -4, 4, 4, 4 }, hp = 1, cls = 6, brain = "none", eye = 0, nogravity = true },
+	npc_bullseye = { hidden = true, bounds = { -16, -16, -16, 16, 16, 16 }, hp = 1, cls = 6, brain = "none", eye = 0, nogravity = true },
 }
 end
 local SKIP = { npc_maker = true, npc_template_maker = true, npc_grenade_frag = true, npc_satchel = true, npc_tripmine = true, npc_launcher = true, npc_enemyfinder = true, npc_enemyfinder_combinecannon = true,
@@ -379,11 +379,13 @@ local function anim_tick(st, dt)
 	end
 end
 
+local POSEPROP = {}
+for k = 0, 23 do POSEPROP[k] = string.format("m_flPoseParameter.%03d", k) end
 local function pose_index(m, name)
 	local pi = m.__poseidx
 	if not pi then
 		pi = {}
-		for i, p in ipairs(m.pose) do pi[p.name:lower()] = i - 1 end
+		for i, p in ipairs(m.pose) do local k = p.name:lower() if pi[k] == nil then pi[k] = i - 1 end end
 		m.__poseidx = pi
 	end
 	local v = pi[name]
@@ -393,6 +395,22 @@ local function pose_index(m, name)
 	end
 	return v or nil
 end
+local posef32 = __lemni_f32
+local function posecalc(p, v)
+	local s, e = p.start, p["end"]
+	v = posef32(v)
+	local lp = p.loop
+	if lp then
+		local wrap = (s + e) / 2 + lp / 2
+		v = posef32(v - lp * floor((v + (lp - wrap)) / lp))
+	end
+	local span = posef32(e - s)
+	local n = 0
+	if span ~= 0 then n = posef32(posef32(v - s) / span) end
+	if n < 0 then n = 0 elseif n > 1 then n = 1 end
+	return n, posef32(posef32(n * span) + s)
+end
+E.posecalc = posecalc
 local function set_pose(st, name, val)
 	local m = st.m
 	if not m then return end
@@ -400,16 +418,14 @@ local function set_pose(st, name, val)
 	if not pi then return end
 	local p = m.pose[pi + 1]
 	if not p then return end
-	local span = p["end"] - p.start
-	local n = span ~= 0 and (val - p.start) / span or 0
-	if n < 0 then n = 0 elseif n > 1 then n = 1 end
+	local n, g = posecalc(p, val)
 	local raw = st.poseraw
 	if not raw then raw = {} st.poseraw = raw end
-	raw[pi] = val
+	raw[pi] = g
 	local old = st.posev[pi]
 	if not old or abs(old - n) > 0.002 then
 		st.posev[pi] = n
-		setprop(st.idx, string.format("m_flPoseParameter.%03d", pi), n)
+		setprop(st.idx, POSEPROP[pi] or string.format("m_flPoseParameter.%03d", pi), n)
 	end
 end
 
@@ -2240,7 +2256,13 @@ local function npc_init(e, class)
 	e:SetHealth(hp)
 	e:SetMaxHealth(hp)
 	setpropi(i, "m_bloodColor", st.blood)
+	local me = st.m and st.m.eye
+	if me and not def.fly then
+		local ex, ey, ez = me.x or me[1] or 0, me.y or me[2] or 0, me.z or me[3] or 0
+		if ex ~= 0 or ey ~= 0 or ez ~= 0 then st.eye = ez end
+	end
 	setprop(i, "m_vecViewOffset[2]", st.eye)
+	st.dropfloor = not def.fly and bit.band(sf, 4) == 0
 	setpropi(i, "m_lifeState", 0)
 	setpropi(i, "m_bFadeCorpse", bit.band(sf, 512) ~= 0 and 1 or 0)
 	st.fadecorpse = bit.band(sf, 512) ~= 0
@@ -2617,6 +2639,19 @@ local function think(st, now)
 end
 
 local function npc_tick(st, now, dt)
+	if st.dropfloor then
+		st.dropfloor = nil
+		local e = st.e
+		if IsValid(e) and not IsValid(e:GetParent()) then
+			local p = e:GetPos()
+			local tr = util.TraceHull({ start = V(p.x, p.y, p.z + 0.1), endpos = V(p.x, p.y, p.z - 2048), mins = st.mins, maxs = st.maxs, filter = e, mask = MASK_NPCSOLID })
+			if not tr.StartSolid and tr.Hit then
+				set_pos(st, tr.HitPos)
+				st.onground = true
+				st.vz = 0
+			end
+		end
+	end
 	if st.leap then leap_tick(st, now, dt)
 	else
 		st.macc = (st.macc or (st.idx % 3) * dt) + dt
@@ -3217,10 +3252,41 @@ function EntityMeta:DropToFloor()
 	local st = npc_st(self)
 	if st then st.onground = true st.vz = 0 end
 end
+do
+local VISF = {}
+local VISC, VISCT = {}, -1
+local function vis_raw(self, other, a, b)
+	if other:IsFlagSet(FL_NOTARGET or 128) then return false end
+	local s = self:EyePos()
+	local e = other:EyePos()
+	VISF[1], VISF[2] = nil, nil
+	local n = 0
+	if a and a >= 0 then n = n + 1 VISF[n] = a end
+	if b and b >= 0 then n = n + 1 VISF[n] = b end
+	local frac, _, _, _, _, _, _, _, bits = E.trace_n(s.x, s.y, s.z, e.x, e.y, e.z, 0, 0, 0, 0, 0, 0, MASK_BLOCKLOS, VISF, 0)
+	return frac >= 1 and bit.band(bits, 1) == 0
+end
+local function combat_char(e)
+	return e:IsNPC() or e:IsPlayer() or e:IsNextBot()
+end
 function EntityMeta:Visible(other)
 	if not IsValid(other) then return false end
-	local tr = util.TraceLine({ start = self:EyePos(), endpos = other:IsPlayer() and other:EyePos() or other:WorldSpaceCenter(), filter = { self, other }, mask = MASK_BLOCKLOS })
-	return not tr.Hit
+	local a, b = IDX[self], IDX[other]
+	if not a or not b or a == b or a < 0 or b < 0 or not combat_char(self) then return vis_raw(self, other, a, b) end
+	local ca, cb = CLASSES[self], CLASSES[other]
+	if ca == "npc_bullseye" or cb == "npc_bullseye" then return vis_raw(self, other, a, b) end
+	local tk = engine.TickCount()
+	if tk ~= VISCT then VISC = {} VISCT = tk end
+	local key = a < b and a * 65536 + b or b * 65536 + a
+	local c = VISC[key]
+	if c ~= nil then
+		local lo, hi = a < b and self or other, a < b and other or self
+		if c[2] == lo and c[3] == hi then return c[1] end
+	end
+	local r = vis_raw(self, other, a, b)
+	VISC[key] = { r, a < b and self or other, a < b and other or self }
+	return r
+end
 end
 function EntityMeta:VisibleVec(v)
 	local tr = util.TraceLine({ start = self:EyePos(), endpos = v, filter = self, mask = MASK_BLOCKLOS })
@@ -3310,6 +3376,21 @@ function EntityMeta:SetPoseParameter(name, v)
 	if not st.m then st.m = minfo(self:GetModel() or "") end
 	set_pose(st, name, tonumber(v) or 0)
 end
+E.npc_setpose = EntityMeta.SetPoseParameter
+E.npc_posenote = function(e, pi, v)
+	local st = anim_get(e)
+	if not st.m then st.m = minfo(e:GetModel() or "") end
+	local m = st.m
+	if not m then return end
+	local p = m.pose[pi + 1]
+	if not p then return end
+	local n, g = posecalc(p, v)
+	local raw = st.poseraw
+	if not raw then raw = {} st.poseraw = raw end
+	raw[pi] = g
+	st.posev[pi] = n
+	return n
+end
 function EntityMeta:GetPoseParameter(name)
 	local st = anim_of(self)
 	local m = st and st.m or minfo(self:GetModel() or "")
@@ -3322,7 +3403,7 @@ function EntityMeta:GetPoseParameter(name)
 	local p = m and m.pose and m.pose[idx + 1]
 	if i and i > 0 and p then
 		local n = E.get(i, string.format("prop:m_flPoseParameter.%03d", idx))
-		if type(n) == "number" then return p.start + n * (p["end"] - p.start) end
+		if type(n) == "number" then return posef32(posef32(n * posef32(p["end"] - p.start)) + p.start) end
 	end
 	return 0
 end

@@ -299,10 +299,8 @@ static void canonicalize_slots(jit_State *J)
 /* Stop recording. */
 void lj_record_stop(jit_State *J, TraceLink linktype, TraceNo lnk)
 {
-#ifdef LUAJIT_ENABLE_TABLE_BUMP
   if (J->retryrec)
     lj_trace_err(J, LJ_TRERR_RETRY);
-#endif
   lj_trace_end(J);
   J->cur.linktype = (uint8_t)linktype;
   J->cur.link = (uint16_t)lnk;
@@ -876,7 +874,7 @@ void lj_record_tailcall(jit_State *J, BCReg func, ptrdiff_t nargs)
   memmove(&J->base[-1-LJ_FR2], &J->base[func], sizeof(TRef)*(J->maxslot+1+LJ_FR2));
   /* Note: the new TREF_FRAME is now at J->base[-1] (even for slot #0). */
   /* Tailcalls can form a loop, so count towards the loop unroll limit. */
-  if (++J->tailcalled > J->loopunroll)
+  if (++J->tailcalled > 64)
     lj_trace_err(J, LJ_TRERR_LUNROLL);
 }
 
@@ -1740,6 +1738,31 @@ static void rec_tsetm(jit_State *J, BCReg ra, BCReg rn, int32_t i)
     setnilV(&ix.keyv);
     rec_idx_bump(J, &ix);
   }
+#else
+  {
+    RBCHashEntry *rbc = &J->rbchash[(ix.tab & (RBCHASH_SLOTS-1))];
+    if (tref_ref(ix.tab) == rbc->ref) {
+      IRIns *ir = IR(tref_ref(ix.tab));
+      if (ir->o == IR_TNEW) {
+	BCIns *pc = (BCIns *)mref(rbc->pc, const BCIns);
+	uint32_t ah = bc_d(*pc), asize = ah & 0x7ff, hbits = ah >> 11;
+	uint32_t need = (uint32_t)(i + (int32_t)(rn - ra));
+	if (need > asize && need < 0x7ff) {
+	  setbc_d(pc, (need | (hbits << 11)));
+	  ir->op1 = (IRRef1)need;
+	  J->retryrec = 1;
+	}
+      } else if (ir->o == IR_TDUP) {
+	const BCIns *pc = mref(rbc->pc, const BCIns);
+	GCtab *tpl = gco2tab(proto_kgc(&gcref(rbc->pt)->pt, ~(ptrdiff_t)bc_d(*pc)));
+	uint32_t need = (uint32_t)(i + (int32_t)(rn - ra));
+	if (need > tpl->asize && need < 0x7ff) {
+	  lj_tab_reasize(J->L, tpl, need);
+	  J->retryrec = 1;
+	}
+      }
+    }
+  }
 #endif
   for (; ra < rn; i++, ra++) {
     setintV(&ix.keyv, i);
@@ -2110,11 +2133,9 @@ static TRef rec_tnew(jit_State *J, uint32_t ah)
   TRef tr;
   if (asize == 0x7ff) asize = 0x801;
   tr = emitir(IRTG(IR_TNEW, IRT_TAB), asize, hbits);
-#ifdef LUAJIT_ENABLE_TABLE_BUMP
   J->rbchash[(tr & (RBCHASH_SLOTS-1))].ref = tref_ref(tr);
   setmref(J->rbchash[(tr & (RBCHASH_SLOTS-1))].pc, J->pc);
   setgcref(J->rbchash[(tr & (RBCHASH_SLOTS-1))].pt, obj2gco(J->pt));
-#endif
   return tr;
 }
 
@@ -2594,11 +2615,9 @@ void lj_record_ins(jit_State *J)
   case BC_TDUP:
     rc = emitir(IRTG(IR_TDUP, IRT_TAB),
 		lj_ir_ktab(J, gco2tab(proto_kgc(J->pt, ~(ptrdiff_t)rc))), 0);
-#ifdef LUAJIT_ENABLE_TABLE_BUMP
     J->rbchash[(rc & (RBCHASH_SLOTS-1))].ref = tref_ref(rc);
     setmref(J->rbchash[(rc & (RBCHASH_SLOTS-1))].pc, pc);
     setgcref(J->rbchash[(rc & (RBCHASH_SLOTS-1))].pt, obj2gco(J->pt));
-#endif
     break;
 
   /* -- Calls and vararg handling ----------------------------------------- */
@@ -2690,9 +2709,14 @@ void lj_record_ins(jit_State *J)
   case BC_IFORL:
   case BC_IITERL:
   case BC_ILOOP:
-  case BC_IFUNCF:
-  case BC_IFUNCV:
     lj_trace_err(J, LJ_TRERR_BLACKL);
+    break;
+  case BC_IFUNCF:
+    rec_func_lua(J);
+    break;
+  case BC_IFUNCV:
+    rec_func_vararg(J);
+    rec_func_lua(J);
     break;
 
   case BC_JMP:
@@ -2843,9 +2867,7 @@ void lj_record_setup(jit_State *J)
   /* Initialize state related to current trace. */
   memset(J->slot, 0, sizeof(J->slot));
   memset(J->chain, 0, sizeof(J->chain));
-#ifdef LUAJIT_ENABLE_TABLE_BUMP
   memset(J->rbchash, 0, sizeof(J->rbchash));
-#endif
   memset(J->bpropcache, 0, sizeof(J->bpropcache));
   J->scev.idx = REF_NIL;
   setmref(J->scev.pc, NULL);

@@ -48,6 +48,9 @@ local function pdyn_play(e, s, seq, isdefault)
 end
 PDYN.init = function(e, s, kv)
 	s.rate = 1
+	local so = tonumber(kv.solid)
+	if so and so ~= 0 and so == math.floor(so) and so >= 1 and so <= 8 then e:SetSolid(so) end
+	if e:GetMoveType() == 0 then e:SetMoveType(7) end
 	if kb(kv, "startdisabled", false) then addfx(e, EF_NODRAW) end
 	if hasf(s, 256) then addsf(e, FSOLID_NOT_SOLID) end
 	local da = kv.defaultanim

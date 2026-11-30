@@ -8,6 +8,73 @@ fn bad_path(p: &str) -> bool {
     t.starts_with('/') || t.split('/').any(|s| s == "..") || t.contains(':')
 }
 
+struct DataCache {
+    map: std::collections::HashMap<PathBuf, (u64, u64, std::sync::Arc<Vec<u8>>)>,
+    bytes: usize,
+}
+
+static DCACHE: parking_lot::Mutex<Option<DataCache>> = parking_lot::Mutex::new(None);
+
+#[cfg(windows)]
+fn file_stamp(p: &std::path::Path) -> Option<(u64, u64)> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{GetFileAttributesExW, GetFileExInfoStandard, FILE_ATTRIBUTE_DIRECTORY, WIN32_FILE_ATTRIBUTE_DATA};
+    let w: Vec<u16> = p.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut d: WIN32_FILE_ATTRIBUTE_DATA = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileAttributesExW(w.as_ptr(), GetFileExInfoStandard, &mut d as *mut _ as *mut core::ffi::c_void) } == 0 {
+        return None;
+    }
+    if d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+        return None;
+    }
+    let len = ((d.nFileSizeHigh as u64) << 32) | d.nFileSizeLow as u64;
+    let mt = ((d.ftLastWriteTime.dwHighDateTime as u64) << 32) | d.ftLastWriteTime.dwLowDateTime as u64;
+    Some((mt, len))
+}
+
+#[cfg(not(windows))]
+fn file_stamp(p: &std::path::Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let md = std::fs::metadata(p).ok()?;
+    if !md.is_file() {
+        return None;
+    }
+    Some(((md.mtime() as u64).wrapping_mul(1_000_000_000).wrapping_add(md.mtime_nsec() as u64), md.len()))
+}
+
+pub(crate) fn data_invalidate(p: &std::path::Path) {
+    if let Some(c) = DCACHE.lock().as_mut() {
+        if let Some((_, _, d)) = c.map.remove(p) {
+            c.bytes = c.bytes.saturating_sub(d.len());
+        }
+    }
+}
+
+fn data_read(p: &std::path::Path) -> Option<std::sync::Arc<Vec<u8>>> {
+    let (mt, len) = file_stamp(p)?;
+    if let Some(c) = DCACHE.lock().as_ref() {
+        if let Some((m, l, d)) = c.map.get(p) {
+            if *m == mt && *l == len {
+                return Some(d.clone());
+            }
+        }
+    }
+    let d = std::sync::Arc::new(std::fs::read(p).ok()?);
+    if d.len() as u64 == len && len <= 4 << 20 && file_stamp(p) == Some((mt, len)) {
+        let mut g = DCACHE.lock();
+        let c = g.get_or_insert_with(|| DataCache { map: Default::default(), bytes: 0 });
+        if c.bytes + d.len() > 64 << 20 || c.map.len() >= 4096 {
+            c.map.clear();
+            c.bytes = 0;
+        }
+        if let Some((_, _, old)) = c.map.insert(p.to_path_buf(), (mt, len, d.clone())) {
+            c.bytes = c.bytes.saturating_sub(old.len());
+        }
+        c.bytes += d.len();
+    }
+    Some(d)
+}
+
 fn data_path(lua: &Lua, p: &str) -> Option<PathBuf> {
     if bad_path(p) {
         return None;
@@ -26,10 +93,11 @@ fn blocked(name: &str, id: PathId) -> bool {
 }
 
 fn root_path(lua: &Lua, name: &str, exe: bool) -> Option<PathBuf> {
-    if bad_path(name) {
+    if !name.is_empty() && bad_path(name) {
         return None;
     }
     let data = ctx(lua).shared.lock().data_dir.clone();
+    let data = std::path::absolute(&data).unwrap_or(data);
     let root = data.parent()?.parent()?.to_path_buf();
     let base = if exe { root.join("bin") } else { root };
     Some(base.join(vfs::normalize(name)))
@@ -88,7 +156,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             }
             if id == PathId::Data {
                 let Some(p) = data_path(lua, &name) else { return Ok(None) };
-                return Ok(std::fs::read(p).ok().map(|d| lua.create_string(d)).transpose()?);
+                return Ok(data_read(&p).map(|d| lua.create_string(&*d)).transpose()?);
             }
             let c = ctx(lua);
             let sh = c.shared.lock();
@@ -112,7 +180,10 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             if !p.parent().is_some_and(|d| d.is_dir()) {
                 return Ok(false);
             }
-            Ok(std::fs::write(p, content.as_bytes()).is_ok())
+            data_invalidate(&p);
+            let r = std::fs::write(&p, content.as_bytes()).is_ok();
+            data_invalidate(&p);
+            Ok(r)
         })?,
     )?;
 
@@ -127,10 +198,13 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 return Ok(false);
             }
             use std::io::Write;
-            match std::fs::OpenOptions::new().create(true).append(true).open(p) {
-                Ok(mut fh) => Ok(fh.write_all(&content.as_bytes()).is_ok()),
-                Err(_) => Ok(false),
-            }
+            data_invalidate(&p);
+            let r = match std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+                Ok(mut fh) => fh.write_all(&content.as_bytes()).is_ok(),
+                Err(_) => false,
+            };
+            data_invalidate(&p);
+            Ok(r)
         })?,
     )?;
 
@@ -190,6 +264,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         "Delete",
         lua.create_function(|lua, name: String| {
             let Some(p) = data_path(lua, &name) else { return Ok(false) };
+            data_invalidate(&p);
             if p.is_dir() {
                 Ok(std::fs::remove_dir(p).is_ok())
             } else {
@@ -203,6 +278,8 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         lua.create_function(|lua, (a, b): (String, String)| {
             match (data_path(lua, &a), data_path(lua, &b.to_ascii_lowercase())) {
                 (Some(x), Some(y)) => {
+                    data_invalidate(&x);
+                    data_invalidate(&y);
                     if x.exists() && !y.exists() && std::fs::rename(&x, &y).is_ok() {
                         return Ok(true);
                     }
@@ -279,7 +356,9 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                                 continue;
                             }
                             if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                                dirs.push(name);
+                                if !exe {
+                                    dirs.push(name);
+                                }
                             } else {
                                 files.push(name);
                             }
@@ -360,9 +439,9 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 return Ok(Value::Nil);
             }
             let mut append_base: u64 = 0;
-            let content: Option<Vec<u8>> = if reading {
+            let content: Option<std::sync::Arc<Vec<u8>>> = if reading {
                 if id == PathId::Data {
-                    data_path(lua, &name).filter(|p| p.is_file()).and_then(|p| std::fs::read(p).ok())
+                    data_path(lua, &name).and_then(|p| data_read(&p))
                 } else {
                     let c = ctx(lua);
                     let sh = c.shared.lock();
@@ -371,6 +450,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                     } else {
                         sh.vfs.read(&name, id)
                     }
+                    .map(std::sync::Arc::new)
                 }
             } else {
                 if id != PathId::Data || !allowed_write_ext(&name) {
@@ -380,33 +460,37 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 if !p.parent().is_some_and(|d| d.is_dir()) {
                     return Ok(Value::Nil);
                 }
+                data_invalidate(&p);
                 if mode.contains('a') {
                     if std::fs::OpenOptions::new().create(true).append(true).open(&p).is_err() {
                         return Ok(Value::Nil);
                     }
                     append_base = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
-                    Some(Vec::new())
+                    Some(std::sync::Arc::new(Vec::new()))
                 } else {
                     if std::fs::File::create(&p).is_err() {
                         return Ok(Value::Nil);
                     }
-                    Some(Vec::new())
+                    Some(std::sync::Arc::new(Vec::new()))
                 }
             };
             let Some(content) = content else { return Ok(Value::Nil) };
             let ctor: mlua::Function = crate::ienv(&lua).get("__lemni_file_object")?;
             let write_path = if !reading { data_path(lua, &name.to_ascii_lowercase()).map(|p| p.to_string_lossy().into_owned()) } else { None };
-            ctor.call::<Value>((lua.create_string(&content)?, mode, write_path, append_base as f64))
+            ctor.call::<Value>((lua.create_string(&*content)?, mode, write_path, append_base as f64))
         })?,
     )?;
     f.set(
         "__WriteRaw",
         lua.create_function(|_, (path, data, append): (String, mlua::String, bool)| {
             use std::io::Write;
+            let pb = std::path::PathBuf::from(&path);
+            data_invalidate(&pb);
             let fh = if append { std::fs::OpenOptions::new().create(true).append(true).open(&path) } else { std::fs::File::create(&path) };
             if let Ok(mut fh) = fh {
                 let _ = fh.write_all(&data.as_bytes());
             }
+            data_invalidate(&pb);
             Ok(())
         })?,
     )?;

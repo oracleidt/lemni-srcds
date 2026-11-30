@@ -34,8 +34,8 @@ pub fn engine_weapon(class: &str) -> Option<EngineWeapon> {
         "weapon_rpg" => w("models/weapons/c_rpg.mdl", "models/weapons/w_rocket_launcher.mdl", 8, -1, -1, -1),
         "weapon_slam" => w("models/weapons/c_slam.mdl", "models/weapons/w_slam.mdl", 11, -1, -1, -1),
         "weapon_bugbait" => w("models/weapons/c_bugbait.mdl", "models/weapons/w_bugbait.mdl", -1, -1, -1, -1),
-        "weapon_physcannon" => w("models/weapons/c_physcannon.mdl", "models/weapons/w_Physics.mdl", -1, -1, -1, -1),
-        "weapon_physgun" => EngineWeapon { skin: 1, ..w("models/weapons/c_superphyscannon.mdl", "models/weapons/w_Physics.mdl", -1, -1, -1, -1) },
+        "weapon_physcannon" => w("models/weapons/c_physcannon.mdl", "models/weapons/w_physics.mdl", -1, -1, -1, -1),
+        "weapon_physgun" => EngineWeapon { skin: 1, ..w("models/weapons/c_superphyscannon.mdl", "models/weapons/w_physics.mdl", -1, -1, -1, -1) },
         "weapon_alyxgun" => w("models/weapons/w_alyx_gun.mdl", "models/weapons/w_alyx_gun.mdl", 3, -1, 30, -1),
         "weapon_annabelle" => w("models/weapons/w_annabelle.mdl", "models/weapons/w_annabelle.mdl", 5, -1, 2, -1),
         _ => return None,
@@ -168,7 +168,7 @@ impl Game {
             }
         }
         let ph = self.handle(p) as i32;
-        let (vm, _) = self.weapon_model_indices(w);
+        let (vm, wm) = self.weapon_model_indices(w);
         let cls = self.classname(w);
         let team = geti(self, p, "m_iTeamNum");
         for (k, v) in [
@@ -177,7 +177,7 @@ impl Game {
             ("moveparent", ph),
             ("m_iParentAttachment", 0),
             ("m_iState", WEAPON_IS_CARRIED),
-            ("m_fEffects", EF_BONEMERGE | EF_NODRAW | EF_BONEMERGE_FASTCULL),
+            ("m_fEffects", EF_BONEMERGE | EF_BONEMERGE_FASTCULL),
             ("m_CollisionGroup", 11),
             ("m_nSolidType", 6),
             ("m_usSolidFlags", 132),
@@ -191,7 +191,9 @@ impl Game {
         ] {
             self.world.set(w, k, Value::Int(v));
         }
-        if vm > 0 {
+        if wm > 0 {
+            self.world.set(w, "m_nModelIndex", Value::Int(wm));
+        } else if vm > 0 {
             self.world.set(w, "m_nModelIndex", Value::Int(vm));
         }
         if let Some(ew) = engine_weapon(&cls) {

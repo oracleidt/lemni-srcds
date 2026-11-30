@@ -7,6 +7,7 @@ use super::{unix as sys, unixshim};
 use mlua::{Lua, MultiValue};
 use std::ffi::c_int;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use std::sync::OnceLock;
 
 struct Module {

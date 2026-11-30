@@ -26,6 +26,7 @@ pub struct PhysState {
     pub surface_data_seen: usize,
     pub last_sv_gravity: f32,
     pub shadows: std::collections::HashSet<usize>,
+    pub mshadows: std::collections::HashSet<usize>,
     pub held: std::collections::HashSet<usize>,
     pub owner_nc: HashMap<usize, (usize, BodyId, BodyId)>,
 }
@@ -147,6 +148,7 @@ impl PhysState {
             surface_data_seen: 0,
             last_sv_gravity: f32::NAN,
             shadows: std::collections::HashSet::new(),
+            mshadows: std::collections::HashSet::new(),
             held: std::collections::HashSet::new(),
             owner_nc: HashMap::default(),
         }
@@ -243,6 +245,18 @@ impl Game {
         p.shapes.get(&m).and_then(|s| s.as_ref()).map(|s| p.world.surfaces().index_of(&s.surfaceprop) as i32).unwrap_or(0)
     }
 
+    pub fn phys_state(&self, idx: usize) -> i32 {
+        let Some(p) = self.phys.as_ref() else { return -1 };
+        if self.is_ragdoll(idx) {
+            return -1;
+        }
+        match self.phys_body(idx) {
+            Some(_) if p.mshadows.contains(&idx) => 15,
+            Some(b) => 1 | if p.world.is_motion_enabled(b) { 2 } else { 0 } | if p.world.is_asleep(b) { 4 } else { 0 },
+            None => 0,
+        }
+    }
+
     pub fn phys_body(&self, idx: usize) -> Option<BodyId> {
         let p = self.phys.as_ref()?;
         let (b, serial) = p.bodies.get(&idx)?;
@@ -264,6 +278,7 @@ impl Game {
             }
             p.volumes.remove(&idx);
             p.shadows.remove(&idx);
+            p.mshadows.remove(&idx);
         }
     }
 
@@ -393,6 +408,14 @@ impl Game {
             return;
         }
         let Some(b) = self.phys_body(idx) else { return };
+        if self.phys.as_ref().is_some_and(|p| p.mshadows.contains(&idx)) {
+            let pos = crate::vehicle::abs_origin(&self.world, idx);
+            let ang = self.abs_angles(idx);
+            if let Some(p) = self.phys.as_mut() {
+                p.world.set_pos_ang(b, pos, ang);
+            }
+            return;
+        }
         let pos = getv(self, idx, "m_vecOrigin");
         let ang = self.get_angles(idx);
         let Some(p) = self.phys.as_mut() else { return };
@@ -406,6 +429,25 @@ impl Game {
         if let (Some((op, oa)), Some(c)) = (old, self.vehicles.map.get_mut(&idx).and_then(|v| v.ctrl.as_mut())) {
             c.teleport(&mut p.world, op, oa, pos, ang);
         }
+    }
+
+    pub fn phys_create_model_shadow(&mut self, idx: usize) -> bool {
+        if !self.phys_create(idx, "model", [0.0; 3], true) {
+            return false;
+        }
+        let Some(b) = self.phys_body(idx) else { return false };
+        let notsolid = matches!(self.world.get(idx, "m_usSolidFlags"), Some(Value::Int(f)) if f & 4 != 0);
+        let pos = crate::vehicle::abs_origin(&self.world, idx);
+        let ang = self.abs_angles(idx);
+        let Some(p) = self.phys.as_mut() else { return false };
+        p.world.set_motion_type(b, MotionType::Kinematic);
+        p.world.set_gravity_scale(b, 0.0);
+        p.world.set_pos_ang(b, pos, ang);
+        if notsolid {
+            p.world.enable_collisions(b, false);
+        }
+        p.mshadows.insert(idx);
+        true
     }
 
     pub fn phys_create_shadow(&mut self, idx: usize) -> bool {
@@ -492,6 +534,7 @@ impl Game {
         let stale: Vec<usize> = p.bodies.iter().filter(|(i, (_, s))| self.world.ents.get(**i).and_then(|e| e.as_ref()).map(|e| e.serial != *s).unwrap_or(true)).map(|(i, _)| *i).collect();
         for i in stale {
             p.shadows.remove(&i);
+            p.mshadows.remove(&i);
             p.held.remove(&i);
             if let Some((b, _)) = p.bodies.remove(&i) {
                 p.world.remove_body(b);
@@ -503,6 +546,30 @@ impl Game {
                 p.world.remove_constraint(c);
             }
         }
+        if !p.mshadows.is_empty() {
+            let solid: Vec<(BodyId, bool)> = p
+                .mshadows
+                .iter()
+                .filter_map(|i| {
+                    let b = p.bodies.get(i)?.0;
+                    let ns = matches!(self.world.get(*i, "m_usSolidFlags"), Some(Value::Int(f)) if f & 4 != 0);
+                    (p.world.is_collision_enabled(b) == ns).then_some((b, !ns))
+                })
+                .collect();
+            for (b, on) in solid {
+                p.world.enable_collisions(b, on);
+            }
+            let follow: Vec<(BodyId, usize)> = p.mshadows.iter().filter(|i| parented.contains(*i)).filter_map(|i| p.bodies.get(i).map(|x| (x.0, *i))).collect();
+            if !follow.is_empty() {
+                let targets: Vec<(BodyId, [f32; 3], [f32; 3])> = follow.into_iter().map(|(b, i)| (b, crate::vehicle::abs_origin(&self.world, i), self.abs_angles(i))).collect();
+                if let Some(p) = self.phys.as_mut() {
+                    for (b, pos, ang) in targets {
+                        p.world.set_kinematic_target(b, pos, ang);
+                    }
+                }
+            }
+        }
+        let Some(p) = self.phys.as_mut() else { return };
         p.world.step(dt);
         p.contacts.clear();
         p.contacts.extend_from_slice(p.world.contacts_started());
@@ -628,15 +695,15 @@ pub fn phys_get(g: &Game, idx: usize, key: &str) -> Option<gmod::engine::EVal> {
         "phys_volume" => EVal::Float(p.volumes.get(&idx).copied().unwrap_or(0.0) as f64),
         "phys_surfaceindex" => EVal::Int(body.map(|b| p.world.surface_of(b) as i64).unwrap_or(0)),
         "phys_gravity" => EVal::Bool(body.map(|b| p.world.is_gravity_enabled(b)).unwrap_or(false)),
-        "phys_collide" => EVal::Bool(body.map(|b| p.world.is_collision_enabled(b)).unwrap_or(false)),
-        "phys_motion" => EVal::Bool(body.map(|b| p.world.is_motion_enabled(b)).unwrap_or(false)),
-        "phys_asleep" => EVal::Bool(body.map(|b| p.world.is_asleep(b)).unwrap_or(true)),
+        "phys_collide" => EVal::Bool(body.map(|b| p.mshadows.contains(&idx) || p.world.is_collision_enabled(b)).unwrap_or(false)),
+        "phys_motion" => EVal::Bool(body.map(|b| p.mshadows.contains(&idx) || p.world.is_motion_enabled(b)).unwrap_or(false)),
+        "phys_asleep" => EVal::Bool(body.map(|b| p.mshadows.contains(&idx) || p.world.is_asleep(b)).unwrap_or(true)),
         "phys_mass" => EVal::Float(body.and_then(|b| p.world.get_mass(b)).unwrap_or(0.0) as f64),
         "phys_surfaceprop" => match body {
-            Some(b) => EVal::Str(p.world.surfaces().name(p.world.surface_of(b)).to_string()),
+            Some(b) => EVal::Str(p.world.surfaces().name(p.world.surface_of(b)).to_ascii_lowercase()),
             None => {
                 let m = g.model_name(idx).unwrap_or_default().to_ascii_lowercase();
-                EVal::Str(p.shapes.get(&m).and_then(|s| s.as_ref()).map(|s| s.surfaceprop.clone()).unwrap_or_else(|| "default".into()))
+                EVal::Str(p.shapes.get(&m).and_then(|s| s.as_ref()).map(|s| s.surfaceprop.to_ascii_lowercase()).unwrap_or_else(|| "default".into()))
             }
         },
         _ => return None,
@@ -822,6 +889,7 @@ pub fn phys_set(g: &mut Game, idx: usize, key: &str, v: gmod::engine::EVal) -> b
         }
         "phys_gravity" => p.world.enable_gravity(b, truthy(&v)),
         "phys_collide" => p.world.enable_collisions(b, truthy(&v)),
+        "phys_detach" => p.world.detach_collisions(b),
         "phys_mass" => p.world.set_mass(b, num(&v).clamp(0.001, 50000.0)),
         "phys_damping" => {
             if let Some(a) = vec(&v) {

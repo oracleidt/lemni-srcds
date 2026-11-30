@@ -118,6 +118,7 @@ pub struct PoseParam {
     pub name: String,
     pub start: f32,
     pub end: f32,
+    pub looping: f32,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -461,14 +462,14 @@ pub fn parse(data: &[u8]) -> Option<Model> {
     for i in 0..numfc {
         let p = fcindex + i * 20;
         let Some(name_rel) = r.i32(p + 4) else { break };
-        m.flex_controllers.push(PoseParam { name: r.rel_str(p, name_rel), start: r.f32(p + 12).unwrap_or(0.0), end: r.f32(p + 16).unwrap_or(1.0) });
+        m.flex_controllers.push(PoseParam { name: r.rel_str(p, name_rel), start: r.f32(p + 12).unwrap_or(0.0), end: r.f32(p + 16).unwrap_or(1.0), looping: 0.0 });
     }
     let numpose = count(r.i32(300)?, 64);
     let poseindex = r.i32(304)? as usize;
     for i in 0..numpose {
         let p = poseindex + i * 20;
         let Some(name_rel) = r.i32(p) else { break };
-        m.pose_params.push(PoseParam { name: r.rel_str(p, name_rel), start: r.f32(p + 8).unwrap_or(0.0), end: r.f32(p + 12).unwrap_or(1.0) });
+        m.pose_params.push(PoseParam { name: r.rel_str(p, name_rel), start: r.f32(p + 8).unwrap_or(0.0), end: r.f32(p + 12).unwrap_or(1.0), looping: r.f32(p + 16).unwrap_or(0.0) });
     }
     for si in 0..m.sequences.len() {
         if m.sequences[si].anims.len() > 1 {

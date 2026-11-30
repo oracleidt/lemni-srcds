@@ -587,7 +587,16 @@ SBuf *lj_strfmt_putfnum(SBuf *sb, SFormat sf, lua_Number n)
 GCstr * LJ_FASTCALL lj_strfmt_num(lua_State *L, cTValue *o)
 {
   char buf[STRFMT_MAXBUF_NUM];
-  MSize len = (MSize)(lj_strfmt_wfnum(NULL, STRFMT_G14, o->n, buf) - buf);
+  MSize len;
+  lua_Number n = o->n;
+  if (n >= -2147483648.0 && n <= 2147483647.0 && o->u64 != U64x(80000000,00000000)) {
+    int32_t k = (int32_t)n;
+    if ((lua_Number)k == n) {
+      len = (MSize)(lj_strfmt_wint(buf, k) - buf);
+      return lj_str_new(L, buf, len);
+    }
+  }
+  len = (MSize)(lj_strfmt_wfnum(NULL, STRFMT_G14, n, buf) - buf);
   return lj_str_new(L, buf, len);
 }
 

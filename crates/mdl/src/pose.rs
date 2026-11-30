@@ -11,6 +11,7 @@ const STUDIO_LOOPING: i32 = 0x0001;
 const STUDIO_DELTA: i32 = 0x0004;
 const STUDIO_POST: i32 = 0x0008;
 const STUDIO_AL_POST: i32 = 0x0010;
+const STUDIO_OVERRIDE: i32 = 0x0800;
 const STUDIO_AL_SPLINE: i32 = 0x0040;
 const STUDIO_AL_XFADE: i32 = 0x0080;
 const STUDIO_AL_NOBLEND: i32 = 0x0200;
@@ -109,11 +110,11 @@ pub fn ani_name(d: &[u8]) -> Option<String> {
     }
 }
 
-fn seq_labels(d: &[u8]) -> Vec<String> {
+fn seq_labels(d: &[u8]) -> Vec<(String, i32)> {
     let r = R(d);
     let n = r.i32(188).unwrap_or(0).clamp(0, 65536) as usize;
     let base = r.i32(192).unwrap_or(0).max(0) as usize;
-    (0..n).map(|i| rel(d, base + i * 212, r.i32(base + i * 212 + 4).unwrap_or(0)).to_ascii_lowercase()).collect()
+    (0..n).map(|i| (rel(d, base + i * 212, r.i32(base + i * 212 + 4).unwrap_or(0)).to_ascii_lowercase(), r.i32(base + i * 212 + 12).unwrap_or(0))).collect()
 }
 
 fn hitboxes(d: &[u8]) -> Vec<RawHitbox> {
@@ -144,20 +145,19 @@ impl PoseModel {
         let hb = hitboxes(&main);
         let mut files: Vec<PoseFile> = Vec::new();
         let mut seqs: Vec<(usize, usize)> = Vec::new();
-        let mut labels: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let mut queue: Vec<Arc<Vec<u8>>> = vec![main.clone()];
+        let mut labels: std::collections::HashMap<String, (usize, i32)> = std::collections::HashMap::new();
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let mut order: Vec<Arc<Vec<u8>>> = Vec::new();
-        while let Some(d) = queue.pop() {
-            order.push(d.clone());
-            let inc = includes(&d);
-            for i in inc.iter().rev() {
-                let k = i.to_ascii_lowercase().replace('\\', "/");
-                if seen.insert(k.clone()) && seen.len() < 32 {
-                    if let Some(data) = read(&k) {
-                        queue.push(Arc::new(data));
-                    }
-                }
+        let mut order: Vec<Arc<Vec<u8>>> = vec![main.clone()];
+        let mut stack: Vec<String> = includes(&main).into_iter().rev().collect();
+        while let Some(i) = stack.pop() {
+            let k = i.to_ascii_lowercase().replace('\\', "/");
+            if !seen.insert(k.clone()) || seen.len() > 1024 {
+                continue;
+            }
+            let data = read(&k).or_else(|| if seen.insert("models/error.mdl".to_string()) { read("models/error.mdl") } else { None });
+            if let Some(data) = data {
+                stack.extend(includes(&data).into_iter().rev());
+                order.push(Arc::new(data));
             }
         }
         for d in order {
@@ -176,9 +176,17 @@ impl PoseModel {
             }
             let ani = ani_name(&d).and_then(|n| read(&n.to_ascii_lowercase().replace('\\', "/"))).map(Arc::new);
             let fi = files.len();
-            for (si, l) in seq_labels(&d).into_iter().enumerate() {
-                if labels.insert(l) {
-                    seqs.push((fi, si));
+            for (si, (l, fl)) in seq_labels(&d).into_iter().enumerate() {
+                match labels.get_mut(&l) {
+                    None => {
+                        labels.insert(l, (seqs.len(), fl));
+                        seqs.push((fi, si));
+                    }
+                    Some(e) if e.1 & STUDIO_OVERRIDE != 0 => {
+                        seqs[e.0] = (fi, si);
+                        e.1 = fl;
+                    }
+                    Some(_) => {}
                 }
             }
             let fbones = bone_defaults(&d);

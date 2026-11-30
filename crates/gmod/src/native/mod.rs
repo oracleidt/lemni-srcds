@@ -58,6 +58,16 @@ pub fn loaded_modules(_lua: &Lua) -> Vec<String> {
     Vec::new()
 }
 
+#[cfg(target_os = "linux")]
+pub fn preload_aliases() -> Result<(), String> {
+    unixshim::preload_aliases()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn preload_aliases() -> Result<(), String> {
+    Ok(())
+}
+
 pub fn binary_module_path(name: &str) -> String {
     if cfg!(windows) {
         format!("lua/bin/gmsv_{name}_win64.dll")

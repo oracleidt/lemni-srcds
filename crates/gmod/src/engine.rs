@@ -141,6 +141,12 @@ pub trait Engine: Send {
     fn phys_valid(&self, _idx: usize) -> bool {
         false
     }
+    fn phys_state(&self, _idx: usize) -> i32 {
+        -1
+    }
+    fn set_shared(&self, _index: u32, _key: &str, _v: EVal) -> Option<bool> {
+        None
+    }
     fn dyn_velocity(&self, _idx: usize) -> Option<[f32; 3]> {
         None
     }
@@ -187,6 +193,14 @@ pub trait Engine: Send {
     fn trace(&self, q: &TraceQuery) -> TraceHit {
         TraceHit { fraction: 1.0, endpos: q.end, entity: -1, ..Default::default() }
     }
+    fn mirror_register(&self, _name: &str) -> i32 {
+        -1
+    }
+
+    fn mirror_ptrs(&self) -> (usize, usize) {
+        (0, 0)
+    }
+
     fn push_net(&self, _target: Target, _data: Vec<u8>, _bits: usize, _unreliable: bool) -> bool {
         false
     }
@@ -321,7 +335,7 @@ pub struct TraceHit {
     pub allsolid: bool,
     pub contents: i32,
     pub surface_flags: i32,
-    pub texture: String,
+    pub texture: std::sync::Arc<str>,
     pub hitgroup: i32,
     pub surface_props: i32,
     pub game_material: i32,

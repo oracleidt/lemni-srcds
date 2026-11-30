@@ -381,6 +381,34 @@ do
 				chk[k], exp[k] = CHK[kind], EXP[kind]
 			end
 		end
+		if n == 1 then
+			local p1, c1, x1, b1 = pos[1], chk[1], exp[1], nb[1]
+			meta[name] = function(...)
+				local s = ...
+				if not selfchk(s) then argerr(1, selfname, s, select("#", ...) >= 1, 2) end
+				local v = (select(p1, ...))
+				if b1 and v == nil then error("Tried to use a NULL nextbot!", 2) end
+				if not c1(v) then argerr(p1, x1, v, select("#", ...) >= p1, 2) end
+				return f(...)
+			end
+			return
+		end
+		if n == 2 then
+			local p1, c1, x1, b1 = pos[1], chk[1], exp[1], nb[1]
+			local p2, c2, x2, b2 = pos[2], chk[2], exp[2], nb[2]
+			meta[name] = function(...)
+				local s = ...
+				if not selfchk(s) then argerr(1, selfname, s, select("#", ...) >= 1, 2) end
+				local v = (select(p1, ...))
+				if b1 and v == nil then error("Tried to use a NULL nextbot!", 2) end
+				if not c1(v) then argerr(p1, x1, v, select("#", ...) >= p1, 2) end
+				v = (select(p2, ...))
+				if b2 and v == nil then error("Tried to use a NULL nextbot!", 2) end
+				if not c2(v) then argerr(p2, x2, v, select("#", ...) >= p2, 2) end
+				return f(...)
+			end
+			return
+		end
 		meta[name] = function(...)
 			local c = select("#", ...)
 			local s = ...

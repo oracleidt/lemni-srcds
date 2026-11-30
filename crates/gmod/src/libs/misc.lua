@@ -121,22 +121,19 @@ end
 
 local VM = metas.VMatrix
 VM.__index = VM
-local store = setmetatable({}, { __mode = "k" })
-
+local mct, ismat = __lemni_mct, __lemni_ismatrix
 local function newm(t)
-	local u = newproxy(false)
-	dsetmt(u, VM)
-	store[u] = t
-	return u
+	local m = mct()
+	local v = m.v
+	for k = 1, 16 do v[k] = t[k] end
+	return m
 end
 local function ident() return { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } end
 local function data(m)
-	local d = store[m]
-	if not d then error("bad argument (VMatrix expected, got " .. type(m) .. ")", 3) end
-	return d
+	if not ismat(m) then error("bad argument (VMatrix expected, got " .. type(m) .. ")", 3) end
+	return m.v
 end
-local function ismat(m) return store[m] ~= nil end
-__lemni_ismatrix = ismat
+local function unpack16(d) return d[1], d[2], d[3], d[4], d[5], d[6], d[7], d[8], d[9], d[10], d[11], d[12], d[13], d[14], d[15], d[16] end
 
 local function mul(a, b)
 	local r = {}
@@ -221,8 +218,10 @@ local function invertTR(m)
 end
 
 function Matrix(t)
-	local d = ident()
+	local m = mct()
+	local d = m.v
 	if rawtype(t) == "table" then
+		d[1], d[6], d[11], d[16] = 1, 1, 1, 1
 		for r = 1, 4 do
 			local row = t[r]
 			if rawtype(row) == "table" then
@@ -233,10 +232,12 @@ function Matrix(t)
 			end
 		end
 	elseif ismat(t) then
-		local s = store[t]
+		local s = t.v
 		for i = 1, 16 do d[i] = s[i] end
+	else
+		d[1], d[6], d[11], d[16] = 1, 1, 1, 1
 	end
-	return newm(d)
+	return m
 end
 
 function VM:GetField(r, c) return data(self)[(floor(r) - 1) * 4 + floor(c)] end
@@ -340,15 +341,15 @@ function VM:SetUnpacked(...)
 	local d = data(self)
 	for k = 1, 16 do d[k] = tonumber((select(k, ...))) or 0 end
 end
-function VM:Unpack() return unpack(data(self), 1, 16) end
+function VM:Unpack() return unpack16(data(self)) end
 function VM:ToTable()
 	local d = data(self)
 	return { { d[1], d[2], d[3], d[4] }, { d[5], d[6], d[7], d[8] }, { d[9], d[10], d[11], d[12] }, { d[13], d[14], d[15], d[16] } }
 end
-function VM:Copy() return newm({ unpack(data(self), 1, 16) }) end
+function VM:Copy() local s = data(self) local m = mct() local d = m.v for k = 1, 16 do d[k] = s[k] end return m end
 VM.__mul = function(a, b)
 	local d = data(a)
-	if ismat(b) then return newm(mul(d, store[b])) end
+	if ismat(b) then return newm(mul(d, b.v)) end
 	if isvector(b) then
 		local x, y, z = b.x, b.y, b.z
 		return Vector(d[1] * x + d[2] * y + d[3] * z + d[4], d[5] * x + d[6] * y + d[7] * z + d[8], d[9] * x + d[10] * y + d[11] * z + d[12])
@@ -358,8 +359,8 @@ end
 VM.__add = function(a, b) local d, e, r = data(a), data(b), {} for k = 1, 16 do r[k] = d[k] + e[k] end return newm(r) end
 VM.__sub = function(a, b) local d, e, r = data(a), data(b), {} for k = 1, 16 do r[k] = d[k] - e[k] end return newm(r) end
 VM.__eq = function(a, b)
-	local d, e = store[a], store[b]
-	if not d or not e then return false end
+	if not ismat(a) or not ismat(b) then return false end
+	local d, e = a.v, b.v
 	for k = 1, 16 do if d[k] ~= e[k] then return false end end
 	return true
 end
@@ -376,37 +377,149 @@ local function nrm(a)
 	return a
 end
 
-function LocalToWorld(lpos, lang, opos, oang)
-	lang = lang or Angle()
-	oang = oang or Angle()
-	local o = { anglemat(oang.p, oang.y, oang.r) }
-	local l = { anglemat(lang.p, lang.y, lang.r) }
-	local x, y, z = lpos.x, lpos.y, lpos.z
-	local wp = Vector(opos.x + o[1] * x + o[2] * y + o[3] * z, opos.y + o[4] * x + o[5] * y + o[6] * z, opos.z + o[7] * x + o[8] * y + o[9] * z)
-	local m = {}
-	for i = 0, 2 do
-		for j = 1, 3 do
-			m[i * 4 + j] = o[i * 3 + 1] * l[j] + o[i * 3 + 2] * l[3 + j] + o[i * 3 + 3] * l[6 + j]
+do
+	local I = __lemni_int
+	local IDX, E = I and I.IDX, I and I.E
+	local EM = metas.Entity
+	local f32 = __lemni_f32
+	local band = bit.band
+	local MV = __lemni_vec
+	local ROT = setmetatable({}, { __mode = "k" })
+	local function xform(e)
+		local px, py, pz, ap, ay, ar
+		local i = IDX[e]
+		local hp, pf, af = E.HOTP, E.POSF, E.ANGF
+		if i and hp and pf and af and i > 0 and i < 8192 and hp[i * 32] ~= 0 and band(hp[i * 32 + 31], 7) == 5 then
+			local o = i * 3
+			px, py, pz, ap, ay, ar = pf[o], pf[o + 1], pf[o + 2], af[o], af[o + 1], af[o + 2]
+		else
+			local p, a = e:GetPos(), e:GetAngles()
+			px, py, pz, ap, ay, ar = p.x, p.y, p.z, a.p, a.y, a.r
+		end
+		local c = ROT[e]
+		if not c then c = {} ROT[e] = c end
+		if c[10] ~= ap or c[11] ~= ay or c[12] ~= ar then
+			c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9] = anglemat(ap, ay, ar)
+			c[10], c[11], c[12] = ap, ay, ar
+		end
+		return px, py, pz, c
+	end
+	local function center(e)
+		local i = IDX[e] or 0
+		local mv = E.MV
+		if mv and i >= 0 and i < 8192 then
+			local s1, s2 = E.MSLOT["prop:m_vecMins"], E.MSLOT["prop:m_vecMaxs"]
+			if s1 == nil then s1 = E.mslot("prop:m_vecMins") end
+			if s2 == nil then s2 = E.mslot("prop:m_vecMaxs") end
+			if s1 and s2 then
+				local w1, w2 = mv[i * 2 + (s1 >= 32 and 1 or 0)], mv[i * 2 + (s2 >= 32 and 1 or 0)]
+				if band(w1, bit.lshift(1, s1 % 32)) ~= 0 and band(w2, bit.lshift(1, s2 % 32)) ~= 0 then
+					local m, a, b = E.MIR, i * 64 + s1, i * 64 + s2
+					return f32(m[a] + m[b]) * 0.5, f32(m[a + 1] + m[b + 1]) * 0.5, f32(m[a + 2] + m[b + 2]) * 0.5
+				end
+			end
+		end
+		local a, b = e:OBBMins(), e:OBBMaxs()
+		return f32(a.x + b.x) * 0.5, f32(a.y + b.y) * 0.5, f32(a.z + b.z) * 0.5
+	end
+	if EM and IDX and E and f32 then
+		function EM:LocalToWorld(v)
+			local px, py, pz, c = xform(self)
+			local x, y, z = v.x, v.y, v.z
+			return MV(px + c[1] * x + c[2] * y + c[3] * z, py + c[4] * x + c[5] * y + c[6] * z, pz + c[7] * x + c[8] * y + c[9] * z)
+		end
+		function EM:WorldToLocal(v)
+			local px, py, pz, c = xform(self)
+			local x, y, z = v.x - px, v.y - py, v.z - pz
+			return MV(c[1] * x + c[4] * y + c[7] * z, c[2] * x + c[5] * y + c[8] * z, c[3] * x + c[6] * y + c[9] * z)
+		end
+		local function bound(e, key)
+			local i = IDX[e] or 0
+			local mv = E.MV
+			if mv and i >= 0 and i < 8192 then
+				local s = E.MSLOT[key]
+				if s == nil then s = E.mslot(key) end
+				if s and band(mv[i * 2 + (s >= 32 and 1 or 0)], bit.lshift(1, s % 32)) ~= 0 then
+					local m, o = E.MIR, i * 64 + s
+					return MV(m[o], m[o + 1], m[o + 2])
+				end
+			end
+			local a, b, c = E.get(i, key)
+			return MV(a or 0, b or 0, c or 0)
+		end
+		function EM:OBBMins() return bound(self, "prop:m_vecMins") end
+		function EM:OBBMaxs() return bound(self, "prop:m_vecMaxs") end
+		local mvec, sqrtf = E.mvec, math.sqrt
+		local WMASK = bit.bor(CONTENTS_WATER or 32, CONTENTS_SLIME or 16)
+		E.waterlevel = function(e, i)
+			local px, py, pz, c = xform(e)
+			local ax, ay, az = mvec(i, "prop:m_vecMins")
+			local bx, by, bz = mvec(i, "prop:m_vecMaxs")
+			ax, ay, az, bx, by, bz = ax or 0, ay or 0, az or 0, bx or 0, by or 0, bz or 0
+			local lx, ly, lz = f32(f32(ax + bx) * 0.5), f32(f32(ay + by) * 0.5), f32(f32(az + bz) * 0.5)
+			local cx = f32(px + c[1] * lx + c[2] * ly + c[3] * lz)
+			local cy = f32(py + c[4] * lx + c[5] * ly + c[6] * lz)
+			local cz = f32(pz + c[7] * lx + c[8] * ly + c[9] * lz)
+			local pc = E.c_pc or E.pointcontents
+			if band(pc(cx, cy, f32(pz + az + 1)), WMASK) == 0 then return 0 end
+			if band(pc(cx, cy, cz), WMASK) == 0 then return 1 end
+			if band(pc(cx, cy, f32(pz + bz - 1)), WMASK) == 0 then return 2 end
+			return 3
+		end
+		function EM:BoundingRadius()
+			local i = IDX[self] or 0
+			local ax, ay, az = mvec(i, "prop:m_vecMins")
+			local bx, by, bz = mvec(i, "prop:m_vecMaxs")
+			local dx, dy, dz = f32((bx or 0) - (ax or 0)), f32((by or 0) - (ay or 0)), f32((bz or 0) - (az or 0))
+			return f32(f32(sqrtf(f32(f32(f32(dx * dx) + f32(dy * dy)) + f32(dz * dz)))) * 0.5)
+		end
+		function EM:OBBCenter()
+			local x, y, z = center(self)
+			return MV(x, y, z)
+		end
+		function EM:WorldSpaceCenter()
+			local x, y, z = center(self)
+			local px, py, pz, c = xform(self)
+			return MV(px + c[1] * x + c[2] * y + c[3] * z, py + c[4] * x + c[5] * y + c[6] * z, pz + c[7] * x + c[8] * y + c[9] * z)
+		end
+		E.wscn = function(e)
+			local x, y, z = center(e)
+			if x == 0 and y == 0 and z == 0 then local p = e:GetPos() return p.x, p.y, p.z end
+			local px, py, pz, c = xform(e)
+			return f32(px + c[1] * x + c[2] * y + c[3] * z), f32(py + c[4] * x + c[5] * y + c[6] * z), f32(pz + c[7] * x + c[8] * y + c[9] * z)
 		end
 	end
-	local p, yw, r = matangles(m)
+end
+
+local function angles9(c11, c21, c31, c12, c22, c32, c33)
+	local xy = sqrt(c11 * c11 + c21 * c21)
+	if xy > 0.001 then
+		return deg(atan2(-c31, xy)), deg(atan2(c21, c11)), deg(atan2(c32, c33))
+	end
+	return deg(atan2(-c31, xy)), deg(atan2(-c12, c22)), 0
+end
+
+function LocalToWorld(lpos, lang, opos, oang)
+	local op, oy, orr, lp_, ly, lr = 0, 0, 0, 0, 0, 0
+	if oang then op, oy, orr = oang.p, oang.y, oang.r end
+	if lang then lp_, ly, lr = lang.p, lang.y, lang.r end
+	local o1, o2, o3, o4, o5, o6, o7, o8, o9 = anglemat(op, oy, orr)
+	local l1, l2, l3, l4, l5, l6, l7, l8, l9 = anglemat(lp_, ly, lr)
+	local x, y, z = lpos.x, lpos.y, lpos.z
+	local wp = Vector(opos.x + o1 * x + o2 * y + o3 * z, opos.y + o4 * x + o5 * y + o6 * z, opos.z + o7 * x + o8 * y + o9 * z)
+	local p, yw, r = angles9(o1 * l1 + o2 * l4 + o3 * l7, o4 * l1 + o5 * l4 + o6 * l7, o7 * l1 + o8 * l4 + o9 * l7, o1 * l2 + o2 * l5 + o3 * l8, o4 * l2 + o5 * l5 + o6 * l8, o7 * l2 + o8 * l5 + o9 * l8, o7 * l3 + o8 * l6 + o9 * l9)
 	return wp, Angle(p, yw, r)
 end
 
 function WorldToLocal(pos, ang, npos, nang)
-	ang = ang or Angle()
-	nang = nang or Angle()
-	local n = { anglemat(nang.p, nang.y, nang.r) }
-	local w = { anglemat(ang.p, ang.y, ang.r) }
+	local np, ny, nr, wp_, wy, wr = 0, 0, 0, 0, 0, 0
+	if nang then np, ny, nr = nang.p, nang.y, nang.r end
+	if ang then wp_, wy, wr = ang.p, ang.y, ang.r end
+	local n1, n2, n3, n4, n5, n6, n7, n8, n9 = anglemat(np, ny, nr)
+	local w1, w2, w3, w4, w5, w6, w7, w8, w9 = anglemat(wp_, wy, wr)
 	local x, y, z = pos.x - npos.x, pos.y - npos.y, pos.z - npos.z
-	local lp = Vector(n[1] * x + n[4] * y + n[7] * z, n[2] * x + n[5] * y + n[8] * z, n[3] * x + n[6] * y + n[9] * z)
-	local m = {}
-	for i = 0, 2 do
-		for j = 1, 3 do
-			m[i * 4 + j] = n[i + 1] * w[j] + n[i + 4] * w[3 + j] + n[i + 7] * w[6 + j]
-		end
-	end
-	local p, yw, r = matangles(m)
+	local lp = Vector(n1 * x + n4 * y + n7 * z, n2 * x + n5 * y + n8 * z, n3 * x + n6 * y + n9 * z)
+	local p, yw, r = angles9(n1 * w1 + n4 * w4 + n7 * w7, n2 * w1 + n5 * w4 + n8 * w7, n3 * w1 + n6 * w4 + n9 * w7, n1 * w2 + n4 * w5 + n7 * w8, n2 * w2 + n5 * w5 + n8 * w8, n3 * w2 + n6 * w5 + n9 * w8, n3 * w3 + n6 * w6 + n9 * w9)
 	return lp, Angle(p, yw, r)
 end
 
@@ -415,8 +528,8 @@ if net then
 	function net.WriteMatrix(...)
 		if not nstarted() then return end
 		local m = ...
-		local d = store[m]
-		if not d then __lemni_argerr(1, "VMatrix", m, select("#", ...) > 0, 2) end
+		if not ismat(m) then __lemni_argerr(1, "VMatrix", m, select("#", ...) > 0, 2) end
+		local d = m.v
 		for k = 1, 16 do net.WriteFloat(d[k]) end
 	end
 	function net.ReadMatrix()
@@ -695,4 +808,81 @@ function util.IsOBBIntersectingOBB(p1, a1, mn1, mx1, p2, a2, mn2, mx2, tol)
 		if abs(t:Dot(L)) > r1 + r2 + tol then return false end
 	end
 	return true
+end
+
+do
+	local I = __lemni_int
+	local E = I and I.E
+	local cf = __lemni_cfunc
+	if E and cf and E.ffifn and E.ffifn.systime then
+		local st = cf(E.ffifn.systime, "double(*)(void)")
+		SysTime = function() return st() end
+		RealTime = function() return st() end
+		VGUIFrameTime = function() return st() end
+	end
+	if E and cf and E.ffifn and E.ffifn.gsubplain and __lemni_u8buf and __lemni_ffistring and __lemni_f64buf then
+		local cg = cf(E.ffifn.gsubplain, "int(*)(const char*, size_t, const char*, size_t, const char*, size_t, uint8_t*, int, int32_t*)")
+		local gbuf, gfs = __lemni_u8buf, __lemni_ffistring
+		local chold, caddr = __lemni_f64buf(1)
+		local cnt = cf(caddr, "int32_t*")
+		local raw_gsub, sfind, rt = string.gsub, string.find, type
+		local MAGIC = "[%^%$%(%)%%%.%[%]%*%+%-%?]"
+		local PPAT, PREP, NPAT, NREP = {}, {}, 0, 0
+		string.gsub = function(s, pat, repl, n)
+			if n == nil and rt(s) == "string" and rt(pat) == "string" and rt(repl) == "string" and pat ~= "" then
+				local ok = PPAT[pat]
+				if ok == nil then
+					ok = not sfind(pat, MAGIC) and not sfind(pat, "\0", 1, true)
+					if NPAT >= 4096 then PPAT, NPAT = {}, 0 end
+					PPAT[pat] = ok
+					NPAT = NPAT + 1
+				end
+				local rok = PREP[repl]
+				if rok == nil then
+					rok = not sfind(repl, "%", 1, true)
+					if NREP >= 4096 then PREP, NREP = {}, 0 end
+					PREP[repl] = rok
+					NREP = NREP + 1
+				end
+				if ok and rok and chold then
+					local len = cg(s, #s, pat, #pat, repl, #repl, gbuf, 65536, cnt)
+					if len >= 0 then return gfs(gbuf, len), cnt[0] end
+				end
+			end
+			return raw_gsub(s, pat, repl, n)
+		end
+	end
+	if E and cf and E.ffifn and E.ffifn.crc and util then
+		local ccrc = cf(E.ffifn.crc, "double(*)(const char*, size_t)")
+		local cb64 = cf(E.ffifn.b64, "int(*)(const char*, size_t, uint8_t*, int, int)")
+		local buf, fstr = __lemni_u8buf, __lemni_ffistring
+		local raw_crc, raw_b64 = util.CRC, util.Base64Encode
+		local tostr = tostring
+		util.CRC = function(s, ...)
+			if type(s) == "string" then return tostr(ccrc(s, #s)) end
+			return raw_crc(s, ...)
+		end
+		util.Base64Encode = function(s, inline, ...)
+			if type(s) == "string" and buf and fstr and (inline == nil or type(inline) == "boolean") then
+				local n = cb64(s, #s, buf, 65536, inline and 1 or 0)
+				if n >= 0 then return fstr(buf, n) end
+			end
+			return raw_b64(s, inline, ...)
+		end
+	end
+	local function const(t, k)
+		local raw = t and t[k]
+		if type(raw) ~= "function" then return end
+		local v, have = nil, false
+		t[k] = function()
+			if have then return v end
+			local r = raw()
+			if E and E.READY then v, have = r, true end
+			return r
+		end
+	end
+	const(game, "GetMap")
+	const(game, "MaxPlayers")
+	const(game, "SinglePlayer")
+	const(engine, "TickInterval")
 end

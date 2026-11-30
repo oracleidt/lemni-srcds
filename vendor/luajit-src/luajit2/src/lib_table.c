@@ -299,6 +299,48 @@ LJLIB_NOREG LJLIB_CF(table_clear)	LJLIB_REC(.)
   return 0;
 }
 
+LJLIB_NOREG LJLIB_CF(table_lnkeys)
+{
+  GCtab *t = lj_lib_checktab(L, 1);
+  MSize i, n = 0;
+  TValue *array = tvref(t->array);
+  Node *node = noderef(t->node);
+  for (i = 0; i < t->asize; i++)
+    if (!tvisnil(&array[i])) n++;
+  for (i = 0; i <= t->hmask; i++)
+    if (!tvisnil(&node[i].val)) n++;
+  setnumV(L->top++, (lua_Number)n);
+  return 1;
+}
+
+LJLIB_NOREG LJLIB_CF(table_lhasval)
+{
+  GCtab *t = lj_lib_checktab(L, 1);
+  cTValue *v = L->base+1 < L->top ? L->base+1 : niltv(L);
+  MSize i;
+  TValue *array = tvref(t->array);
+  Node *node = noderef(t->node);
+  int found = 0;
+  if (!tvisnil(v)) {
+    for (i = 0; i < t->asize && !found; i++)
+      if (lj_obj_equal(&array[i], v)) found = 1;
+    for (i = 0; i <= t->hmask && !found; i++)
+      if (!tvisnil(&node[i].val) && lj_obj_equal(&node[i].val, v)) found = 1;
+  }
+  setboolV(L->top++, found);
+  return 1;
+}
+
+static int luaopen_table_lnkeys(lua_State *L)
+{
+  return lj_lib_postreg(L, lj_cf_table_lnkeys, FF_table_lnkeys, "lnkeys");
+}
+
+static int luaopen_table_lhasval(lua_State *L)
+{
+  return lj_lib_postreg(L, lj_cf_table_lhasval, FF_table_lhasval, "lhasval");
+}
+
 static int luaopen_table_new(lua_State *L)
 {
   return lj_lib_postreg(L, lj_cf_table_new, FF_table_new, "new");
@@ -322,6 +364,8 @@ LUALIB_API int luaopen_table(lua_State *L)
 #endif
   lj_lib_prereg(L, LUA_TABLIBNAME ".new", luaopen_table_new, tabV(L->top-1));
   lj_lib_prereg(L, LUA_TABLIBNAME ".clear", luaopen_table_clear, tabV(L->top-1));
+  lj_lib_prereg(L, LUA_TABLIBNAME ".lnkeys", luaopen_table_lnkeys, tabV(L->top-1));
+  lj_lib_prereg(L, LUA_TABLIBNAME ".lhasval", luaopen_table_lhasval, tabV(L->top-1));
   return 1;
 }
 

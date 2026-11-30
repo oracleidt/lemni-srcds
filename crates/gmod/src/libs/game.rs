@@ -76,6 +76,8 @@ pub enum EventValue {
 }
 
 pub struct ExtState {
+    pub model_ok: HashMap<String, bool>,
+    pub phy_solids: HashMap<String, i32>,
     pub downloads: Vec<String>,
     pub download_set: HashSet<String>,
     pub workshop: Vec<String>,
@@ -102,6 +104,8 @@ pub struct ExtState {
 impl Default for ExtState {
     fn default() -> Self {
         Self {
+            model_ok: HashMap::new(),
+            phy_solids: HashMap::new(),
             downloads: Vec::new(),
             download_set: HashSet::new(),
             workshop: Vec::new(),

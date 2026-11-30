@@ -69,6 +69,8 @@ unsafe extern "C" fn create_interface(_name: *const c_char, ret: *mut c_int) -> 
     std::ptr::null_mut()
 }
 
+unsafe extern "C-unwind" fn setlevel(_from: *mut lua_State, _to: *mut lua_State) {}
+
 unsafe extern "C-unwind" fn advanced_error_reporter(L: *mut lua_State) -> c_int {
     let msg = lj::lua_tolstring(L, 1, std::ptr::null_mut());
     lj::luaL_traceback(L, L, msg, 1);
@@ -79,7 +81,9 @@ pub fn exports() -> (Vec<(String, usize)>, Vec<String>) {
     let mut funcs: Vec<(String, usize)> = lj::api_exports().into_iter().map(|(n, a)| (n.to_string(), a)).collect();
     if let Some(v) = funcs.iter().find(|e| e.0 == "luaJIT_version_2_1_ROLLING").map(|e| e.1) {
         funcs.push(("luaJIT_version_2_1_0_beta3".into(), v));
+        funcs.push(("luaJIT_version_2_0_4".into(), v));
     }
+    funcs.push(("lua_setlevel".into(), setlevel as *const () as usize));
     let f = |n: &str, a: usize| (n.to_string(), a);
     funcs.extend([
         f("luaL_newmetatable_type", newmetatable_type as *const () as usize),
@@ -163,6 +167,60 @@ fn ensure_stub(soname: &str) -> Result<(), String> {
     tracing::debug!("native stub {soname} at {}", path.display());
     set.insert(soname.to_string());
     Ok(())
+}
+
+const ALIASES: [&str; 6] = ["bin/linux64/lua_shared.so", "bin/linux64/lua_shared_client.so", "bin/lua_shared.so", "bin/lua_shared_srv.so", "garrysmod/bin/lua_shared.so", "garrysmod/bin/lua_shared_srv.so"];
+
+pub fn preload_aliases() -> Result<(), String> {
+    let (funcs, datas) = exports();
+    let names: Vec<String> = funcs.iter().map(|f| f.0.clone()).collect();
+    let img = elf::build("lua_shared.so", &names, &datas);
+    let mut base = None;
+    let mut errs = Vec::new();
+    for dir in candidate_dirs() {
+        let b = dir.join("alias");
+        let mut ok = true;
+        for rel in ALIASES {
+            let path = b.join(rel);
+            if std::fs::read(&path).map(|d| d == img.bytes).unwrap_or(false) {
+                continue;
+            }
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+            if let Err(e) = std::fs::write(&tmp, &img.bytes).and_then(|_| std::fs::rename(&tmp, &path)) {
+                let _ = std::fs::remove_file(&tmp);
+                errs.push(format!("{}: {e}", path.display()));
+                ok = false;
+                break;
+            }
+        }
+        if ok {
+            base = Some(b);
+            break;
+        }
+    }
+    let base = base.ok_or_else(|| format!("cannot write the lua_shared aliases: {}", errs.join("; ")))?;
+    let old = std::env::current_dir().map_err(|e| format!("cannot read the working directory: {e}"))?;
+    std::env::set_current_dir(&base).map_err(|e| format!("cannot enter {}: {e}", base.display()))?;
+    let mut result = Ok(());
+    for rel in ALIASES {
+        match unix::open(Path::new(rel), unix::RTLD_NOW | unix::RTLD_LOCAL) {
+            Ok(h) => match unix::proc_address(h, c"lemni_slots") {
+                Some(slots) => {
+                    let slots = slots as *mut usize;
+                    for (i, (_, addr)) in funcs.iter().enumerate() {
+                        unsafe { *slots.add(i) = *addr };
+                    }
+                }
+                None => result = Err(format!("the {rel} alias has no slot table")),
+            },
+            Err(e) => result = Err(format!("cannot load the {rel} alias: {e}")),
+        }
+    }
+    let _ = std::env::set_current_dir(&old);
+    result
 }
 
 pub fn prepare_for(module: &Path) -> Result<(), String> {

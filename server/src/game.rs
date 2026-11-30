@@ -87,6 +87,8 @@ pub struct Game {
     pub transmit_override: rustc_hash::FxHashMap<usize, u8>,
     pub prevent_transmit: rustc_hash::FxHashMap<usize, Vec<usize>>,
     pub find_cache: (u64, Vec<(u32, bool, [f64; 3], [f64; 3])>),
+    pub find_grid: (rustc_hash::FxHashMap<(i32, i32), Vec<u32>>, Vec<u32>),
+    pub human_cache: (u32, bool),
     pslots: Vec<Option<std::sync::Arc<Vec<Vec<usize>>>>>,
     pub player_template: Option<world::Ent>,
     pub bsp: Option<Arc<bsp::Bsp>>,
@@ -153,6 +155,8 @@ impl Game {
             transmit_override: Default::default(),
             prevent_transmit: Default::default(),
             find_cache: (0, Vec::new()),
+            find_grid: (Default::default(), Vec::new()),
+            human_cache: (u32::MAX, true),
             pslots: Vec::new(),
             player_template: None,
             bsp: None,
@@ -467,459 +471,28 @@ pub fn server_class_to_classname(sc: &str) -> String {
 
 pub struct GameEngine(pub Arc<Mutex<Game>>);
 
-fn dt_prop(key: &str) -> Option<(String, &'static str)> {
-    let mut it = key.split(':');
-    if it.next()? != "dt" {
-        return None;
-    }
-    let kind = it.next()?;
-    let slot: usize = it.next()?.parse().ok()?;
-    let (table, k) = match kind {
-        "bool" => ("m_GMOD_bool", "bool"),
-        "float" => ("m_GMOD_float", "float"),
-        "int" => ("m_GMOD_int", "int"),
-        "vector" => ("m_GMOD_Vector", "vector"),
-        "angle" => ("m_GMOD_QAngle", "angle"),
-        "entity" => ("m_GMOD_EHANDLE", "entity"),
-        "string" => {
-            if slot > 3 {
-                return None;
-            }
-            return Some((format!("m_GMOD_String{slot}"), "string"));
-        }
-        _ => return None,
-    };
-    if slot > 31 {
-        return None;
-    }
-    Some((format!("{table}.{slot:03}"), k))
-}
-
-fn prop_name(player: bool, key: &str) -> &'static [&'static str] {
-    match key {
-        "origin" => &["m_vecOrigin"],
-        "angles" => &["m_angRotation"],
-        "health" => &["m_iHealth"],
-        "maxhealth" => &["m_iMaxHealth"],
-        "team" => &["m_iTeamNum"],
-        "movetype" => &["movetype"],
-        "flags" => &["m_fFlags"],
-        "collisiongroup" => &["m_CollisionGroup"],
-        "color" => &["m_clrRender"],
-        "rendermode" => &["m_nRenderMode"],
-        "effects" => &["m_fEffects"],
-        "skin" => &["m_nSkin"],
-        "modelscale" => &["m_flModelScale"],
-        "armor" => &["m_ArmorValue"],
-        "lifestate" => &["m_lifeState"],
-        "owner" => &["m_hOwnerEntity"],
-        _ => {
-            let _ = player;
-            &[]
-        }
-    }
-}
-
-pub fn time_to_xy(t: f64) -> [f32; 2] {
-    let b = t.to_bits();
-    [f32::from_bits(b as u32), f32::from_bits((b >> 32) as u32)]
-}
-
-pub fn xy_to_time(v: [f32; 2]) -> f64 {
-    f64::from_bits(((v[1].to_bits() as u64) << 32) | v[0].to_bits() as u64)
-}
-
-fn value_to_eval(v: &Value) -> EVal {
-    match v {
-        Value::Int(i) => EVal::Int(*i as i64),
-        Value::Float(f) => EVal::Float(*f as f64),
-        Value::Vector(v) => EVal::Vec(*v),
-        Value::VectorXY(v) => EVal::Float(xy_to_time(*v)),
-        Value::String(s) => EVal::Str(String::from_utf8_lossy(s).into_owned()),
-        Value::GmodTable(_) | Value::Array(_) => EVal::Nil,
-    }
-}
-
-fn eval_for_prop(world: &World, idx: usize, name: &str, v: &EVal) -> Option<Value> {
-    let e = world.ents[idx].as_ref()?;
-    let p = world.reg.classes[e.class].index.get(name)?;
-    let prop = &world.reg.classes[e.class].flat[*p];
-    Some(match (prop.kind, v) {
-        (sendtable::PropType::Int, EVal::Int(i)) => Value::Int(*i as i32),
-        (sendtable::PropType::Int, EVal::Float(f)) => Value::Int(*f as i32),
-        (sendtable::PropType::Int, EVal::Bool(b)) => Value::Int(*b as i32),
-        (sendtable::PropType::Float, EVal::Float(f)) => Value::Float(*f as f32),
-        (sendtable::PropType::Float, EVal::Int(i)) => Value::Float(*i as f32),
-        (sendtable::PropType::Vector, EVal::Vec(v)) => Value::Vector(*v),
-        (sendtable::PropType::VectorXY, EVal::Vec(v)) => Value::VectorXY(time_to_xy(v[1] as f64)),
-        (sendtable::PropType::VectorXY, EVal::Float(f)) => Value::VectorXY(time_to_xy(*f)),
-        (sendtable::PropType::VectorXY, EVal::Int(i)) => Value::VectorXY(time_to_xy(*i as f64)),
-        (sendtable::PropType::String, EVal::Str(s)) => Value::String(Box::new(s.as_bytes().to_vec())),
-        _ => return None,
-    })
-}
-
-impl Engine for GameEngine {
-    fn trace(&self, q: &gmod::engine::TraceQuery) -> gmod::engine::TraceHit {
-        let g = self.0.lock();
-        crate::trace::trace(&g, q)
-    }
-
-    fn point_contents(&self, p: [f32; 3]) -> i32 {
-        let g = self.0.lock();
-        match g.collision.as_ref() {
-            Some(cm) => cm.point_contents(p),
-            None => 0,
-        }
-    }
-
-    fn entity_ids(&self, out: &mut [u32]) -> usize {
-        let g = self.0.lock();
-        let mut n = 0;
-        for &i in &g.world.order {
-            if n * 2 + 1 >= out.len() {
-                break;
-            }
-            if let Some(Some(e)) = g.world.ents.get(i as usize) {
-                out[n * 2] = i;
-                out[n * 2 + 1] = e.serial;
-                n += 1;
-            }
-        }
-        n
-    }
-
-    fn entities(&self) -> Vec<(u32, u32, String)> {
-        let g = self.0.lock();
-        let mut out = Vec::with_capacity(g.world.order.len());
-        for &i in &g.world.order {
-            let i = i as usize;
-            if let Some(Some(e)) = g.world.ents.get(i) {
-                out.push((i as u32, e.serial, g.classname(i)));
-            }
-        }
-        out
-    }
-
-    fn entity(&self, index: u32) -> Option<(u32, String)> {
-        let g = self.0.lock();
-        let e = g.world.ents.get(index as usize)?.as_ref()?;
-        Some((e.serial, g.classname(index as usize)))
-    }
-
-    fn serial(&self, index: u32) -> Option<u32> {
-        let g = self.0.lock();
-        g.world.ents.get(index as usize)?.as_ref().map(|e| e.serial)
-    }
-
-    fn hot_table(&self) -> usize {
-        self.0.lock().world.hot_ptr()
-    }
-
-    fn pos_table(&self) -> usize {
-        self.0.lock().world.pos_ptr()
-    }
-
-    fn ang_table(&self) -> usize {
-        self.0.lock().world.ang_ptr()
-    }
-
-    fn phys_valid(&self, idx: usize) -> bool {
-        self.0.lock().phys_body(idx).is_some()
-    }
-
-    fn bone_xform(&self, idx: usize, bone: usize) -> Option<[f32; 6]> {
-        let mut g = self.0.lock();
-        if g.world.ents.get(idx).and_then(|e| e.as_ref()).is_none() {
-            return None;
-        }
-        let bones = g.setup_bones(idx)?;
-        let m = bones.get(bone)?;
-        let a = mdl::math::matrix_angles(m);
-        Some([m[0][3], m[1][3], m[2][3], a[0], a[1], a[2]])
-    }
-
-    fn dyn_velocity(&self, idx: usize) -> Option<[f32; 3]> {
-        let g = self.0.lock();
-        if idx >= 1 && idx <= g.players.len() {
-            return None;
-        }
-        let (b, p) = (g.phys_body(idx)?, g.phys.as_ref()?);
-        if p.world.motion_type(b) == Some(physics::MotionType::Dynamic) {
-            return Some(p.world.get_velocity(b).unwrap_or([0.0; 3]));
-        }
-        None
-    }
-
-    fn phys_vel(&self, idx: usize, bone: usize) -> [f32; 3] {
-        let g = self.0.lock();
-        let body = if bone > 0 { g.phys_ragdoll_body(idx, bone) } else { g.phys_body(idx) };
-        match (g.phys.as_ref(), body) {
-            (Some(p), Some(b)) => p.world.get_velocity(b).unwrap_or([0.0; 3]),
-            _ => [0.0; 3],
-        }
-    }
-
-    fn hotf_table(&self) -> usize {
-        self.0.lock().world.hotf_ptr()
-    }
-
-    fn serial_table(&self) -> usize {
-        self.0.lock().world.live.as_ptr() as usize
-    }
-
-    fn ents_gen(&self) -> u64 {
-        world::ENTS_GEN.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    fn ents_gen_ptr(&self) -> usize {
-        &world::ENTS_GEN as *const std::sync::atomic::AtomicU64 as usize
-    }
-
-    fn get(&self, index: u32, key: &str) -> EVal {
-        if key == "owner" {
-            let g = self.0.lock();
-            let idx = index as usize;
-            if g.world.ents.get(idx).and_then(|e| e.as_ref()).is_none() {
-                return EVal::Nil;
-            }
-            if let Some(Value::Int(h)) = g.world.get(idx, "m_hOwnerEntity").or_else(|| g.world.get(idx, "m_hOwner")) {
-                let h = *h as i64 & EHANDLE_INVALID;
-                if h == EHANDLE_INVALID {
-                    return EVal::Nil;
-                }
-                return EVal::Int(h & 0x1fff);
-            }
-            return EVal::Nil;
-        }
-        let plain = !key.contains(':');
-        if !plain {
-            if let Some(v) = crate::sound::sound_query(&mut self.0.lock(), key) {
-                return v;
-            }
-        }
-        if let Some(rest) = key.strip_prefix("hitbox_ray:") {
-            let n: Vec<f32> = rest.split_whitespace().filter_map(|x| x.parse().ok()).collect();
-            if n.len() < 6 {
-                return EVal::Nil;
-            }
-            let mut g = self.0.lock();
-            return match g.hitbox_trace(index as usize, [n[0], n[1], n[2]], [n[3], n[4], n[5]]) {
-                Some(h) => EVal::Str(format!("{} {} {}", h.group, h.hitbox, h.fraction)),
-                None => EVal::Nil,
-            };
-        }
-        let mut g = self.0.lock();
-        let idx = index as usize;
-        if g.world.ents.get(idx).and_then(|e| e.as_ref()).is_none() {
-            return EVal::Nil;
-        }
-        if !plain && (key.starts_with("anim:") || key.starts_with("bone:") || key.starts_with("lag:")) {
-            return crate::anim::engine_get(&mut g, idx, key).unwrap_or(EVal::Nil);
-        }
-        let Some(e) = g.world.ents.get(idx).and_then(|e| e.as_ref()) else { return EVal::Nil };
-        let is_player = idx >= 1 && idx <= g.players.len() && g.world.reg.classes[e.class].name == "CGMOD_Player";
-        if let Some((prop, kind)) = if plain { None } else { dt_prop(key) } {
-            return match (g.world.get(idx, &prop), kind) {
-                (Some(Value::Int(h)), "entity") => {
-                    let h = *h as i64 & EHANDLE_INVALID;
-                    let i = (h & 0x1fff) as usize;
-                    if h == EHANDLE_INVALID || (g.handle(i) & EHANDLE_INVALID) != h {
-                        EVal::Int(-1)
-                    } else {
-                        EVal::Int(i as i64)
-                    }
-                }
-                (Some(Value::Int(b)), "bool") => EVal::Bool(*b != 0),
-                (Some(v), _) => value_to_eval(v),
-                (None, _) => EVal::Nil,
-            };
-        }
-        if key == "velocity" && !is_player {
-            if let (Some(b), Some(p)) = (g.phys_body(idx), g.phys.as_ref()) {
-                if p.world.motion_type(b) == Some(physics::MotionType::Dynamic) {
-                    return EVal::Vec(p.world.get_velocity(b).unwrap_or([0.0; 3]));
-                }
-            }
-        }
-        if let Some(r) = crate::mapsim_engine::engine_get(&g, idx, key) {
-            return r;
-        }
-        match key {
-            "activeweapon" | "hands" | "parent" | "weapons" => {
-                return player_get(&g, idx, key);
-            }
-            "mapent" => {
-                return EVal::Bool(g.map_entities.contains(&idx));
-            }
-            "pendingcreated" => {
-                let mut g2 = g;
-                let v: Vec<String> = g2.pending_created.drain(..).filter(|&i| i > 0).map(|i| i.to_string()).collect();
-                return EVal::Str(v.join(","));
-            }
-            k if k.starts_with("phys") => {
-                return crate::phys::phys_get(&g, idx, k).unwrap_or(EVal::Nil);
-            }
-            k if k.starts_with("veh_") => {
-                return crate::vehicle::veh_get(&g, idx, k).unwrap_or(EVal::Nil);
-            }
-            "origin" if is_player && idx >= 1 => {
-                if let Some(Some(p)) = g.players.get(idx - 1) {
-                    return EVal::Vec(p.mv.origin);
-                }
-            }
-            "speed_walk" | "speed_run" | "speed_slowwalk" | "speed_crouch" | "jumppower" | "gravityscale" | "laggedmove" => {
-                let mut g2 = g;
-                return player_move_prop(&mut g2, idx, key, None).unwrap_or(EVal::Nil);
-            }
-            "ragdoll" => {
-                return EVal::Int(if idx >= 1 { g.players.get(idx - 1).and_then(|p| p.as_ref()).and_then(|p| p.ragdoll).filter(|&r| g.world.ents.get(r).map(|e| e.is_some()).unwrap_or(false)).map(|r| r as i64).unwrap_or(-1) } else { -1 });
-            }
-            "alive" => {
-                let ls = match g.world.get(idx, "m_lifeState") {
-                    Some(Value::Int(v)) => *v,
-                    _ => 0,
-                };
-                return EVal::Bool(ls == 0);
-            }
-            "angles" if !is_player => {
-                return EVal::Vec(g.abs_angles(idx));
-            }
-            "prop:m_angRotation" | "localangles" if !is_player => {
-                return EVal::Vec(g.get_angles(idx));
-            }
-            "localorigin" if !is_player => {
-                return EVal::Vec(g.get_origin_local(idx));
-            }
-            "origin" if !is_player => {
-                let v = |i: usize, n: &str| match g.world.get(i, n) {
-                    Some(Value::Vector(v)) => *v,
-                    _ => [0.0; 3],
-                };
-                let mut p = g.get_origin_local(idx);
-                let mut cur = idx;
-                for _ in 0..8 {
-                    let parent = match g.world.get(cur, "moveparent") {
-                        Some(Value::Int(h)) => idx_of_handle(*h).filter(|&i| g.world.ents.get(i).map(|e| e.is_some()).unwrap_or(false)),
-                        _ => None,
-                    };
-                    let Some(pi) = parent else { break };
-                    p = local_to_world(p, v(pi, "m_vecOrigin"), v(pi, "m_angRotation"));
-                    cur = pi;
-                }
-                return EVal::Vec(p);
-            }
-            k if k.starts_with("viewmodel:") || k.starts_with("ammo:") => {
-                return player_get(&g, idx, key);
-            }
-            "waterlevel" if is_player => {
-                return EVal::Int(g.players.get(idx - 1).and_then(|p| p.as_ref()).map(|p| p.mv.water_level as i64).unwrap_or(0));
-            }
-            "frags" | "deaths" | "armor" => {
-                if idx >= 1 {
-                    if let Some(Some(p)) = g.players.get(idx - 1) {
-                        return EVal::Int(match key {
-                            "frags" => p.frags,
-                            "deaths" => p.deaths,
-                            _ => p.armor,
-                        } as i64);
-                    }
-                }
-                return EVal::Int(0);
-            }
-            "model" => {
-                let mi = match g.world.get(idx, "m_nModelIndex") {
-                    Some(Value::Int(i)) => *i as usize,
-                    _ => return EVal::Nil,
-                };
-                return g.tables.tables.get(TABLE_MODELPRECACHE).and_then(|t| t.get(mi)).map(|e| EVal::Str(e.string.clone())).unwrap_or(EVal::Nil);
-            }
-            "eyeangles" => {
-                let p = match g.world.get(idx, "m_angEyeAngles[0]") {
-                    Some(Value::Float(f)) => *f,
-                    _ => 0.0,
-                };
-                let y = match g.world.get(idx, "m_angEyeAngles[1]") {
-                    Some(Value::Float(f)) => *f,
-                    _ => 0.0,
-                };
-                return EVal::Vec([p, y, 0.0]);
-            }
-            "velocity" if is_player => {
-                let c = |n: &str| match g.world.get(idx, n) {
-                    Some(Value::Float(f)) => *f,
-                    _ => 0.0,
-                };
-                return EVal::Vec([c("m_vecVelocity[0]"), c("m_vecVelocity[1]"), c("m_vecVelocity[2]")]);
-            }
-            "viewoffset_z" => {
-                return match g.world.get(idx, "m_vecViewOffset[2]") {
-                    Some(Value::Float(f)) => EVal::Float(*f as f64),
-                    _ => EVal::Float(if is_player { 64.0 } else { 0.0 }),
-                };
-            }
-            "buttons" => {
-                if is_player && idx >= 1 {
-                    if let Some(Some(p)) = g.players.get(idx - 1) {
-                        return EVal::Int(p.buttons);
-                    }
-                }
-                return EVal::Int(0);
-            }
-            "owner" => {
-                if let Some(Value::Int(h)) = g.world.get(idx, "m_hOwnerEntity").or_else(|| g.world.get(idx, "m_hOwner")) {
-                    let h = *h as i64 & EHANDLE_INVALID;
-                    if h == EHANDLE_INVALID {
-                        return EVal::Nil;
-                    }
-                    return EVal::Int(h & 0x1fff);
-                }
-                return EVal::Nil;
-            }
-            _ => {}
-        }
-        for name in prop_name(is_player, key) {
-            if let Some(v) = g.world.get(idx, name) {
-                return value_to_eval(v);
-            }
-        }
-        if let Some(name) = key.strip_prefix("arr:") {
-            return match g.world.get(idx, name) {
-                Some(Value::Array(items)) => EVal::Str(
-                    items
-                        .iter()
-                        .map(|x| match x {
-                            Value::Int(i) => i.to_string(),
-                            Value::Float(f) => f.to_string(),
-                            _ => "0".into(),
-                        })
-                        .collect::<Vec<_>>()
-                        .join(","),
-                ),
-                _ => EVal::Nil,
-            };
-        }
-        if let Some(slot) = crate::mapents::ent_field_slot(key) {
-            return EVal::Int(g.ent_fields.get(&idx).map(|f| f[slot]).unwrap_or(0) as i64);
-        }
-        if let Some(name) = key.strip_prefix("prop:") {
-            if let Some(v) = g.world.get(idx, name) {
-                return value_to_eval(v);
-            }
-            if name == "m_vecAbsOrigin" {
-                if let Some(v) = g.world.get(idx, "m_vecOrigin") {
-                    return value_to_eval(v);
-                }
-            }
-        }
-        EVal::Nil
-    }
-
-    fn set(&mut self, index: u32, key: &str, v: EVal) -> bool {
+impl GameEngine {
+    fn set_inner(&self, index: u32, key: &str, v: EVal) -> bool {
         let mut g = self.0.lock();
         let idx = index as usize;
         if g.world.ents.get(idx).and_then(|e| e.as_ref()).is_none() {
             return false;
+        }
+        if let Some(name) = key.strip_prefix("prop:") {
+            return set_prop_ev(&mut g.world, idx, name, &v).unwrap_or(false);
+        }
+        if matches!(key, "color" | "rendermode" | "effects" | "skin" | "modelscale" | "health" | "maxhealth" | "team" | "collisiongroup" | "lifestate") {
+            let mut ok = false;
+            let mut has = false;
+            for name in prop_name(false, key) {
+                if let Some(r) = set_prop_ev(&mut g.world, idx, name, &v) {
+                    has = true;
+                    ok |= r;
+                }
+            }
+            if has {
+                return ok;
+            }
         }
         if let Some((prop, kind)) = dt_prop(key) {
             let val = match (kind, &v) {
@@ -1145,6 +718,542 @@ impl Engine for GameEngine {
         }
         ok
     }
+}
+
+fn dt_prop(key: &str) -> Option<(String, &'static str)> {
+    let mut it = key.split(':');
+    if it.next()? != "dt" {
+        return None;
+    }
+    let kind = it.next()?;
+    let slot: usize = it.next()?.parse().ok()?;
+    let (table, k) = match kind {
+        "bool" => ("m_GMOD_bool", "bool"),
+        "float" => ("m_GMOD_float", "float"),
+        "int" => ("m_GMOD_int", "int"),
+        "vector" => ("m_GMOD_Vector", "vector"),
+        "angle" => ("m_GMOD_QAngle", "angle"),
+        "entity" => ("m_GMOD_EHANDLE", "entity"),
+        "string" => {
+            if slot > 3 {
+                return None;
+            }
+            return Some((format!("m_GMOD_String{slot}"), "string"));
+        }
+        _ => return None,
+    };
+    if slot > 31 {
+        return None;
+    }
+    Some((format!("{table}.{slot:03}"), k))
+}
+
+fn prop_name(player: bool, key: &str) -> &'static [&'static str] {
+    match key {
+        "origin" => &["m_vecOrigin"],
+        "angles" => &["m_angRotation"],
+        "health" => &["m_iHealth"],
+        "maxhealth" => &["m_iMaxHealth"],
+        "team" => &["m_iTeamNum"],
+        "movetype" => &["movetype"],
+        "flags" => &["m_fFlags"],
+        "collisiongroup" => &["m_CollisionGroup"],
+        "color" => &["m_clrRender"],
+        "rendermode" => &["m_nRenderMode"],
+        "effects" => &["m_fEffects"],
+        "skin" => &["m_nSkin"],
+        "modelscale" => &["m_flModelScale"],
+        "armor" => &["m_ArmorValue"],
+        "lifestate" => &["m_lifeState"],
+        "owner" => &["m_hOwnerEntity"],
+        _ => {
+            let _ = player;
+            &[]
+        }
+    }
+}
+
+pub fn time_to_xy(t: f64) -> [f32; 2] {
+    let b = t.to_bits();
+    [f32::from_bits(b as u32), f32::from_bits((b >> 32) as u32)]
+}
+
+pub fn xy_to_time(v: [f32; 2]) -> f64 {
+    f64::from_bits(((v[1].to_bits() as u64) << 32) | v[0].to_bits() as u64)
+}
+
+fn value_to_eval(v: &Value) -> EVal {
+    match v {
+        Value::Int(i) => EVal::Int(*i as i64),
+        Value::Float(f) => EVal::Float(*f as f64),
+        Value::Vector(v) => EVal::Vec(*v),
+        Value::VectorXY(v) => EVal::Float(xy_to_time(*v)),
+        Value::String(s) => EVal::Str(String::from_utf8_lossy(s).into_owned()),
+        Value::GmodTable(_) | Value::Array(_) => EVal::Nil,
+    }
+}
+
+fn set_prop_ev(world: &mut World, idx: usize, name: &str, v: &EVal) -> Option<bool> {
+    let (val, single) = {
+        let e = world.ents[idx].as_ref()?;
+        let def = &world.reg.classes[e.class];
+        let p = *def.index.get(name)?;
+        let val = prop_value(def.flat[p].kind, v)?;
+        match def.all_index.get(name).map(|l| l.as_slice()) {
+            Some([only]) => (val, Some(*only)),
+            Some(_) => (val, None),
+            None => return Some(false),
+        }
+    };
+    if let Some(o) = single {
+        world.set_index(idx, o, val);
+        return Some(true);
+    }
+    Some(world.set(idx, name, val))
+}
+
+fn eval_for_prop(world: &World, idx: usize, name: &str, v: &EVal) -> Option<Value> {
+    let e = world.ents[idx].as_ref()?;
+    let p = world.reg.classes[e.class].index.get(name)?;
+    prop_value(world.reg.classes[e.class].flat[*p].kind, v)
+}
+
+fn prop_value(kind: sendtable::PropType, v: &EVal) -> Option<Value> {
+    Some(match (kind, v) {
+        (sendtable::PropType::Int, EVal::Int(i)) => Value::Int(*i as i32),
+        (sendtable::PropType::Int, EVal::Float(f)) => Value::Int(*f as i32),
+        (sendtable::PropType::Int, EVal::Bool(b)) => Value::Int(*b as i32),
+        (sendtable::PropType::Float, EVal::Float(f)) => Value::Float(*f as f32),
+        (sendtable::PropType::Float, EVal::Int(i)) => Value::Float(*i as f32),
+        (sendtable::PropType::Vector, EVal::Vec(v)) => Value::Vector(*v),
+        (sendtable::PropType::VectorXY, EVal::Vec(v)) => Value::VectorXY(time_to_xy(v[1] as f64)),
+        (sendtable::PropType::VectorXY, EVal::Float(f)) => Value::VectorXY(time_to_xy(*f)),
+        (sendtable::PropType::VectorXY, EVal::Int(i)) => Value::VectorXY(time_to_xy(*i as f64)),
+        (sendtable::PropType::String, EVal::Str(s)) => Value::String(Box::new(s.as_bytes().to_vec())),
+        _ => return None,
+    })
+}
+
+impl Engine for GameEngine {
+    fn trace(&self, q: &gmod::engine::TraceQuery) -> gmod::engine::TraceHit {
+        let g = self.0.lock();
+        crate::trace::trace(&g, q)
+    }
+
+    fn point_contents(&self, p: [f32; 3]) -> i32 {
+        let g = self.0.lock();
+        match g.collision.as_ref() {
+            Some(cm) => cm.point_contents(p),
+            None => 0,
+        }
+    }
+
+    fn entity_ids(&self, out: &mut [u32]) -> usize {
+        let g = self.0.lock();
+        let mut n = 0;
+        for &i in &g.world.order {
+            if n * 2 + 1 >= out.len() {
+                break;
+            }
+            if let Some(Some(e)) = g.world.ents.get(i as usize) {
+                out[n * 2] = i;
+                out[n * 2 + 1] = e.serial;
+                n += 1;
+            }
+        }
+        n
+    }
+
+    fn entities(&self) -> Vec<(u32, u32, String)> {
+        let g = self.0.lock();
+        let mut out = Vec::with_capacity(g.world.order.len());
+        for &i in &g.world.order {
+            let i = i as usize;
+            if let Some(Some(e)) = g.world.ents.get(i) {
+                out.push((i as u32, e.serial, g.classname(i)));
+            }
+        }
+        out
+    }
+
+    fn entity(&self, index: u32) -> Option<(u32, String)> {
+        let g = self.0.lock();
+        let e = g.world.ents.get(index as usize)?.as_ref()?;
+        Some((e.serial, g.classname(index as usize)))
+    }
+
+    fn serial(&self, index: u32) -> Option<u32> {
+        let g = self.0.lock();
+        g.world.ents.get(index as usize)?.as_ref().map(|e| e.serial)
+    }
+
+    fn hot_table(&self) -> usize {
+        self.0.lock().world.hot_ptr()
+    }
+
+    fn pos_table(&self) -> usize {
+        self.0.lock().world.pos_ptr()
+    }
+
+    fn ang_table(&self) -> usize {
+        self.0.lock().world.ang_ptr()
+    }
+
+    fn phys_valid(&self, idx: usize) -> bool {
+        self.0.lock().phys_body(idx).is_some()
+    }
+
+    fn phys_state(&self, idx: usize) -> i32 {
+        self.0.lock().phys_state(idx)
+    }
+
+    fn bone_xform(&self, idx: usize, bone: usize) -> Option<[f32; 6]> {
+        let mut g = self.0.lock();
+        if g.world.ents.get(idx).and_then(|e| e.as_ref()).is_none() {
+            return None;
+        }
+        let bones = g.setup_bones(idx)?;
+        let m = bones.get(bone)?;
+        let a = mdl::math::matrix_angles(m);
+        Some([m[0][3], m[1][3], m[2][3], a[0], a[1], a[2]])
+    }
+
+    fn dyn_velocity(&self, idx: usize) -> Option<[f32; 3]> {
+        let g = self.0.lock();
+        if idx >= 1 && idx <= g.players.len() {
+            return None;
+        }
+        let (b, p) = (g.phys_body(idx)?, g.phys.as_ref()?);
+        if p.world.motion_type(b) == Some(physics::MotionType::Dynamic) {
+            return Some(p.world.get_velocity(b).unwrap_or([0.0; 3]));
+        }
+        None
+    }
+
+    fn phys_vel(&self, idx: usize, bone: usize) -> [f32; 3] {
+        let g = self.0.lock();
+        let body = if bone > 0 { g.phys_ragdoll_body(idx, bone) } else { g.phys_body(idx) };
+        match (g.phys.as_ref(), body) {
+            (Some(p), Some(b)) => p.world.get_velocity(b).unwrap_or([0.0; 3]),
+            _ => [0.0; 3],
+        }
+    }
+
+    fn hotf_table(&self) -> usize {
+        self.0.lock().world.hotf_ptr()
+    }
+
+    fn serial_table(&self) -> usize {
+        self.0.lock().world.live.as_ptr() as usize
+    }
+
+    fn ents_gen(&self) -> u64 {
+        world::ENTS_GEN.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn ents_gen_ptr(&self) -> usize {
+        &world::ENTS_GEN as *const std::sync::atomic::AtomicU64 as usize
+    }
+
+    fn get(&self, index: u32, key: &str) -> EVal {
+        if key == "owner" {
+            let g = self.0.lock();
+            let idx = index as usize;
+            if g.world.ents.get(idx).and_then(|e| e.as_ref()).is_none() {
+                return EVal::Nil;
+            }
+            if let Some(Value::Int(h)) = g.world.get(idx, "m_hOwnerEntity").or_else(|| g.world.get(idx, "m_hOwner")) {
+                let h = *h as i64 & EHANDLE_INVALID;
+                if h == EHANDLE_INVALID {
+                    return EVal::Nil;
+                }
+                return EVal::Int(h & 0x1fff);
+            }
+            return EVal::Nil;
+        }
+        if let Some(name) = key.strip_prefix("prop:") {
+            let g = self.0.lock();
+            let idx = index as usize;
+            if g.world.ents.get(idx).and_then(|e| e.as_ref()).is_none() {
+                return EVal::Nil;
+            }
+            if let Some(v) = g.world.get(idx, name) {
+                return value_to_eval(v);
+            }
+            if name == "m_vecAbsOrigin" {
+                if let Some(v) = g.world.get(idx, "m_vecOrigin") {
+                    return value_to_eval(v);
+                }
+            }
+            return EVal::Nil;
+        }
+        if matches!(key, "frags" | "deaths" | "armor") {
+            let g = self.0.lock();
+            let idx = index as usize;
+            if g.world.ents.get(idx).and_then(|e| e.as_ref()).is_none() {
+                return EVal::Nil;
+            }
+            if idx >= 1 {
+                if let Some(Some(p)) = g.players.get(idx - 1) {
+                    return EVal::Int(match key {
+                        "frags" => p.frags,
+                        "deaths" => p.deaths,
+                        _ => p.armor,
+                    } as i64);
+                }
+            }
+            return EVal::Int(0);
+        }
+        if matches!(key, "speed_walk" | "speed_run" | "speed_slowwalk" | "speed_crouch" | "jumppower" | "gravityscale" | "laggedmove") {
+            let mut g = self.0.lock();
+            let idx = index as usize;
+            if g.world.ents.get(idx).and_then(|e| e.as_ref()).is_none() {
+                return EVal::Nil;
+            }
+            return player_move_prop(&mut g, idx, key, None).unwrap_or(EVal::Nil);
+        }
+        if let Some(n) = key.strip_prefix("ammo:").and_then(|n| n.parse::<usize>().ok()) {
+            let g = self.0.lock();
+            let idx = index as usize;
+            if g.world.ents.get(idx).and_then(|e| e.as_ref()).is_none() {
+                return EVal::Nil;
+            }
+            let Some(name) = ammo_prop(n) else { return EVal::Int(0) };
+            return match g.world.get(idx, name) {
+                Some(Value::Int(v)) => EVal::Int(*v as i64),
+                _ => EVal::Int(0),
+            };
+        }
+        let plain = !key.contains(':');
+        if !plain {
+            if let Some(v) = crate::sound::sound_query(&mut self.0.lock(), key) {
+                return v;
+            }
+        }
+        if let Some(rest) = key.strip_prefix("hitbox_ray:") {
+            let n: Vec<f32> = rest.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+            if n.len() < 6 {
+                return EVal::Nil;
+            }
+            let mut g = self.0.lock();
+            return match g.hitbox_trace(index as usize, [n[0], n[1], n[2]], [n[3], n[4], n[5]]) {
+                Some(h) => EVal::Str(format!("{} {} {}", h.group, h.hitbox, h.fraction)),
+                None => EVal::Nil,
+            };
+        }
+        let mut g = self.0.lock();
+        let idx = index as usize;
+        if g.world.ents.get(idx).and_then(|e| e.as_ref()).is_none() {
+            return EVal::Nil;
+        }
+        if !plain && (key.starts_with("anim:") || key.starts_with("bone:") || key.starts_with("lag:")) {
+            return crate::anim::engine_get(&mut g, idx, key).unwrap_or(EVal::Nil);
+        }
+        let Some(e) = g.world.ents.get(idx).and_then(|e| e.as_ref()) else { return EVal::Nil };
+        let is_player = idx >= 1 && idx <= g.players.len() && g.world.reg.classes[e.class].name == "CGMOD_Player";
+        if let Some((prop, kind)) = if plain { None } else { dt_prop(key) } {
+            return match (g.world.get(idx, &prop), kind) {
+                (Some(Value::Int(h)), "entity") => {
+                    let h = *h as i64 & EHANDLE_INVALID;
+                    let i = (h & 0x1fff) as usize;
+                    if h == EHANDLE_INVALID || (g.handle(i) & EHANDLE_INVALID) != h {
+                        EVal::Int(-1)
+                    } else {
+                        EVal::Int(i as i64)
+                    }
+                }
+                (Some(Value::Int(b)), "bool") => EVal::Bool(*b != 0),
+                (Some(v), _) => value_to_eval(v),
+                (None, _) => EVal::Nil,
+            };
+        }
+        if key == "velocity" && !is_player {
+            if let (Some(b), Some(p)) = (g.phys_body(idx), g.phys.as_ref()) {
+                if p.world.motion_type(b) == Some(physics::MotionType::Dynamic) {
+                    return EVal::Vec(p.world.get_velocity(b).unwrap_or([0.0; 3]));
+                }
+            }
+        }
+        if let Some(r) = crate::mapsim_engine::engine_get(&g, idx, key) {
+            return r;
+        }
+        match key {
+            "activeweapon" | "hands" | "parent" | "weapons" => {
+                return player_get(&g, idx, key);
+            }
+            "mapent" => {
+                return EVal::Bool(g.map_entities.contains(&idx));
+            }
+            "pendingcreated" => {
+                let mut g2 = g;
+                let v: Vec<String> = g2.pending_created.drain(..).filter(|&i| i > 0).map(|i| i.to_string()).collect();
+                return EVal::Str(v.join(","));
+            }
+            k if k.starts_with("phys") => {
+                return crate::phys::phys_get(&g, idx, k).unwrap_or(EVal::Nil);
+            }
+            k if k.starts_with("veh_") => {
+                return crate::vehicle::veh_get(&g, idx, k).unwrap_or(EVal::Nil);
+            }
+            "origin" if is_player && idx >= 1 => {
+                if let Some(Some(p)) = g.players.get(idx - 1) {
+                    return EVal::Vec(p.mv.origin);
+                }
+            }
+            "speed_walk" | "speed_run" | "speed_slowwalk" | "speed_crouch" | "jumppower" | "gravityscale" | "laggedmove" => {
+                let mut g2 = g;
+                return player_move_prop(&mut g2, idx, key, None).unwrap_or(EVal::Nil);
+            }
+            "ragdoll" => {
+                return EVal::Int(if idx >= 1 { g.players.get(idx - 1).and_then(|p| p.as_ref()).and_then(|p| p.ragdoll).filter(|&r| g.world.ents.get(r).map(|e| e.is_some()).unwrap_or(false)).map(|r| r as i64).unwrap_or(-1) } else { -1 });
+            }
+            "alive" => {
+                let ls = match g.world.get(idx, "m_lifeState") {
+                    Some(Value::Int(v)) => *v,
+                    _ => 0,
+                };
+                return EVal::Bool(ls == 0);
+            }
+            "angles" if !is_player => {
+                return EVal::Vec(g.abs_angles(idx));
+            }
+            "prop:m_angRotation" | "localangles" if !is_player => {
+                return EVal::Vec(g.get_angles(idx));
+            }
+            "localorigin" if !is_player => {
+                return EVal::Vec(g.get_origin_local(idx));
+            }
+            "origin" if !is_player => {
+                let v = |i: usize, n: &str| match g.world.get(i, n) {
+                    Some(Value::Vector(v)) => *v,
+                    _ => [0.0; 3],
+                };
+                let mut p = g.get_origin_local(idx);
+                let mut cur = idx;
+                for _ in 0..8 {
+                    let parent = match g.world.get(cur, "moveparent") {
+                        Some(Value::Int(h)) => idx_of_handle(*h).filter(|&i| g.world.ents.get(i).map(|e| e.is_some()).unwrap_or(false)),
+                        _ => None,
+                    };
+                    let Some(pi) = parent else { break };
+                    p = local_to_world(p, v(pi, "m_vecOrigin"), v(pi, "m_angRotation"));
+                    cur = pi;
+                }
+                return EVal::Vec(p);
+            }
+            k if k.starts_with("viewmodel:") || k.starts_with("ammo:") => {
+                return player_get(&g, idx, key);
+            }
+            "waterlevel" if is_player => {
+                return EVal::Int(g.players.get(idx - 1).and_then(|p| p.as_ref()).map(|p| p.mv.water_level as i64).unwrap_or(0));
+            }
+            "frags" | "deaths" | "armor" => {
+                if idx >= 1 {
+                    if let Some(Some(p)) = g.players.get(idx - 1) {
+                        return EVal::Int(match key {
+                            "frags" => p.frags,
+                            "deaths" => p.deaths,
+                            _ => p.armor,
+                        } as i64);
+                    }
+                }
+                return EVal::Int(0);
+            }
+            "model" => {
+                let mi = match g.world.get(idx, "m_nModelIndex") {
+                    Some(Value::Int(i)) => *i as usize,
+                    _ => return EVal::Nil,
+                };
+                return g.tables.tables.get(TABLE_MODELPRECACHE).and_then(|t| t.get(mi)).map(|e| EVal::Str(e.string.clone())).unwrap_or(EVal::Nil);
+            }
+            "eyeangles" => {
+                let p = match g.world.get(idx, "m_angEyeAngles[0]") {
+                    Some(Value::Float(f)) => *f,
+                    _ => 0.0,
+                };
+                let y = match g.world.get(idx, "m_angEyeAngles[1]") {
+                    Some(Value::Float(f)) => *f,
+                    _ => 0.0,
+                };
+                return EVal::Vec([p, y, 0.0]);
+            }
+            "velocity" if is_player => {
+                let c = |n: &str| match g.world.get(idx, n) {
+                    Some(Value::Float(f)) => *f,
+                    _ => 0.0,
+                };
+                return EVal::Vec([c("m_vecVelocity[0]"), c("m_vecVelocity[1]"), c("m_vecVelocity[2]")]);
+            }
+            "viewoffset_z" => {
+                return match g.world.get(idx, "m_vecViewOffset[2]") {
+                    Some(Value::Float(f)) => EVal::Float(*f as f64),
+                    _ => EVal::Float(if is_player { 64.0 } else { 0.0 }),
+                };
+            }
+            "buttons" => {
+                if is_player && idx >= 1 {
+                    if let Some(Some(p)) = g.players.get(idx - 1) {
+                        return EVal::Int(p.buttons);
+                    }
+                }
+                return EVal::Int(0);
+            }
+            "owner" => {
+                if let Some(Value::Int(h)) = g.world.get(idx, "m_hOwnerEntity").or_else(|| g.world.get(idx, "m_hOwner")) {
+                    let h = *h as i64 & EHANDLE_INVALID;
+                    if h == EHANDLE_INVALID {
+                        return EVal::Nil;
+                    }
+                    return EVal::Int(h & 0x1fff);
+                }
+                return EVal::Nil;
+            }
+            _ => {}
+        }
+        for name in prop_name(is_player, key) {
+            if let Some(v) = g.world.get(idx, name) {
+                return value_to_eval(v);
+            }
+        }
+        if let Some(name) = key.strip_prefix("arr:") {
+            return match g.world.get(idx, name) {
+                Some(Value::Array(items)) => EVal::Str(
+                    items
+                        .iter()
+                        .map(|x| match x {
+                            Value::Int(i) => i.to_string(),
+                            Value::Float(f) => f.to_string(),
+                            _ => "0".into(),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(","),
+                ),
+                _ => EVal::Nil,
+            };
+        }
+        if let Some(slot) = crate::mapents::ent_field_slot(key) {
+            return EVal::Int(g.ent_fields.get(&idx).map(|f| f[slot]).unwrap_or(0) as i64);
+        }
+        if let Some(name) = key.strip_prefix("prop:") {
+            if let Some(v) = g.world.get(idx, name) {
+                return value_to_eval(v);
+            }
+            if name == "m_vecAbsOrigin" {
+                if let Some(v) = g.world.get(idx, "m_vecOrigin") {
+                    return value_to_eval(v);
+                }
+            }
+        }
+        EVal::Nil
+    }
+
+    fn set_shared(&self, index: u32, key: &str, v: EVal) -> Option<bool> {
+        Some(self.set_inner(index, key, v))
+    }
+
+    fn set(&mut self, index: u32, key: &str, v: EVal) -> bool {
+        self.set_inner(index, key, v)
+    }
 
     fn create(&mut self, class: &str, server_class: Option<&str>, script: Option<&str>, name_id: u16) -> Option<(u32, u32)> {
         let mut g = self.0.lock();
@@ -1263,9 +1372,23 @@ impl Engine for GameEngine {
         self.0.lock().precache(TABLE_SOUNDPRECACHE, path)
     }
 
+    fn mirror_register(&self, name: &str) -> i32 {
+        self.0.lock().world.mirror_register(name).map(|s| s as i32).unwrap_or(-1)
+    }
+
+    fn mirror_ptrs(&self) -> (usize, usize) {
+        let g = self.0.lock();
+        (g.world.mirror.as_ptr() as usize, g.world.mvalid.as_ptr() as usize)
+    }
+
     fn push_net(&self, target: gmod::engine::Target, data: Vec<u8>, bits: usize, unreliable: bool) -> bool {
         let mut g = self.0.lock();
-        if g.players.iter().all(|p| p.is_none()) {
+        let tick = g.world.tick as u32;
+        if g.human_cache.0 != tick {
+            let any = g.players.iter().flatten().any(|p| !p.data.bot);
+            g.human_cache = (tick, any);
+        }
+        if !g.human_cache.1 || g.outbox.len() >= 1 << 20 {
             return true;
         }
         g.outbox.push(EngineCmd::Net { target, data, bits, unreliable });
@@ -1386,22 +1509,82 @@ impl Engine for GameEngine {
                             None => g.get_angles(idx),
                         };
                         let (mn, mx) = ([mn[0] as f64, mn[1] as f64, mn[2] as f64], [mx[0] as f64, mx[1] as f64, mx[2] as f64]);
-                        if ang == [0.0; 3] {
-                            ([o[0] + mn[0], o[1] + mn[1], o[2] + mn[2]], [o[0] + mx[0], o[1] + mx[1], o[2] + mx[2]])
-                        } else {
-                            let rad = mn.iter().chain(mx.iter()).fold(0.0f64, |m, v| m.max(v.abs())) * 1.7320508;
-                            ([o[0] - rad, o[1] - rad, o[2] - rad], [o[0] + rad, o[1] + rad, o[2] + rad])
-                        }
+                        rotated_aabb(o, mn, mx, ang)
                     }
                     _ => (o, o),
                 };
                 list.push((idx as u32, false, lo, hi));
             }
             let gen = g.world.spatial_gen;
+            let mut cells: rustc_hash::FxHashMap<(i32, i32), Vec<u32>> = Default::default();
+            let mut always: Vec<u32> = Vec::new();
+            for (pos, &(_, is_player, lo, hi)) in list.iter().enumerate() {
+                let finite = lo.iter().chain(hi.iter()).all(|v| v.is_finite() && v.abs() < 1.0e7);
+                if is_player || !finite {
+                    always.push(pos as u32);
+                    continue;
+                }
+                let (x0, x1) = ((lo[0] / FIND_CELL).floor() as i32, (hi[0] / FIND_CELL).floor() as i32);
+                let (y0, y1) = ((lo[1] / FIND_CELL).floor() as i32, (hi[1] / FIND_CELL).floor() as i32);
+                if x1 - x0 > 16 || y1 - y0 > 16 {
+                    always.push(pos as u32);
+                    continue;
+                }
+                for x in x0..=x1 {
+                    for y in y0..=y1 {
+                        cells.entry((x, y)).or_default().push(pos as u32);
+                    }
+                }
+            }
             g.find_cache = (gen, list);
+            g.find_grid = (cells, always);
         }
-        let mut out = Vec::new();
-        for &(idx, is_player, clo, chi) in g.find_cache.1.iter() {
+        let (qlo, qhi) = match kind {
+            0 => ([arg(0), arg(1)], [arg(3), arg(4)]),
+            _ => {
+                let r = arg(3).max(0.0).sqrt();
+                ([arg(0) - r, arg(1) - r], [arg(0) + r, arg(1) + r])
+            }
+        };
+        let qfinite = qlo.iter().chain(qhi.iter()).all(|v| v.is_finite() && v.abs() < 1.0e7);
+        let span = if qfinite { (((qhi[0] / FIND_CELL).floor() - (qlo[0] / FIND_CELL).floor() + 1.0) * ((qhi[1] / FIND_CELL).floor() - (qlo[1] / FIND_CELL).floor() + 1.0)).max(0.0) } else { f64::INFINITY };
+        let total = g.find_cache.1.len();
+        let cand: Vec<u32> = if span <= 256.0 {
+            FIND_BITS.with(|b| {
+                let mut bits = b.borrow_mut();
+                let words = total.div_ceil(64);
+                bits.clear();
+                bits.resize(words, 0u64);
+                let mut set = |p: u32| bits[(p >> 6) as usize] |= 1u64 << (p & 63);
+                for &p in &g.find_grid.1 {
+                    set(p);
+                }
+                for x in (qlo[0] / FIND_CELL).floor() as i32..=(qhi[0] / FIND_CELL).floor() as i32 {
+                    for y in (qlo[1] / FIND_CELL).floor() as i32..=(qhi[1] / FIND_CELL).floor() as i32 {
+                        if let Some(v) = g.find_grid.0.get(&(x, y)) {
+                            for &p in v {
+                                set(p);
+                            }
+                        }
+                    }
+                }
+                let mut c = Vec::with_capacity(64);
+                for (w, &word) in bits.iter().enumerate() {
+                    let mut m = word;
+                    while m != 0 {
+                        let t = m.trailing_zeros();
+                        c.push((w as u32) * 64 + t);
+                        m &= m - 1;
+                    }
+                }
+                c
+            })
+        } else {
+            (0..total as u32).collect()
+        };
+        let mut out = Vec::with_capacity(cand.len());
+        for &pos in cand.iter() {
+            let (idx, is_player, clo, chi) = g.find_cache.1[pos as usize];
             let (lo, hi) = if is_player {
                 let i = idx as usize;
                 let origin = match g.players.get(i - 1).and_then(|p| p.as_ref()) {
@@ -1417,12 +1600,7 @@ impl Engine for GameEngine {
                     (Some(mn), Some(mx)) => {
                         let ang = wang.unwrap_or([0.0; 3]);
                         let (mn, mx) = ([mn[0] as f64, mn[1] as f64, mn[2] as f64], [mx[0] as f64, mx[1] as f64, mx[2] as f64]);
-                        if ang == [0.0; 3] {
-                            ([o[0] + mn[0], o[1] + mn[1], o[2] + mn[2]], [o[0] + mx[0], o[1] + mx[1], o[2] + mx[2]])
-                        } else {
-                            let rad = mn.iter().chain(mx.iter()).fold(0.0f64, |m, v| m.max(v.abs())) * 1.7320508;
-                            ([o[0] - rad, o[1] - rad, o[2] - rad], [o[0] + rad, o[1] + rad, o[2] + rad])
-                        }
+                        rotated_aabb(o, mn, mx, ang)
                     }
                     _ => (o, o),
                 }
@@ -1441,9 +1619,24 @@ impl Engine for GameEngine {
                     d2 <= arg(3)
                 }
             };
-            if hit {
-                out.push(idx);
+            if !hit {
+                continue;
             }
+            if kind == 2 {
+                match cone_center(&g, idx as usize) {
+                    Some(c) => {
+                        let f = |x: f64| x as f32 as f64;
+                        let (dx, dy, dz) = (f(c[0] as f64 - arg(0)), f(c[1] as f64 - arg(1)), f(c[2] as f64 - arg(2)));
+                        let l = (dx * dx + dy * dy + dz * dz).sqrt();
+                        if l == 0.0 || (dx * arg(4) + dy * arg(5) + dz * arg(6)) / l >= arg(7) {
+                            out.push(idx);
+                        }
+                    }
+                    None => out.push(idx | 0x8000_0000),
+                }
+                continue;
+            }
+            out.push(idx);
         }
         out
     }
@@ -1502,6 +1695,7 @@ impl Engine for GameEngine {
         let curtime = g.curtime;
         let pd = PlayerData { index: slot as u32 + 1, user_id, name: name.to_string(), steam_id64: 0, address: "BOT".into(), bot: true, ping: 0, connect_time: curtime, signon: 6, ..Default::default() };
         g.players[slot] = Some(PlayerSlot::new(pd));
+        gmod::userinfo_changed(slot + 1);
         let tick = (curtime / 0.015) as i32;
         g.spawn_player_core(slot, &t, tick);
         let data = crate::userinfo::encode(&crate::userinfo::PlayerInfo { name, user_id, steam_id: 0, fake: true, hltv: false, custom_files: [0; 4] });
@@ -2135,4 +2329,65 @@ impl Game {
         self.world.set(idx, "m_flAnimTime", Value::Int(v));
         self.world.set(idx, "m_flSimulationTime", Value::Int(v));
     }
+}
+
+const FIND_CELL: f64 = 256.0;
+
+thread_local! {
+    static FIND_BITS: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn cone_center(g: &Game, idx: usize) -> Option<[f32; 3]> {
+    if idx == 0 || idx <= g.players.len() {
+        return None;
+    }
+    let (o, parent) = g.world.origin_and_parent(idx)?;
+    if parent.is_some() {
+        return None;
+    }
+    let (mn, mx, ang) = g.world.mins_maxs_ang(idx);
+    let (mn, mx, ang) = (mn?, mx?, ang?);
+    let f = |x: f64| x as f32 as f64;
+    let lx = f(mn[0] as f64 + mx[0] as f64) * 0.5;
+    let ly = f(mn[1] as f64 + mx[1] as f64) * 0.5;
+    let lz = f(mn[2] as f64 + mx[2] as f64) * 0.5;
+    if lx == 0.0 && ly == 0.0 && lz == 0.0 {
+        return Some(o);
+    }
+    const RAD: f64 = std::f64::consts::PI / 180.0;
+    let (pa, ya, ra) = (ang[0] as f64 * RAD, ang[1] as f64 * RAD, ang[2] as f64 * RAD);
+    let (sp, cp, sy, cy, sr, cr) = (pa.sin(), pa.cos(), ya.sin(), ya.cos(), ra.sin(), ra.cos());
+    let c = [cp * cy, sp * sr * cy - cr * sy, sp * cr * cy + sr * sy, cp * sy, sp * sr * sy + cr * cy, sp * cr * sy - sr * cy, -sp, sr * cp, cr * cp];
+    let (px, py, pz) = (o[0] as f64, o[1] as f64, o[2] as f64);
+    Some([(px + c[0] * lx + c[1] * ly + c[2] * lz) as f32, (py + c[3] * lx + c[4] * ly + c[5] * lz) as f32, (pz + c[6] * lx + c[7] * ly + c[8] * lz) as f32])
+}
+
+fn rotated_aabb(o: [f64; 3], mn: [f64; 3], mx: [f64; 3], ang: [f32; 3]) -> ([f64; 3], [f64; 3]) {
+    if ang == [0.0; 3] {
+        return ([o[0] + mn[0], o[1] + mn[1], o[2] + mn[2]], [o[0] + mx[0], o[1] + mx[1], o[2] + mx[2]]);
+    }
+    let (sp, cp) = (ang[0] as f64).to_radians().sin_cos();
+    let (sy, cy) = (ang[1] as f64).to_radians().sin_cos();
+    let (sr, cr) = (ang[2] as f64).to_radians().sin_cos();
+    let m = [
+        [cp * cy, sr * sp * cy - cr * sy, cr * sp * cy + sr * sy],
+        [cp * sy, sr * sp * sy + cr * cy, cr * sp * sy - sr * cy],
+        [-sp, sr * cp, cr * cp],
+    ];
+    let c = [(mn[0] + mx[0]) * 0.5, (mn[1] + mx[1]) * 0.5, (mn[2] + mx[2]) * 0.5];
+    let e = [(mx[0] - mn[0]) * 0.5, (mx[1] - mn[1]) * 0.5, (mx[2] - mn[2]) * 0.5];
+    let mut lo = [0.0; 3];
+    let mut hi = [0.0; 3];
+    for i in 0..3 {
+        let wc = o[i] + m[i][0] * c[0] + m[i][1] * c[1] + m[i][2] * c[2];
+        let we = m[i][0].abs() * e[0] + m[i][1].abs() * e[1] + m[i][2].abs() * e[2];
+        lo[i] = wc - we;
+        hi[i] = wc + we;
+    }
+    (lo, hi)
+}
+
+fn ammo_prop(n: usize) -> Option<&'static str> {
+    static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| (0..32).map(|i| format!("m_iAmmo.{i:03}")).collect()).get(n).map(|s| s.as_str())
 }

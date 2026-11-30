@@ -6,6 +6,7 @@ use std::time::Instant;
 
 pub const FRAG_BITS: u32 = 12;
 pub const FRAG_SIZE: usize = 1 << FRAG_BITS;
+pub const P2P_FRAG_SIZE: usize = 256;
 pub const MAX_SUBCHANNELS: usize = 16;
 pub const SUBCHANNEL_BITS: u32 = 4;
 pub const START_FRAGMENT_BITS: u32 = 18;
@@ -79,10 +80,11 @@ struct OutTransfer {
     next_fragment: u32,
     acked: u32,
     header_acked: bool,
+    frag: usize,
 }
 
 impl OutTransfer {
-    fn new(raw: Vec<u8>, file: Option<FileInfo>, compress_min: usize) -> Self {
+    fn new(raw: Vec<u8>, file: Option<FileInfo>, compress_min: usize, frag: usize) -> Self {
         let uncompressed_size = raw.len() as u32;
         let (data, compressed) = if raw.len() >= compress_min {
             match lzss::compress(&raw) {
@@ -92,13 +94,13 @@ impl OutTransfer {
         } else {
             (raw, false)
         };
-        let num_fragments = data.len().div_ceil(FRAG_SIZE).max(1) as u32;
-        Self { data, compressed, uncompressed_size, file, num_fragments, next_fragment: 0, acked: 0, header_acked: false }
+        let num_fragments = data.len().div_ceil(frag).max(1) as u32;
+        Self { data, compressed, uncompressed_size, file, num_fragments, next_fragment: 0, acked: 0, header_acked: false, frag }
     }
 
     fn chunk(&self, start: u32, num: u32) -> &[u8] {
-        let s = start as usize * FRAG_SIZE;
-        let e = ((start + num) as usize * FRAG_SIZE).min(self.data.len());
+        let s = start as usize * self.frag;
+        let e = ((start + num) as usize * self.frag).min(self.data.len());
         &self.data[s.min(e)..e]
     }
 }
@@ -164,6 +166,7 @@ pub struct NetChannel {
     incoming: [Option<InTransfer>; MAX_STREAMS],
     reliable: BitWriter,
     pub max_fragments_per_packet: u32,
+    pub frag_size: usize,
     pub pipeline: usize,
     pub compress_min: usize,
     pub checksum: bool,
@@ -198,6 +201,7 @@ impl NetChannel {
             incoming: [None, None],
             reliable: BitWriter::with_capacity(4096),
             max_fragments_per_packet: 6,
+            frag_size: FRAG_SIZE,
             pipeline: 1,
             compress_min: 1024,
             checksum: true,
@@ -314,14 +318,14 @@ impl NetChannel {
     }
 
     pub fn queue_file_id(&mut self, name: &str, data: Vec<u8>, id: u32) {
-        let t = OutTransfer::new(data, Some(FileInfo { transfer_id: id, name: name.to_string() }), self.compress_min);
+        let t = OutTransfer::new(data, Some(FileInfo { transfer_id: id, name: name.to_string() }), self.compress_min, self.frag_size);
         self.waiting[STREAM_FILE].push_back(t);
     }
 
     pub fn queue_file(&mut self, name: &str, data: Vec<u8>) -> u32 {
         let id = self.next_file_id;
         self.next_file_id = self.next_file_id.wrapping_add(1);
-        let t = OutTransfer::new(data, Some(FileInfo { transfer_id: id, name: name.to_string() }), self.compress_min);
+        let t = OutTransfer::new(data, Some(FileInfo { transfer_id: id, name: name.to_string() }), self.compress_min, self.frag_size);
         self.waiting[STREAM_FILE].push_back(t);
         id
     }
@@ -339,7 +343,7 @@ impl NetChannel {
                 w.write_ubits(0, NETMSG_TYPE_BITS);
             }
             let raw = w.into_bytes();
-            self.waiting[STREAM_NORMAL].push_back(OutTransfer::new(raw, None, self.compress_min));
+            self.waiting[STREAM_NORMAL].push_back(OutTransfer::new(raw, None, self.compress_min, self.frag_size));
             self.reliable = BitWriter::with_capacity(4096);
         }
     }
@@ -553,7 +557,7 @@ impl NetChannel {
             if total == 0 || total > MAX_TRANSFER_SIZE || (compressed && uncompressed_size as usize > MAX_TRANSFER_SIZE) {
                 return Err(NetError::Fragment("bad transfer size"));
             }
-            let nf = total.div_ceil(FRAG_SIZE) as u32;
+            let nf = total.div_ceil(self.frag_size) as u32;
             self.incoming[stream] = Some(InTransfer {
                 buf: vec![0u8; total],
                 compressed,
@@ -564,12 +568,13 @@ impl NetChannel {
                 received_count: 0,
             });
         }
+        let fs = self.frag_size;
         let t = self.incoming[stream].as_mut().ok_or(NetError::Fragment("chunk without header"))?;
         if num == 0 || start + num > t.num_fragments {
             return Err(NetError::Fragment("chunk out of range"));
         }
-        let off = start as usize * FRAG_SIZE;
-        let end = ((start + num) as usize * FRAG_SIZE).min(t.buf.len());
+        let off = start as usize * fs;
+        let end = ((start + num) as usize * fs).min(t.buf.len());
         if end * 8 - off * 8 > r.remaining() {
             return Err(NetError::Fragment("chunk truncated"));
         }

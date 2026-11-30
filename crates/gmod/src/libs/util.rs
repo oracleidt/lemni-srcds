@@ -194,9 +194,9 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             if inline.unwrap_or(false) {
                 return Ok(e);
             }
-            let mut out = String::with_capacity(e.len() + e.len() / 76 + 1);
+            let mut out = String::with_capacity(e.len() + e.len() / 72 + 1);
             for (i, ch) in e.chars().enumerate() {
-                if i > 0 && i % 76 == 0 {
+                if i > 0 && i % 72 == 0 {
                     out.push('\n');
                 }
                 out.push(ch);

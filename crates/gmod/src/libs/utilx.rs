@@ -27,6 +27,48 @@ fn activities() -> &'static (HashMap<String, i32>, HashMap<i32, String>) {
     })
 }
 
+struct PrivateActs {
+    by_name: HashMap<String, i32>,
+    by_id: HashMap<i32, String>,
+    next: i32,
+}
+
+fn private_acts() -> &'static parking_lot::Mutex<PrivateActs> {
+    static P: OnceLock<parking_lot::Mutex<PrivateActs>> = OnceLock::new();
+    P.get_or_init(|| parking_lot::Mutex::new(PrivateActs { by_name: HashMap::new(), by_id: HashMap::new(), next: 2051 }))
+}
+
+pub fn activity_id(name: &str) -> i32 {
+    let up = name.to_ascii_uppercase();
+    if let Some(&id) = activities().0.get(&up) {
+        return id;
+    }
+    private_acts().lock().by_name.get(&up).copied().unwrap_or(-1)
+}
+
+pub fn activity_name(id: i32) -> Option<String> {
+    activities().1.get(&id).cloned().or_else(|| private_acts().lock().by_id.get(&id).cloned())
+}
+
+pub fn register_activity(name: &str) -> i32 {
+    if name.is_empty() {
+        return -1;
+    }
+    let up = name.to_ascii_uppercase();
+    if let Some(&id) = activities().0.get(&up) {
+        return id;
+    }
+    let mut p = private_acts().lock();
+    if let Some(&id) = p.by_name.get(&up) {
+        return id;
+    }
+    let id = p.next;
+    p.next += 1;
+    p.by_name.insert(up, id);
+    p.by_id.insert(id, name.to_string());
+    id
+}
+
 pub fn compress(data: &[u8]) -> Option<Vec<u8>> {
     let mut opts = lzma_rust2::LzmaOptions::with_preset(5);
     let mut dict: u32 = 1 << 12;
@@ -122,19 +164,37 @@ fn valid_model(lua: &Lua, m: &str) -> bool {
         return false;
     }
     let c = ctx(lua);
+    if let Some(&v) = c.shared.lock().ext.model_ok.get(&p) {
+        return v;
+    }
     let vfs = c.shared.lock().vfs.clone();
-    match vfs.read(&p, PathId::Game) {
+    let ok = match vfs.read(&p, PathId::Game) {
         Some(d) => d.len() >= 8 && &d[0..4] == b"IDST",
         None => false,
+    };
+    let mut sh = c.shared.lock();
+    if sh.ext.model_ok.len() > 65536 {
+        sh.ext.model_ok.clear();
     }
+    sh.ext.model_ok.insert(p, ok);
+    ok
 }
 
 fn phy_solids(lua: &Lua, m: &str) -> i32 {
     let p = model_path(m);
     let phy = format!("{}.phy", &p[..p.len().saturating_sub(4)]);
     let c = ctx(lua);
+    if let Some(&v) = c.shared.lock().ext.phy_solids.get(&phy) {
+        return v;
+    }
     let vfs = c.shared.lock().vfs.clone();
-    vfs.read(&phy, PathId::Game).and_then(|d| phy_info(&d)).map(|(n, _)| n).unwrap_or(0)
+    let n = vfs.read(&phy, PathId::Game).and_then(|d| phy_info(&d)).map(|(n, _)| n).unwrap_or(0);
+    let mut sh = c.shared.lock();
+    if sh.ext.phy_solids.len() > 65536 {
+        sh.ext.phy_solids.clear();
+    }
+    sh.ext.phy_solids.insert(phy, n);
+    n
 }
 
 struct UniformRandom {
@@ -259,8 +319,8 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         kv_write(lua, &mut out, root.as_deref().unwrap_or("TableToKeyValues"), &t, 0, 0);
         Ok(out)
     })?)?;
-    u.set("GetActivityIDByName", lua.create_function(|_, name: String| Ok(activities().0.get(&name.to_ascii_uppercase()).copied().unwrap_or(-1)))?)?;
-    u.set("GetActivityNameByID", lua.create_function(|_, id: f64| Ok(activities().1.get(&(id as i32)).cloned()))?)?;
+    u.set("GetActivityIDByName", lua.create_function(|_, name: String| Ok(activity_id(&name)))?)?;
+    u.set("GetActivityNameByID", lua.create_function(|_, id: f64| Ok(activity_name(id as i32)))?)?;
     u.set("GetAnimEventIDByName", lua.create_function(|_, name: String| {
         Ok(match name.to_ascii_uppercase().as_str() {
             "AE_EMPTY" => 0,
@@ -373,17 +433,32 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         let mut seqs_all = model.sequences.clone();
         let mut includes: Vec<String> = Vec::new();
         let mut queue: Vec<String> = model.includes.iter().rev().cloned().collect();
-        let mut labels: std::collections::HashSet<String> = seqs_all.iter().map(|s| s.label.to_ascii_lowercase()).collect();
+        let mut labels: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for (i, s) in seqs_all.iter().enumerate() {
+            labels.entry(s.label.to_ascii_lowercase()).or_insert(i);
+        }
         while let Some(inc) = queue.pop() {
             let ip = vfs::normalize(&inc);
-            if includes.contains(&ip) || includes.len() > 32 {
+            if includes.contains(&ip) || includes.len() > 1024 {
                 continue;
             }
             includes.push(ip.clone());
-            if let Some(im) = vfs.read(&ip, PathId::Game).and_then(|d| mdl::parse(&d)) {
+            let data = vfs.read(&ip, PathId::Game).or_else(|| {
+                if includes.iter().any(|x| x == "models/error.mdl") {
+                    return None;
+                }
+                includes.push("models/error.mdl".to_string());
+                vfs.read("models/error.mdl", PathId::Game)
+            });
+            if let Some(im) = data.and_then(|d| mdl::parse(&d)) {
                 for s in im.sequences {
-                    if labels.insert(s.label.to_ascii_lowercase()) {
-                        seqs_all.push(s);
+                    match labels.get(&s.label.to_ascii_lowercase()) {
+                        None => {
+                            labels.insert(s.label.to_ascii_lowercase(), seqs_all.len());
+                            seqs_all.push(s);
+                        }
+                        Some(&k) if seqs_all[k].flags & 0x0800 != 0 => seqs_all[k] = s,
+                        Some(_) => {}
                     }
                 }
                 queue.extend(im.includes.into_iter().rev());
@@ -394,7 +469,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             let st = lua.create_table()?;
             st.set("Name", s.label.as_str())?;
             st.set("Activity", s.activity_name.as_str())?;
-            st.set("ActivityID", activities().0.get(&s.activity_name.to_ascii_uppercase()).copied().unwrap_or(-1))?;
+            st.set("ActivityID", activity_id(&s.activity_name))?;
             st.set("ActivityWeight", s.activity_weight)?;
             st.set("Events", lua.create_table()?)?;
             seqs.raw_set(i + 1, st)?;

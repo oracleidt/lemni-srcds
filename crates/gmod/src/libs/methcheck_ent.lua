@@ -3304,7 +3304,7 @@ end end end
 do local t = metas.Player local f = t and rawget(t, "SelectWeapon") if f then t.SelectWeapon = function(...)
 	local a1, a2 = ...
 	if not isEnt(a1) then argerr(1, "Entity", a1, select("#", ...) >= 1, 2) end
-	if not str(a2) then argerr(2, "string", a2, select("#", ...) >= 2, 2) end
+	if not str(a2) and not isEnt(a2) then argerr(2, "string", a2, select("#", ...) >= 2, 2) end
 	return f(...)
 end end end
 do local t = metas.Player local f = t and rawget(t, "SetActivity") if f then t.SetActivity = function(...)

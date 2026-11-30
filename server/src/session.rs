@@ -75,13 +75,18 @@ pub enum ClientEvent {
 
 impl Client {
     pub fn new(slot: usize, addr: SocketAddr, name: String, steam_id: u64, challenge: u32) -> Self {
+        let mut chan = NetChannel::new(challenge);
+        if crate::net::p2p_id(&addr).is_some() {
+            chan.frag_size = netchan::P2P_FRAG_SIZE;
+            chan.max_fragments_per_packet = 8;
+        }
         Self {
             slot,
             addr,
             challenge,
             name,
             steam_id,
-            chan: NetChannel::new(challenge),
+            chan,
             signon: 0,
             connected_at: Instant::now(),
             last_packet: Instant::now(),
@@ -214,7 +219,8 @@ pub fn send_framed(net: &NetHandle, to: SocketAddr, pkt: &[u8], split_seq: &mut 
         net.send(to, pkt);
         return;
     }
-    let body = match if pkt.len() >= 4096 { lzss::compress(pkt) } else { None } {
+    let p2p = crate::net::p2p_id(&to).is_some();
+    let body = match if pkt.len() >= 4096 && !p2p { lzss::compress(pkt) } else { None } {
         Some(c) if c.len() + 4 < pkt.len() => {
             let mut v = Vec::with_capacity(c.len() + 4);
             v.extend_from_slice(&proto::COMPRESSED_HEADER.to_le_bytes());
@@ -223,7 +229,7 @@ pub fn send_framed(net: &NetHandle, to: SocketAddr, pkt: &[u8], split_seq: &mut 
         }
         _ => pkt.to_vec(),
     };
-    if body.len() <= split::MAX_ROUTABLE_PAYLOAD {
+    if body.len() <= split::MAX_ROUTABLE_PAYLOAD || p2p {
         net.send(to, &body);
         return;
     }

@@ -1,4 +1,4 @@
-local ffi, clockaddr = ...
+local ffi, clockaddr, rotaddr = ...
 if clockaddr and clockaddr ~= 0 then
 	local clk = ffi.cast("const double*", clockaddr)
 	CurTime = function() return clk[0] end
@@ -19,6 +19,11 @@ function __lemni_i32ptr(addr) if not addr or addr == 0 then return nil end retur
 function __lemni_f64buf(n) local b = ffi.new("double[?]", n) return b, tonumber(ffi.cast("uintptr_t", b)) end
 function __lemni_cfunc(addr, ct) if not addr or addr == 0 then return nil end return ffi.cast(ct, addr) end
 __lemni_cfbuf = ffi.new("float[8]")
+__lemni_egetbuf = ffi.new("double[4]")
+__lemni_u8buf = ffi.new("uint8_t[65536]")
+__lemni_sendbuf = ffi.new("uint32_t[32768]")
+__lemni_egetsp = ffi.new("const uint8_t*[1]")
+__lemni_ffistring = ffi.string
 __lemni_entbuf = ffi.new("uint32_t[32768]")
 __lemni_entbufs = { ffi.new("uint32_t[32768]"), ffi.new("uint32_t[32768]") }
 local function f32(x)
@@ -39,6 +44,7 @@ local sqrt, abs, floor, atan2, asin, cos, sin, rad, deg, format = math.sqrt, mat
 ffi.cdef [[
 typedef struct { float x, y, z; } gm_vector;
 typedef struct { float p, y, r; } gm_angle;
+typedef struct { float v[17]; } gm_matrix;
 ]]
 
 local metas = __lemni_metas
@@ -121,6 +127,181 @@ end
 
 vct = ffi.metatype("gm_vector", vmt)
 act = ffi.metatype("gm_angle", amt)
+local MatrixMeta = metas.VMatrix
+local mct
+local function ismat(v) return rawtype(v) == "cdata" and ffi.istype(mct, v) end
+do
+	local mmt = {
+		__index = function(m, k) return MatrixMeta[k] end,
+		__newindex = function() error("attempt to index a VMatrix value", 2) end,
+		__eq = function(a, b) if ismat(a) and ismat(b) then local f = MatrixMeta.__eq if f then return f(a, b) end end return false end,
+	}
+	for _, name in ipairs({ "__add", "__sub", "__mul", "__div", "__unm", "__tostring" }) do
+		mmt[name] = function(a, b) local f = MatrixMeta[name] if f then return f(a, b) end error("attempt to perform arithmetic on a userdata value", 2) end
+	end
+	local function cmp(a, b)
+		local t1, t2 = utname(a), utname(b)
+		if t1 == t2 then error("attempt to compare two " .. t1 .. " values", 2) end
+		error("attempt to compare " .. t1 .. " with " .. t2, 2)
+	end
+	mmt.__lt, mmt.__le = cmp, cmp
+	mmt.__concat = function() error("attempt to concatenate a userdata value", 2) end
+	mmt.__len = function() error("attempt to get length of a userdata value", 2) end
+	mmt.__call = function() error("attempt to call a userdata value", 2) end
+	mmt.__mod = function() error("attempt to perform arithmetic on a userdata value", 2) end
+	mmt.__pow = function() error("attempt to perform arithmetic on a userdata value", 2) end
+	mct = ffi.metatype("gm_matrix", mmt)
+end
+__lemni_mct = mct
+function __lemni_hc3(n, g, a, b) hook.Call(n, g, a, b) end
+do
+	local raw_sort = table.sort
+	local floor_, rerror, rawequal_ = math.floor, error, rawequal
+	local function auxsort(t, l, u, lt, d)
+		while l < u do
+			local al, au = t[l], t[u]
+			if lt(au, al) then t[l], t[u] = au, al end
+			if u - l == 1 then break end
+			local i = floor_((l + u) / 2)
+			local ai, al2 = t[i], t[l]
+			if lt(ai, al2) then
+				t[i], t[l] = al2, ai
+			else
+				local au2 = t[u]
+				if lt(au2, ai) then t[i], t[u] = au2, ai end
+			end
+			if u - l == 2 then break end
+			local P = t[i]
+			t[i] = t[u - 1]
+			t[u - 1] = P
+			i = l
+			local j = u - 1
+			while true do
+				i = i + 1
+				local x = t[i]
+				while lt(x, P) do
+					if i >= u then rerror("invalid order function for sorting", d + 2) end
+					i = i + 1
+					x = t[i]
+				end
+				j = j - 1
+				local y = t[j]
+				while lt(P, y) do
+					if j <= l then rerror("invalid order function for sorting", d + 2) end
+					j = j - 1
+					y = t[j]
+				end
+				if j < i then break end
+				t[i] = y
+				t[j] = x
+			end
+			local x, y = t[u - 1], t[i]
+			t[u - 1] = y
+			t[i] = x
+			if i - l < u - i then
+				j = l
+				i = i - 1
+				l = i + 2
+			else
+				j = i + 1
+				i = u
+				u = j - 2
+			end
+			auxsort(t, j, i, lt, d + 1)
+		end
+	end
+	local function auxsort_lt(t, l, u, d)
+		while l < u do
+			local al, au = t[l], t[u]
+			if au < al then t[l], t[u] = au, al end
+			if u - l == 1 then break end
+			local i = floor_((l + u) / 2)
+			local ai, al2 = t[i], t[l]
+			if ai < al2 then
+				t[i], t[l] = al2, ai
+			else
+				local au2 = t[u]
+				if au2 < ai then t[i], t[u] = au2, ai end
+			end
+			if u - l == 2 then break end
+			local P = t[i]
+			t[i] = t[u - 1]
+			t[u - 1] = P
+			i = l
+			local j = u - 1
+			while true do
+				i = i + 1
+				local x = t[i]
+				while x < P do
+					if i >= u then rerror("invalid order function for sorting", d + 2) end
+					i = i + 1
+					x = t[i]
+				end
+				j = j - 1
+				local y = t[j]
+				while P < y do
+					if j <= l then rerror("invalid order function for sorting", d + 2) end
+					j = j - 1
+					y = t[j]
+				end
+				if j < i then break end
+				t[i] = y
+				t[j] = x
+			end
+			local x, y = t[u - 1], t[i]
+			t[u - 1] = y
+			t[i] = x
+			if i - l < u - i then
+				j = l
+				i = i - 1
+				l = i + 2
+			else
+				j = i + 1
+				i = u
+				u = j - 2
+			end
+			auxsort_lt(t, j, i, d + 1)
+		end
+	end
+	table.sort = function(t, comp)
+		if rawtype(t) ~= "table" or rawgetmetatable(t) ~= nil then return raw_sort(t, comp) end
+		local n = #t
+		if comp == nil then
+			if n < 2 then return raw_sort(t, comp) end
+			local k1 = rawtype(t[1])
+			if k1 ~= "number" and k1 ~= "string" then return raw_sort(t, comp) end
+			for k = 2, n do if rawtype(t[k]) ~= k1 then return raw_sort(t, comp) end end
+			auxsort_lt(t, 1, n, 1)
+			return
+		end
+		if rawtype(comp) ~= "function" then return raw_sort(t, comp) end
+		auxsort(t, 1, n, comp, 1)
+	end
+end
+do
+	local pl = package and package.preload and package.preload["table.new"]
+	if pl then
+		local had = rawget(table, "new")
+		local ok, r = pcall(pl)
+		local tn = rawget(table, "new")
+		if had == nil then rawset(table, "new", nil) end
+		if package.loaded then package.loaded["table.new"] = nil end
+		if rawtype(tn) == "function" then __lemni_tnew = tn elseif ok and rawtype(r) == "function" then __lemni_tnew = r end
+	end
+	for _, nm in ipairs({ "lnkeys", "lhasval" }) do
+		local ld = package and package.preload and package.preload["table." .. nm]
+		if ld then
+			local had = rawget(table, nm)
+			pcall(ld)
+			local fn = rawget(table, nm)
+			if had == nil then rawset(table, nm, nil) end
+			if package.loaded then package.loaded["table." .. nm] = nil end
+			package.preload["table." .. nm] = nil
+			if rawtype(fn) == "function" then _G["__lemni_t" .. nm] = fn end
+		end
+	end
+end
+__lemni_ismatrix = ismat
 
 local function V(x, y, z) return vct(x or 0, y or 0, z or 0) end
 local function A(p, y, r) return act(p or 0, y or 0, r or 0) end
@@ -310,18 +491,13 @@ function AngleMeta:SnapTo(component, degrees)
 	self[component] = math.NormalizeAngle(self[component])
 	return self
 end
+local rotfn = rotaddr and rotaddr ~= 0 and ffi.cast("void(*)(float*)", rotaddr) or nil
+local rotbuf = ffi.new("float[7]")
 function AngleMeta:RotateAroundAxis(axis, degrees)
-	local a = axis:GetNormalized()
-	local f, r, u = self:Forward(), self:Right(), self:Up()
-	local function rot(v)
-		local c, s = cos(rad(degrees)), sin(rad(degrees))
-		local d = a:Dot(v)
-		local cr = a:Cross(v)
-		return vct(v.x * c + cr.x * s + a.x * d * (1 - c), v.y * c + cr.y * s + a.y * d * (1 - c), v.z * c + cr.z * s + a.z * d * (1 - c))
-	end
-	local nf, nu = rot(f), rot(u)
-	local na = nf:AngleEx(nu)
-	self.p, self.y, self.r = na.p, na.y, na.r
+	local b = rotbuf
+	b[0], b[1], b[2], b[3], b[4], b[5], b[6] = self.p, self.y, self.r, axis.x, axis.y, axis.z, degrees
+	rotfn(b)
+	self.p, self.y, self.r = b[0], b[1], b[2]
 	return self
 end
 
@@ -334,6 +510,7 @@ function type(v)
 	if t == "cdata" then
 		if isvec(v) then return "Vector" end
 		if isang(v) then return "Angle" end
+		if ismat(v) then return "VMatrix" end
 		return "cdata"
 	end
 	return t
@@ -348,6 +525,7 @@ function getmetatable(...)
 	if rawtype(v) == "cdata" then
 		if isvec(v) then return VectorMeta end
 		if isang(v) then return AngleMeta end
+		if ismat(v) then return MatrixMeta end
 	end
 	return rawgetmetatable(v)
 end
@@ -362,6 +540,7 @@ debug.getmetatable = function(...)
 	if rawtype(v) == "cdata" then
 		if isvec(v) then return VectorMeta end
 		if isang(v) then return AngleMeta end
+		if ismat(v) then return MatrixMeta end
 	end
 	return raw_debug_getmetatable(v)
 end
@@ -371,6 +550,7 @@ function TypeID(v)
 	if t == "cdata" then
 		if isvec(v) then return 10 end
 		if isang(v) then return 11 end
+		if ismat(v) then return 29 end
 		return -1
 	end
 	if t == "userdata" then
@@ -385,9 +565,9 @@ function isvector(v) return isvec(v) end
 function isangle(v) return isang(v) end
 
 function LerpVector(f, a, b) return vct(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, a.z + (b.z - a.z) * f) end
+local function lerpang(f, x, y) local d = (y - x) % 360 if d > 180 then d = d - 360 end return x + d * f end
 function LerpAngle(f, a, b)
-	local function la(x, y) local d = (y - x) % 360 if d > 180 then d = d - 360 end return x + d * f end
-	return act(la(a.p, b.p), la(a.y, b.y), la(a.r, b.r))
+	return act(lerpang(f, a.p, b.p), lerpang(f, a.y, b.y), lerpang(f, a.r, b.r))
 end
 function OrderVectors(a, b)
 	if a.x > b.x then a.x, b.x = b.x, a.x end
@@ -406,7 +586,7 @@ function istable(v) return rawtype(v) == "table" end
 function isfunction(v) return rawtype(v) == "function" end
 function isbool(v) return rawtype(v) == "boolean" end
 function ispanel(v) return false end
-function ismatrix(v) return type(v) == "VMatrix" end
+function ismatrix(v) return ismat(v) end
 local fast_getmetatable = rawgetmetatable
 function IsEntity(v)
 	if rawtype(v) ~= "userdata" then return false end
@@ -458,5 +638,20 @@ do
 		run(ev, ...)
 		local ok, a, b, c, d, e, f = xpcall(hook.Call, __lemni_errhandler, ev, gmod and gmod.GetGamemode and gmod.GetGamemode() or GAMEMODE, ...)
 		if ok then return a, b, c, d, e, f end
+	end
+end
+do
+	local tremove = table.remove
+	function table.remove(t, pos)
+		if pos == nil and rawtype(t) == "table" then
+			local len = #t
+			if len ~= 0 then
+				local old = t[len]
+				t[len] = nil
+				return old
+			end
+			return
+		end
+		return tremove(t, pos)
 	end
 end

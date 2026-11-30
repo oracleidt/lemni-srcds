@@ -1,4 +1,5 @@
 mod banner;
+mod crashlog;
 mod config;
 mod matsys;
 mod settings;
@@ -104,6 +105,8 @@ fn main() -> Result<()> {
     physics::vehicle::set_smooth(lemni.smooth_vehicles);
     watchdog::run_if_enabled(lemni.auto_restart);
     watchdog::child_setup();
+    crashlog::install();
+    let native_alias = gmod::native::preload_aliases();
     sampler::start();
     enable_vt();
     banner::set_color(lemni.console_colors);
@@ -128,6 +131,9 @@ fn main() -> Result<()> {
         .with_target(false)
         .with_ansi(banner::color())
         .init();
+    if let Err(e) = native_alias {
+        tracing::warn!("binary modules that look up lua_shared by path may fail: {e}");
+    }
     tracing::info!("Lemni SRCDS {} build {} (built {})", updater::VERSION, env!("LEMNI_GIT"), env!("LEMNI_BUILD_TIME"));
     if let Some(msg) = settings::apply_main_affinity(lemni) {
         tracing::info!("{msg}");
@@ -138,6 +144,9 @@ fn main() -> Result<()> {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut cfg = config::parse(&args);
+    if lemni.p2p {
+        cfg.p2p = true;
+    }
     content::resolve(&mut cfg)?;
     content::ensure_steam_libs(&cfg);
     let cvars = cvar::Registry::new();
@@ -152,6 +161,7 @@ fn main() -> Result<()> {
     luasend::register_cvars(&cvars);
     cvars.set("sv_lua_bundle", if lemni.fast_join { "1" } else { "0" });
     cvars.set("lemni_bot_wander", if lemni.bot_wander { "1" } else { "0" });
+    cvars.set("lemni_superadmin_host", if lemni.superadmin_host { "1" } else { "0" });
     cvars.set("sv_lua_send_fragments", if lemni.fast_join { "16" } else { "0" });
     cvars.set("sv_lua_obfuscate", &lemni.lua_obfuscate.to_string());
     if lemni.perf_report {

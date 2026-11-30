@@ -255,7 +255,13 @@ SBuf *lj_buf_puttab(SBuf *sb, GCtab *t, GCstr *sep, int32_t i, int32_t e)
       } else if (tvisint(o)) {
 	w = lj_strfmt_wint(lj_buf_more(sb, STRFMT_MAXBUF_INT+seplen), intV(o));
       } else if (tvisnum(o)) {
-	w = lj_buf_more(lj_strfmt_putfnum(sb, STRFMT_G14, numV(o)), seplen);
+	lua_Number n = numV(o);
+	int32_t k = 0;
+	if (n >= -2147483648.0 && n <= 2147483647.0 && o->u64 != U64x(80000000,00000000) &&
+	    (lua_Number)(k = (int32_t)n) == n)
+	  w = lj_strfmt_wint(lj_buf_more(sb, STRFMT_MAXBUF_INT+seplen), k);
+	else
+	  w = lj_buf_more(lj_strfmt_putfnum(sb, STRFMT_G14, n), seplen);
       } else {
 	goto badtype;
       }

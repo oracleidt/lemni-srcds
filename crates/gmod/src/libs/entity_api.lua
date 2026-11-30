@@ -184,9 +184,10 @@ end
 function EntityMeta:GetMaterial()
 	local s = STATE[self]
 	if s and s.material then return s.material end
-	local i = ix(self)
-	local id = i and E.get(i, "prop:m_OverrideMaterial") or 0
-	if id and id > 0 then return E.pooled(id) or "" end
+	local i = IDX[self]
+	if not i or i < 0 then return "" end
+	local id = num(self, "prop:m_OverrideMaterial", 0)
+	if id and id > 0 and valid(self) then return E.pooled(id) or "" end
 	return ""
 end
 local function push_submats(e, i)
@@ -215,6 +216,12 @@ function EntityMeta:SetColor4Part(r, g, b, a)
 	local i = ix(self)
 	if not i then return end
 	local v = band(floor(tonumber(r) or 255), 255) + band(floor(tonumber(g) or 255), 255) * 256 + band(floor(tonumber(b) or 255), 255) * 65536 + band(floor(tonumber(a) or 255), 255) * 16777216
+	local mv = E.MV
+	if mv and i < 8192 then
+		local sl = E.MSLOT["prop:m_clrRender"]
+		if sl == nil then sl = E.mslot("prop:m_clrRender") end
+		if sl and band(mv[i * 2 + (sl >= 32 and 1 or 0)], bit.lshift(1, sl % 32)) ~= 0 and E.MIR[i * 64 + sl] == (v >= 2147483648 and v - 4294967296 or v) then return end
+	end
 	E.setint(i, "color", v)
 end
 
@@ -315,9 +322,13 @@ local function conv(kind, v)
 	return v
 end
 
+local NW2KEYS = {}
 local function nw2push(i, kind, k, v)
 	if v == nil then E.setbool(i, "nw2:del:" .. k, false) return end
-	local key = "nw2:" .. NW2KIND[kind] .. ":" .. k
+	local kt = NW2KEYS[kind]
+	if not kt then kt = {} NW2KEYS[kind] = kt end
+	local key = kt[k]
+	if not key then key = "nw2:" .. NW2KIND[kind] .. ":" .. k kt[k] = key end
 	if kind == "Angle" then E.setvec(i, key, v.p, v.y, v.r)
 	elseif kind == "Vector" then E.setvec(i, key, v.x, v.y, v.z)
 	elseif kind == "Bool" then E.setbool(i, key, v)
@@ -327,6 +338,7 @@ local function nw2push(i, kind, k, v)
 	elseif kind == "String" then E.setstr(i, key, v) end
 end
 
+local function nw2hook(e, k, o, v) hook.Run("EntityNetworkedVarChanged", e, k, o, v) end
 local function nw2set(self, kind, k, v)
 	local i = ix(self)
 	if not i then return end
@@ -339,10 +351,10 @@ local function nw2set(self, kind, k, v)
 	local oldv = old and old.v
 	if old and old.kind == kind and oldv == v then return end
 	if hook and hook.Run then
-		local ok, err = pcall(hook.Run, "EntityNetworkedVarChanged", self, k, oldv, v)
+		local ok, err = pcall(nw2hook, self, k, oldv, v)
 		if not ok then ErrorNoHalt(tostring(err) .. "\n") end
 	end
-	if v == nil then t[k] = nil else t[k] = { kind = kind, v = v } end
+	if v == nil then t[k] = nil elseif old then old.kind, old.v = kind, v else t[k] = { kind = kind, v = v } end
 	nw2push(i, kind or (old and old.kind) or "Float", k, v)
 end
 
@@ -578,7 +590,7 @@ function EntityMeta:GetMomentaryRotButtonPos()
 	local moved = abs(d.p) + abs(d.y) + abs(d.r)
 	return math.Clamp(moved / abs(dist), 0, 1)
 end
-function EntityMeta:SetModelName(n) state(self).modelname = tostring(n or "") end
+function EntityMeta:SetModelName(n) state(self).modelname = tostring(n or "") E.MNGEN = (E.MNGEN or 0) + 1 end
 local raw_getmodel = EntityMeta.GetModel
 function EntityMeta:GetModel() local s = STATE[self] if s and s.modelname then return s.modelname end return raw_getmodel(self) end
 local raw_setmodel = EntityMeta.SetModel

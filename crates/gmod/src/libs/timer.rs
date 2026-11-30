@@ -24,8 +24,62 @@ extern "C" fn ffi_simple(delay: f64) -> f64 {
     order as f64
 }
 
+extern "C" fn ffi_create(id: *const u8, len: usize, delay: f64, reps: f64) -> f64 {
+    if id.is_null() {
+        return -1.0;
+    }
+    let Ok(name) = std::str::from_utf8(unsafe { std::slice::from_raw_parts(id, len) }) else { return -1.0 };
+    let g = FT.read();
+    let Some(s) = g.as_ref() else { return -1.0 };
+    let now = s.shared.lock().curtime;
+    let order = {
+        let mut o = s.order.lock();
+        *o += 1;
+        *o
+    };
+    let delay = delay.max(0.0);
+    let old = s.timers.lock().insert(Timer { id: Some(name.to_string()), delay, reps: reps.max(0.0) as u32, done: 0, next: now + delay, paused_left: None, func: None, order });
+    drop(old);
+    order as f64
+}
+
+extern "C" fn ffi_remove(id: *const u8, len: usize) -> f64 {
+    if id.is_null() {
+        return -1.0;
+    }
+    let Ok(name) = std::str::from_utf8(unsafe { std::slice::from_raw_parts(id, len) }) else { return -1.0 };
+    let g = FT.read();
+    let Some(s) = g.as_ref() else { return -1.0 };
+    let old = s.timers.lock().remove_id(name);
+    match old {
+        Some(t) => t.order as f64,
+        None => -1.0,
+    }
+}
+
 fn fn_table(lua: &Lua) -> Option<Table> {
     lua.named_registry_value::<Table>("lemni_timer_fn").ok()
+}
+
+fn ids_table(lua: &Lua) -> Option<Table> {
+    lua.named_registry_value::<Table>("lemni_timer_ids").ok()
+}
+
+fn ids_set(lua: &Lua, id: &str, order: Option<u64>) {
+    if let Some(t) = ids_table(lua) {
+        let _ = match order {
+            Some(o) => t.raw_set(id, o as f64),
+            None => t.raw_set(id, Value::Nil),
+        };
+    }
+}
+
+fn ids_clear_if(lua: &Lua, id: &str, order: u64) {
+    if let Some(t) = ids_table(lua) {
+        if t.raw_get::<Option<f64>>(id).ok().flatten() == Some(order as f64) {
+            let _ = t.raw_set(id, Value::Nil);
+        }
+    }
 }
 
 fn timer_fn(lua: &Lua, func: &Option<mlua::RegistryKey>, order: u64, fns: &mut Option<Option<Table>>) -> Option<Function> {
@@ -70,6 +124,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             let now = c.shared.lock().curtime;
             let order = c.next_timer_order();
             let key = lua.create_registry_value(func)?;
+            ids_set(lua, &id, Some(order));
             let old = c.timers.lock().insert(Timer {
                 id: Some(id),
                 delay: delay.max(0.0),
@@ -103,6 +158,9 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         let c = ctx(lua);
         let Some(id) = key_of(&id) else { return Ok(()) };
         let old = c.timers.lock().remove_id(&id);
+        if old.is_some() {
+            ids_set(lua, &id, None);
+        }
         if let Some(old) = old {
             drop_fn(lua, old.func, old.order, &mut None);
         }
@@ -294,10 +352,22 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     )?;
     let fns = lua.create_table()?;
     lua.set_named_registry_value("lemni_timer_fn", &fns)?;
+    let ids = lua.create_table()?;
+    lua.set_named_registry_value("lemni_timer_ids", &ids)?;
+    for tm in rt.timers.lock().iter() {
+        if let Some(id) = &tm.id {
+            ids.raw_set(id.as_str(), tm.order as f64)?;
+        }
+    }
+    let raw_create: Function = t.get("Create")?;
+    let raw_remove: Function = t.get("Remove")?;
+    let raw_exists: Function = t.get("Exists")?;
     *FT.write() = Some(FfiTimers { timers: rt.timers.clone(), order: rt.timer_order.clone(), shared: rt.shared.clone() });
     let raw: Function = t.get("Simple")?;
     lua.globals().set("timer", t)?;
-    crate::iload(lua, include_str!("timer.lua"), "=lemni_timer").call::<()>((fns, ffi_simple as extern "C" fn(f64) -> f64 as usize as f64, raw))?;
+    let a_create = ffi_create as extern "C" fn(*const u8, usize, f64, f64) -> f64 as usize as f64;
+    let a_remove = ffi_remove as extern "C" fn(*const u8, usize) -> f64 as usize as f64;
+    crate::iload(lua, include_str!("timer.lua"), "=lemni_timer").call::<()>((fns, ffi_simple as extern "C" fn(f64) -> f64 as usize as f64, raw, ids, a_create, a_remove, raw_create, raw_remove, raw_exists))?;
     Ok(())
 }
 
@@ -336,6 +406,9 @@ fn run_batch(lua: &Lua, c: &crate::Ctx, now: f64, due: Vec<(u64, Option<String>)
             }
             let Some(f) = timer_fn(lua, &t.func, order, &mut fns) else {
                 if let Some(old) = timers.remove_order(order) {
+                    if let Some(id) = &old.id {
+                        ids_clear_if(lua, id, order);
+                    }
                     drop_fn(lua, old.func, order, &mut fns);
                 }
                 continue;
@@ -344,6 +417,9 @@ fn run_batch(lua: &Lua, c: &crate::Ctx, now: f64, due: Vec<(u64, Option<String>)
             let finished = t.reps != 0 && t.done >= t.reps;
             if finished {
                 if let Some(old) = timers.remove_order(order) {
+                    if let Some(id) = &old.id {
+                        ids_clear_if(lua, id, order);
+                    }
                     drop_fn(lua, old.func, order, &mut fns);
                 }
             } else {

@@ -36,6 +36,7 @@ local function players_list() return player.GetAll() end
 local function screen_shake(pos, amp, freq, dur, radius, cmd, airshake)
 	cmd = cmd or 0
 	if amp > 16 then amp = 16 end
+	if amp <= 0 and cmd ~= 1 then return end
 	for _, p in ipairs(players_list()) do
 		if cmd == 0 and not airshake and not p:IsOnGround() then goto skip end
 		do

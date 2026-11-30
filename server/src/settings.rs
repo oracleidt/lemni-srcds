@@ -6,6 +6,7 @@ pub struct Settings {
     pub path: PathBuf,
     pub fast_join: bool,
     pub auto_restart: bool,
+    pub p2p: bool,
     pub auto_update: bool,
     pub update_check_minutes: u64,
     pub update_restart_when_empty: bool,
@@ -21,6 +22,7 @@ pub struct Settings {
     pub cpu_cores: Vec<usize>,
     pub smooth_vehicles: bool,
     pub bot_wander: bool,
+    pub superadmin_host: bool,
 }
 
 impl Default for Settings {
@@ -29,6 +31,7 @@ impl Default for Settings {
             path: PathBuf::from("lemni.ini"),
             fast_join: true,
             auto_restart: true,
+            p2p: false,
             auto_update: true,
             update_check_minutes: 30,
             update_restart_when_empty: true,
@@ -44,6 +47,7 @@ impl Default for Settings {
             cpu_cores: Vec::new(),
             smooth_vehicles: true,
             bot_wander: false,
+            superadmin_host: false,
         }
     }
 }
@@ -60,6 +64,10 @@ fast_join = true
 ; Anti-crash: restart the server automatically if it crashes or stops unexpectedly.
 ; Stopping it on purpose (quit, Ctrl+C, panel stop) is not restarted.
 auto_restart = true
+; Peer to peer hosting through Steam (same as the -p2p launch option): players join with
+; connect p2p:<server steam id>, printed at startup, without any port forwarding.
+; Needs Steam (not sv_lan 1). Normal IP connections keep working.
+p2p = false
 
 [updates]
 ; Download and install new Lemni SRCDS versions automatically.
@@ -89,6 +97,10 @@ smooth_vehicles = true
 ; Bots added with the bot command walk around on their own, turning at walls.
 ; Off = bots stand still like on a stock server.
 bot_wander = false
+; Superadmins count as the listen server host: IsListenServerHost() returns true for them
+; and the host only options (NPCs menu: Disable Thinking, Ignore Players, Keep Corpses...)
+; work for them. Off = stock dedicated server behaviour (nobody is the host).
+superadmin_host = false
 
 [performance]
 ; Print a frame time breakdown every 10 seconds (same as lemni_perf 1).
@@ -174,6 +186,7 @@ impl Settings {
         match (section, key) {
             ("general", "fast_join") => self.fast_join = b.unwrap_or(self.fast_join),
             ("general", "auto_restart") => self.auto_restart = b.unwrap_or(self.auto_restart),
+            ("general", "p2p") => self.p2p = b.unwrap_or(self.p2p),
             ("updates", "auto_update") => self.auto_update = b.unwrap_or(self.auto_update),
             ("updates", "check_minutes") => self.update_check_minutes = n.map(|v| v.max(0) as u64).unwrap_or(self.update_check_minutes),
             ("updates", "restart_when_empty") => self.update_restart_when_empty = b.unwrap_or(self.update_restart_when_empty),
@@ -188,6 +201,7 @@ impl Settings {
             ("performance", "lua_gc_pause") => self.lua_gc_pause = n.map(|v| if v == 150 { 200 } else { v.clamp(50, 1000) as i32 }).unwrap_or(self.lua_gc_pause),
             ("gameplay", "smooth_vehicles") => self.smooth_vehicles = b.unwrap_or(self.smooth_vehicles),
             ("gameplay", "bot_wander") => self.bot_wander = b.unwrap_or(self.bot_wander),
+            ("gameplay", "superadmin_host") => self.superadmin_host = b.unwrap_or(self.superadmin_host),
             ("security", "lua_obfuscate") => self.lua_obfuscate = n.map(|v| v.clamp(0, 2) as i32).unwrap_or(self.lua_obfuscate),
             _ => {}
         }
