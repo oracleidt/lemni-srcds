@@ -18,6 +18,7 @@ local function n3(t) return t[1] or 0, t[2] or 0, t[3] or 0 end
 
 local HIDDEN = {}
 I.HIDDEN = HIDDEN
+E.HIDDEN = HIDDEN
 local raw_list = E.list
 E.list = function()
 	local l = raw_list()
@@ -243,7 +244,11 @@ function EntityMeta:SetModelScale(s, dt)
 		apply_scale(self, i, s)
 	end
 end
-function EntityMeta:GetModelScale() return num(self, "modelscale", 1) end
+function EntityMeta:GetModelScale()
+	local i, hp = IDX[self], E.HOTP
+	if hp and i and i >= 0 and i < 8192 and hp[i * 32] ~= 0 and band(hp[i * 32 + 30], 128) ~= 0 then return E.HOTF[i * 8 + 7] end
+	return num(self, "modelscale", 1)
+end
 
 function EntityMeta:SetHitboxSet(set)
 	local i = ix(self)
@@ -352,6 +357,10 @@ local function nw2get(self, kind, k, def)
 	if kind == "Entity" and not IsValid(v) then return def or NULL end
 	if kind == "Int" or kind == "Float" then if type(v) ~= "number" then return def or DEFAULTS[kind]() end end
 	if kind == "Int" then return floor(v) end
+	if kind == "Vector" or kind == "Angle" or kind == "Var" then
+		if isvector(v) then return V(v.x, v.y, v.z) end
+		if isangle(v) then return A(v.p, v.y, v.r) end
+	end
 	return v
 end
 
@@ -820,10 +829,22 @@ local function m34_mul(a, b)
 	end
 	return o
 end
+local DEG2RAD = math.pi / 180
+local msin, mcos, matan2, msqrt = math.sin, math.cos, math.atan2, math.sqrt
 local function ent_m34(e)
 	local p, a = e:GetPos(), e:GetAngles()
-	local f, r, u = a:Forward(), a:Right(), a:Up()
-	return { f.x, -r.x, u.x, p.x, f.y, -r.y, u.y, p.y, f.z, -r.z, u.z, p.z }
+	local pr, yr, rr = a.p * DEG2RAD, a.y * DEG2RAD, a.r * DEG2RAD
+	local sp, cp, sy, cy, sr, cr = msin(pr), mcos(pr), msin(yr), mcos(yr), msin(rr), mcos(rr)
+	return { cp * cy, sr * sp * cy - cr * sy, cr * sp * cy + sr * sy, p.x, cp * sy, sr * sp * sy + cr * cy, cr * sp * sy - sr * cy, p.y, -sp, sr * cp, cr * cp, p.z }
+end
+local RAD2DEG = 180 / math.pi
+local function m34_angles(m)
+	local fx, fy, fz = m[1], m[5], m[9]
+	local xy = msqrt(fx * fx + fy * fy)
+	if xy > 0.001 then
+		return A(matan2(-fz, xy) * RAD2DEG, matan2(fy, fx) * RAD2DEG, matan2(m[10], m[11]) * RAD2DEG)
+	end
+	return A(matan2(-fz, xy) * RAD2DEG, matan2(-m[2], m[6]) * RAD2DEG, 0)
 end
 local function m34_to_vm(m)
 	return Matrix({ { m[1], m[2], m[3], m[4] }, { m[5], m[6], m[7], m[8] }, { m[9], m[10], m[11], m[12] }, { 0, 0, 0, 1 } })
@@ -843,10 +864,18 @@ local function pose_flat(e, seq, cycle, nomanip)
 	local m = emdl(e)
 	if not m then return nil end
 	local tick = engine.TickCount()
-	local key = (seq or -1) .. ":" .. (cycle or -1) .. (nomanip and "n" or "")
 	local c = POSECACHE[e]
-	if c and c.tick == tick and c[key] then return c[key] end
 	if not c or c.tick ~= tick then c = { tick = tick } POSECACHE[e] = c end
+	local key
+	if seq == nil and cycle == nil and not nomanip then
+		local d = c.default
+		if d then return d end
+		key = "default"
+	else
+		key = (seq or -1) .. ":" .. (cycle or -1) .. (nomanip and "n" or "")
+		local v = c[key]
+		if v then return v end
+	end
 	local poses = {}
 	if not seq then for k, p in ipairs(m.pose) do poses[p.name] = e:GetPoseParameter(k - 1) end end
 	local flat = __lemni_bone_pose(e:GetModel() or "", seq or e:GetSequence(), cycle or e:GetCycle(), poses, (not nomanip) and manip_table(e) or nil)
@@ -902,6 +931,26 @@ local function bone_world(e, b)
 	return m34_mul(ent_m34(e), bp)
 end
 I.bone_world = bone_world
+local function wcache(e, kind, id)
+	local tick = engine.TickCount()
+	local c = POSECACHE[e]
+	if not c or c.tick ~= tick then c = { tick = tick } POSECACHE[e] = c end
+	local t = c[kind]
+	if not t then t = {} c[kind] = t end
+	local px, py, pz, ap, ay, ar
+	local i, hp, pf, af = IDX[e], E.HOTP, E.POSF, E.ANGF
+	if i and hp and pf and af and i > 0 and i < 8192 and hp[i * 32] ~= 0 and band(hp[i * 32 + 31], 7) == 5 then
+		local o = i * 3
+		px, py, pz, ap, ay, ar = pf[o], pf[o + 1], pf[o + 2], af[o], af[o + 1], af[o + 2]
+	else
+		local p, a = e:GetPos(), e:GetAngles()
+		px, py, pz, ap, ay, ar = p.x, p.y, p.z, a.p, a.y, a.r
+	end
+	local s = e:GetModelScale()
+	local v = t[id]
+	if v and v[1] == px and v[2] == py and v[3] == pz and v[4] == ap and v[5] == ay and v[6] == ar and v[7] == s then return v, t end
+	return nil, t, { px, py, pz, ap, ay, ar, s }
+end
 local BONEOVR = setmetatable({}, { __mode = "k" })
 function EntityMeta:GetBoneMatrix(b)
 	b = floor(tonumber(b) or -1)
@@ -1109,10 +1158,21 @@ function EntityMeta:GetBonePosition(b)
 	b = floor(tonumber(b) or -1)
 	local o = BONEOVR[self] and BONEOVR[self][b]
 	if o then return o:GetTranslation(), o:GetAngles() end
+	local v, t, k = wcache(self, "bw", b)
+	if v then
+		if v[8] == false then return self:GetPos(), self:GetAngles() end
+		return V(v[8], v[9], v[10]), A(v[11], v[12], v[13])
+	end
 	local w = bone_world(self, b)
-	if not w then return self:GetPos(), self:GetAngles() end
-	local vm = m34_to_vm(w)
-	return V(w[4], w[8], w[12]), vm:GetAngles()
+	if not w then
+		k[8] = false
+		t[b] = k
+		return self:GetPos(), self:GetAngles()
+	end
+	local an = m34_angles(w)
+	k[8], k[9], k[10], k[11], k[12], k[13] = w[4], w[8], w[12], an.p, an.y, an.r
+	t[b] = k
+	return V(w[4], w[8], w[12]), an
 end
 function EntityMeta:BoneLength(b)
 	local bn, m = mbone(self, b)
@@ -1126,10 +1186,20 @@ function EntityMeta:GetAttachment(id)
 	local m = emdl(self)
 	local a = m and m.attachments[floor(tonumber(id) or 0)]
 	if not a then return nil end
+	local aid = floor(tonumber(id) or 0)
+	local v, t, k = wcache(self, "aw", aid)
+	if v then return { Pos = V(v[8], v[9], v[10]), Ang = A(v[11], v[12], v[13]), Bone = a.bone } end
 	local base = bone_world(self, a.bone) or ent_m34(self)
-	local am = a.m or { 1, 0, 0, a.pos[1], 0, 1, 0, a.pos[2], 0, 0, 1, a.pos[3] }
+	local am = a.m
+	if not am then
+		am = { 1, 0, 0, a.pos[1], 0, 1, 0, a.pos[2], 0, 0, 1, a.pos[3] }
+		a.m = am
+	end
 	local w = m34_mul(base, am)
-	return { Pos = V(w[4], w[8], w[12]), Ang = m34_to_vm(w):GetAngles(), Bone = a.bone }
+	local an = m34_angles(w)
+	k[8], k[9], k[10], k[11], k[12], k[13] = w[4], w[8], w[12], an.p, an.y, an.r
+	t[aid] = k
+	return { Pos = V(w[4], w[8], w[12]), Ang = an, Bone = a.bone }
 end
 function EntityMeta:SetBoneController(i, v)
 	local x = ix(self)
@@ -1200,7 +1270,7 @@ end
 function EntityMeta:GetSequenceInfo(i)
 	local s = seqinfo(self, i)
 	if not s then return nil end
-	return { label = s.name, activityname = s.act, activity = s.actid or self:GetSequenceActivity(i), actweight = s.weight, flags = s.flags, numevents = 0, numblends = s.blends or 1, bbmin = V(n3(s.bbmin or {})), bbmax = V(n3(s.bbmax or {})), fadeintime = s.fadein or 0.2, fadeouttime = s.fadeout or 0.2, localentrynode = s.entry or 0, localexitnode = s.exit or 0, nodeflags = s.nodeflags or 0, lastframe = (s.frames or 1) - 1, nextseq = -1, pose = 0, cycleposeindex = -1, anims = { floor(tonumber(i) or num(self, "prop:m_nSequence", 0)) }, groupsize = { 1, 1 }, paramindex = { -1, -1 }, paramstart = { 0, 0 }, paramend = { 0, 0 }, paramparent = 0 }
+	return { label = s.name, activityname = s.act, activity = s.actid or self:GetSequenceActivity(i), actweight = s.weight, flags = s.flags, numevents = 0, numblends = s.blends or 1, bbmin = V(n3(s.bbmin or {})), bbmax = V(n3(s.bbmax or {})), fadeintime = s.fadein or 0.2, fadeouttime = s.fadeout or 0.2, localentrynode = s.entry or 0, localexitnode = s.exit or 0, nodeflags = s.nodeflags or 0, lastframe = (s.frames or 1) - 1, nextseq = -1, pose = 0, cycleposeindex = -1, anims = s.anims and #s.anims > 0 and { unpack(s.anims) } or { floor(tonumber(i) or num(self, "prop:m_nSequence", 0)) }, groupsize = { 1, 1 }, paramindex = { -1, -1 }, paramstart = { 0, 0 }, paramend = { 0, 0 }, paramparent = 0 }
 end
 function EntityMeta:FindTransitionSequence(cur, goal)
 	local m = emdl(self)
@@ -1707,11 +1777,20 @@ local function motion_think(dt)
 	for e, m in pairs(MOTION) do
 		if not IsValid(e) then
 			MOTION[e] = nil
-		elseif m.on and #m.objs > 0 then
+		elseif m.on then
 			local t = TABLES[e]
 			local f = t and rawget(t, "PhysicsSimulate")
+			local objs = m.objs
+			if #objs == 0 then
+				local own = e:GetPhysicsObject()
+				if IsValid(own) then
+					local c = m.ownt
+					if not c or c[1] ~= own then c = { own } m.ownt = c end
+					objs = c
+				end
+			end
 			if type(f) == "function" then
-				for _, p in ipairs(m.objs) do
+				for _, p in ipairs(objs) do
 					if IsValid(p) and p:IsMotionEnabled() then
 						local ok, a, l, mode = pcall(f, e, p, dt)
 						if not ok then
@@ -1721,10 +1800,6 @@ local function motion_think(dt)
 							if mode == (SIM_LOCAL_ACCELERATION or 1) or mode == (SIM_LOCAL_FORCE or 2) then
 								local pa = p:GetAngles()
 								lin = pa:Forward() * lin.x - pa:Right() * lin.y + pa:Up() * lin.z
-							else
-								local pa = p:GetAngles()
-								local f2, r2, u2 = pa:Forward(), pa:Right(), pa:Up()
-								ang = V(ang:Dot(f2), -ang:Dot(r2), ang:Dot(u2))
 							end
 							if mode == (SIM_LOCAL_FORCE or 2) or mode == (SIM_GLOBAL_FORCE or 4) then
 								local mass = p:GetMass()

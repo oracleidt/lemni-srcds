@@ -43,6 +43,25 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     e.set("ents_gen_ptr", lua.create_function(|lua, ()| Ok(ctx(lua).engine.lock().ents_gen_ptr() as f64))?)?;
     e.set("hot_ptr", lua.create_function(|lua, ()| Ok(ctx(lua).engine.lock().hot_table() as f64))?)?;
     e.set("pos_ptr", lua.create_function(|lua, ()| Ok(ctx(lua).engine.lock().pos_table() as f64))?)?;
+    e.set(
+        "dynvel",
+        lua.create_function(|lua, i: i64| {
+            let v = if i > 0 { ctx(lua).engine.lock().dyn_velocity(i as usize) } else { None };
+            Ok(match v {
+                Some(v) => (Some(v[0] as f64), Some(v[1] as f64), Some(v[2] as f64)),
+                None => (None, None, None),
+            })
+        })?,
+    )?;
+    e.set("physvalid", lua.create_function(|lua, i: i64| Ok(i >= 0 && ctx(lua).engine.lock().phys_valid(i as usize)))?)?;
+    e.set(
+        "physvel",
+        lua.create_function(|lua, (i, b): (i64, Option<i64>)| {
+            let v = if i >= 0 { ctx(lua).engine.lock().phys_vel(i as usize, b.unwrap_or(0).max(0) as usize) } else { [0.0; 3] };
+            Ok((v[0] as f64, v[1] as f64, v[2] as f64))
+        })?,
+    )?;
+    e.set("ang_ptr", lua.create_function(|lua, ()| Ok(ctx(lua).engine.lock().ang_table() as f64))?)?;
     e.set("hotf_ptr", lua.create_function(|lua, ()| Ok(ctx(lua).engine.lock().hotf_table() as f64))?)?;
     e.set(
         "list",
@@ -304,7 +323,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         lua.create_function(|lua, (v, mask, filter, flags): (Table, i32, Option<Table>, Option<i32>)| {
             let c = ctx(lua);
             let n = |i: usize| -> f32 { v.raw_get::<f64>(i).unwrap_or(0.0) as f32 };
-            let q = crate::engine::TraceQuery {
+            let q = crate::engine::TraceQuery { collision_group: 0,
                 start: [n(1), n(2), n(3)],
                 end: [n(4), n(5), n(6)],
                 mins: [n(7), n(8), n(9)],
@@ -338,13 +357,15 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             Ok(t)
         })?,
     )?;
+    e.set("ffifn", crate::ffiapi::table(lua)?)?;
+    e.set("pointcontents", lua.create_function(|lua, (x, y, z): (f32, f32, f32)| Ok(ctx(lua).engine.lock().point_contents([x, y, z])))?)?;
     e.set("tracebuf_ptr", lua.create_function(|_, ()| Ok(TRACE_BUF.as_ptr() as usize as f64))?)?;
     e.set(
         "trace_n",
         lua.create_function(|lua, a: (f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, i32, Value, Option<i32>)| {
             let c = ctx(lua);
             let flags = a.14.unwrap_or(0);
-            let q = crate::engine::TraceQuery {
+            let q = crate::engine::TraceQuery { collision_group: (flags >> 8) & 0xff,
                 start: [a.0, a.1, a.2],
                 end: [a.3, a.4, a.5],
                 mins: [a.6, a.7, a.8],
@@ -371,7 +392,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             use std::sync::atomic::Ordering::Relaxed;
             let c = ctx(lua);
             let n = |i: usize| -> f32 { f64::from_bits(TRACE_BUF[i].load(Relaxed)) as f32 };
-            let q = crate::engine::TraceQuery {
+            let q = crate::engine::TraceQuery { collision_group: 0,
                 start: [n(0), n(1), n(2)],
                 end: [n(3), n(4), n(5)],
                 mins: [n(6), n(7), n(8)],

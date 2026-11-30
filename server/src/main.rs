@@ -151,6 +151,7 @@ fn main() -> Result<()> {
     cvars.set("hostport", &cfg.port.to_string());
     luasend::register_cvars(&cvars);
     cvars.set("sv_lua_bundle", if lemni.fast_join { "1" } else { "0" });
+    cvars.set("lemni_bot_wander", if lemni.bot_wander { "1" } else { "0" });
     cvars.set("sv_lua_send_fragments", if lemni.fast_join { "16" } else { "0" });
     cvars.set("sv_lua_obfuscate", &lemni.lua_obfuscate.to_string());
     if lemni.perf_report {

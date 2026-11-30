@@ -953,33 +953,6 @@ end
 function PlayerMeta:GetObserverMode() local i = IDX[self] return i and E.get(i, "obsmode") or 0 end
 function PlayerMeta:GetObserverTarget() local i = IDX[self] if not i then return NULL end local t = E.get(i, "obstarget") if t == 0 then return game.GetWorld() end return (t and t > 0) and wrap(t) or NULL end
 function PlayerMeta:IsObserver() return self:GetObserverMode() ~= 0 end
-local OBS_BTN = setmetatable({}, { __mode = "k" })
-local function observer_buttons(t)
-	local hp = E.HOTP
-	for _, i in ipairs(E.players()) do
-		local p = wrap(i)
-		local btn, mode
-		local m = hp and i < 8192 and hp[i * 32] or 0
-		if m ~= 0 then
-			btn = hp[i * 32 + 28]
-			mode = band(m, 16384) ~= 0 and hp[i * 32 + 14] or 0
-		else
-			btn = E.get(i, "buttons") or 0
-			mode = E.get(i, "obsmode") or 0
-		end
-		local prev = OBS_BTN[p] or btn
-		OBS_BTN[p] = btn
-		if mode == 4 or mode == 5 then
-			local pressed = band(btn, bnot(prev))
-			local changed = OBS[p] and (t - OBS[p]) < 0.1
-			if not changed then
-				if band(pressed, IN_ATTACK) ~= 0 then E.setint(i, "obscycle", 1)
-				elseif band(pressed, IN_ATTACK2) ~= 0 then E.setint(i, "obscycle", -1) end
-			end
-		end
-	end
-end
-
 local base_tdi = EntityMeta.TakeDamageInfo
 function EntityMeta:TakeDamageInfo(dmg)
 	local s = STATE[self]
@@ -1005,7 +978,6 @@ function __lemni_mapents_tick(t, dt)
 		__lemni_ihook_add("PlayerSpawn", function(ply) timer.Simple(0, function() if isvalid(ply) then __lemni_equip_on_spawn(ply) end end) end)
 	end
 	M.ambient_new_players(t)
-	observer_buttons(t)
 	if t >= SS_NEXT then
 		SS_NEXT = t + 0.5
 		local ok, err = pcall(M.ss_update, t)

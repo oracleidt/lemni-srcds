@@ -148,7 +148,7 @@ pub fn nav_command(g: &mut Game, cmd: &str, args: &[f32]) -> Option<String> {
             if args.len() < 3 {
                 return None;
             }
-            let q = TraceQuery {
+            let q = TraceQuery { collision_group: 0,
                 start: [args[0], args[1], args[2] + 1.0],
                 end: [args[0], args[1], args[2] - 32768.0],
                 mask: MASK_NPCSOLID_BRUSHONLY,

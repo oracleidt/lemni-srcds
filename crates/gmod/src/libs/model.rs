@@ -23,8 +23,13 @@ fn load(lua: &Lua, path: &str) -> Option<mdl::Model> {
         }
         if let Some(d) = vfs.read(&ip, vfs::PathId::Game) {
             if let Some(im) = mdl::parse(&d) {
-                for s in im.sequences.into_iter() {
+                let off = m.anims.len() as i32;
+                m.anims.extend(im.anims.into_iter());
+                for mut s in im.sequences.into_iter() {
                     if names.insert(s.label.to_ascii_lowercase()) {
+                        for a in s.anims.iter_mut() {
+                            *a += off;
+                        }
                         m.sequences.push(s);
                     }
                 }
@@ -77,6 +82,16 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 bones.raw_set(i + 1, bt)?;
             }
             t.set("bones", bones)?;
+            let anims = lua.create_table_with_capacity(m.anims.len(), 0)?;
+            for (i, a) in m.anims.iter().enumerate() {
+                let at = lua.create_table()?;
+                at.set("name", a.name.as_str())?;
+                at.set("fps", a.fps)?;
+                at.set("animflags", a.flags)?;
+                at.set("frames", a.frames)?;
+                anims.raw_set(i + 1, at)?;
+            }
+            t.set("anims", anims)?;
             let seqs = lua.create_table_with_capacity(m.sequences.len(), 0)?;
             for (i, s) in m.sequences.iter().enumerate() {
                 let st = lua.create_table()?;
@@ -103,6 +118,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                     st.set("keyvalues", s.keyvalues.as_str())?;
                 }
                 st.set("animflags", s.anim_flags)?;
+                st.set("anims", lua.create_sequence_from(s.anims.iter().copied())?)?;
                 let mv = lua.create_table_with_capacity(s.movements.len(), 0)?;
                 for (k, m) in s.movements.iter().enumerate() {
                     let mt = lua.create_table()?;

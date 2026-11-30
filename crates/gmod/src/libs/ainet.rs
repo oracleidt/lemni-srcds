@@ -43,7 +43,7 @@ impl AiWorld for EngWorld {
         }
         filter.extend(ignore.iter().filter(|&&i| i > 0).map(|&i| i as u32));
         filter.extend(self.extra_ignore.iter().filter(|&&i| i > 0).map(|&i| i as u32));
-        let q = TraceQuery { start: s, end: e, mins, maxs, mask, filter, ignore_world: false, world_only: mask & (CONTENTS_MONSTER | CONTENTS_MOVEABLE | CONTENTS_SOLID) == 0 };
+        let q = TraceQuery { collision_group: 0, start: s, end: e, mins, maxs, mask, filter, ignore_world: false, world_only: mask & (CONTENTS_MONSTER | CONTENTS_MOVEABLE | CONTENTS_SOLID) == 0 };
         let h = self.e.lock().trace(&q);
         let hit = h.fraction < 1.0 || h.startsolid;
         Trace { fraction: h.fraction, endpos: h.endpos, normal: h.normal, startsolid: h.startsolid, allsolid: h.allsolid, ent: if hit { h.entity.max(0) } else { -1 } }

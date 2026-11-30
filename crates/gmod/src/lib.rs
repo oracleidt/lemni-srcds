@@ -1,4 +1,6 @@
 pub mod engine;
+mod ffiapi;
+pub use ffiapi::{set_direct_engine, set_point_contents, DirectEngine, PointContentsFn};
 mod fswatch;
 pub use libs::game::{CleanupRequest, EventValue, ExtState, PhysEnv, PhysPerformance, PhysSim};
 pub mod kv;
@@ -44,6 +46,8 @@ pub struct Shared {
     pub watch: fswatch::Watcher,
     pub watch_n: usize,
     pub unwatched: Vec<String>,
+    pub disk_of: HashMap<String, std::path::PathBuf>,
+    pub by_disk: HashMap<String, String>,
 }
 
 impl Shared {
@@ -69,15 +73,125 @@ pub struct Timer {
     pub done: u32,
     pub next: f64,
     pub paused_left: Option<f64>,
-    pub func: RegistryKey,
+    pub func: Option<RegistryKey>,
     pub order: u64,
+}
+
+#[derive(Default)]
+pub struct TimerStore {
+    map: std::collections::BTreeMap<u64, Timer>,
+    ids: HashMap<String, u64>,
+    heap: std::collections::BinaryHeap<std::cmp::Reverse<(u64, u64)>>,
+}
+
+fn time_key(t: f64) -> u64 {
+    let b = t.to_bits();
+    if b >> 63 == 0 {
+        b | (1 << 63)
+    } else {
+        !b
+    }
+}
+
+impl TimerStore {
+    fn compact(&mut self) {
+        if self.heap.len() > 1024 && self.heap.len() > self.map.len() * 4 {
+            let heap = self.map.values().filter(|t| t.paused_left.is_none()).map(|t| std::cmp::Reverse((time_key(t.next), t.order))).collect();
+            self.heap = heap;
+        }
+    }
+
+    pub fn insert(&mut self, t: Timer) -> Option<Timer> {
+        self.compact();
+        let old = t.id.as_ref().and_then(|id| self.ids.get(id).copied()).and_then(|o| self.map.remove(&o));
+        if let Some(id) = &t.id {
+            self.ids.insert(id.clone(), t.order);
+        }
+        if t.paused_left.is_none() {
+            self.heap.push(std::cmp::Reverse((time_key(t.next), t.order)));
+        }
+        self.map.insert(t.order, t);
+        old
+    }
+
+    pub fn remove_id(&mut self, id: &str) -> Option<Timer> {
+        let o = self.ids.remove(id)?;
+        self.map.remove(&o)
+    }
+
+    pub fn remove_order(&mut self, order: u64) -> Option<Timer> {
+        let t = self.map.remove(&order)?;
+        if let Some(id) = &t.id {
+            if self.ids.get(id) == Some(&order) {
+                self.ids.remove(id);
+            }
+        }
+        Some(t)
+    }
+
+    pub fn get_id(&self, id: &str) -> Option<&Timer> {
+        self.ids.get(id).and_then(|o| self.map.get(o))
+    }
+
+    pub fn get_id_mut(&mut self, id: &str) -> Option<&mut Timer> {
+        let o = *self.ids.get(id)?;
+        self.map.get_mut(&o)
+    }
+
+    pub fn get_order_mut(&mut self, order: u64) -> Option<&mut Timer> {
+        self.map.get_mut(&order)
+    }
+
+    pub fn schedule(&mut self, order: u64) {
+        self.compact();
+        if let Some(t) = self.map.get(&order) {
+            if t.paused_left.is_none() {
+                self.heap.push(std::cmp::Reverse((time_key(t.next), t.order)));
+            }
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Timer> {
+        self.map.values()
+    }
+
+    pub fn max_order(&self) -> Option<u64> {
+        self.map.keys().next_back().copied()
+    }
+
+    pub fn take_due(&mut self, now: f64, floor: Option<u64>, simple: bool) -> Vec<(u64, Option<String>)> {
+        let lim = time_key(now);
+        let mut out: Vec<(u64, Option<String>)> = Vec::new();
+        let mut keep: Vec<(u64, u64)> = Vec::new();
+        while let Some(std::cmp::Reverse((k, o))) = self.heap.peek().copied() {
+            if k > lim {
+                break;
+            }
+            self.heap.pop();
+            let Some(t) = self.map.get(&o) else { continue };
+            if t.paused_left.is_some() || time_key(t.next) != k {
+                continue;
+            }
+            if floor.is_some_and(|f| o <= f) || t.id.is_none() != simple {
+                keep.push((k, o));
+                continue;
+            }
+            out.push((o, t.id.clone()));
+        }
+        for (k, o) in keep {
+            self.heap.push(std::cmp::Reverse((k, o)));
+        }
+        out.sort_by_key(|d| d.0);
+        out.dedup_by_key(|d| d.0);
+        out
+    }
 }
 
 #[derive(Clone)]
 pub struct Ctx {
     pub engine: Arc<Mutex<Box<dyn engine::Engine>>>,
     pub shared: Arc<Mutex<Shared>>,
-    pub timers: Arc<Mutex<Vec<Timer>>>,
+    pub timers: Arc<Mutex<TimerStore>>,
     pub timer_order: Arc<Mutex<u64>>,
 }
 
@@ -206,7 +320,12 @@ impl Ctx {
         {
             let mut sh = self.shared.lock();
             if !sh.included.contains_key(&full) {
-                let mt = sh.vfs.disk_path(&full, PathId::Game).and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok());
+                let dp = sh.vfs.disk_path(&full, PathId::Game).map(|d| if d.is_relative() { std::env::current_dir().map(|c| c.join(&d)).unwrap_or(d) } else { d });
+                let mt = dp.as_ref().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok());
+                if let Some(d) = dp {
+                    sh.by_disk.insert(fswatch::norm(&d), full.clone());
+                    sh.disk_of.insert(full.clone(), d);
+                }
                 sh.included.insert(full.clone(), mt);
                 let rooted = |p: &str| p.starts_with("lua/autorun/") || p.starts_with("lua/entities/") || p.starts_with("lua/weapons/") || (p.starts_with("gamemodes/") && (p.contains("/gamemode/") || p.contains("/entities/")));
                 if rooted(&full) || sh.include_stack.iter().any(|p| rooted(p) || sh.refresh_handled.contains(p)) {
@@ -296,6 +415,10 @@ impl Ctx {
     }
 }
 
+unsafe extern "C" {
+    static mut lj_itern_nyi: i32;
+}
+
 pub static CLOCK: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
 pub fn set_curtime(v: f64) {
@@ -314,7 +437,7 @@ pub struct Runtime {
     pub engine: Arc<Mutex<Box<dyn engine::Engine>>>,
     pub lua: Lua,
     pub shared: Arc<Mutex<Shared>>,
-    pub timers: Arc<Mutex<Vec<Timer>>>,
+    pub timers: Arc<Mutex<TimerStore>>,
     timer_order: Arc<Mutex<u64>>,
 }
 
@@ -357,11 +480,14 @@ impl Runtime {
             watch: Default::default(),
             watch_n: usize::MAX,
             unwatched: Vec::new(),
+            disk_of: HashMap::new(),
+            by_disk: HashMap::new(),
             lua_paths: vec!["lua/".into(), "gamemodes/".into()],
             ext: ExtState::default(),
         }));
         let engine: Arc<Mutex<Box<dyn engine::Engine>>> = Arc::new(Mutex::new(Box::new(engine::NullEngine)));
-        let rt = Self { net: Arc::new(Mutex::new(libs::net::NetState::default())), engine: engine.clone(), lua, shared, timers: Arc::new(Mutex::new(Vec::new())), timer_order: Arc::new(Mutex::new(0)) };
+        let rt = Self { net: Arc::new(Mutex::new(libs::net::NetState::default())), engine: engine.clone(), lua, shared, timers: Arc::new(Mutex::new(TimerStore::default())), timer_order: Arc::new(Mutex::new(0)) };
+        ffiapi::bind(&engine);
         rt.lua.set_app_data(Ctx { engine, shared: rt.shared.clone(), timers: rt.timers.clone(), timer_order: rt.timer_order.clone() });
         native::prepare(&rt.lua);
         rt.install()?;
@@ -410,13 +536,16 @@ impl Runtime {
             crate::iload(&lua, include_str!("libs/methcheck.lua"), "=lemni_methcheck").exec()?;
             crate::iload(&lua, include_str!("libs/methcheck_ent.lua"), "=lemni_methcheck_ent").exec()?;
         }
+        if crate::env_flag("LEMNI_JIT_NOITERN") {
+            unsafe { lj_itern_nyi = 1 };
+        }
         let extra: String = std::env::var("LEMNI_JITOPT").unwrap_or_default().split_whitespace().map(|o| format!(", \"{o}\"")).collect();
-        crate::iload(&lua, &format!("local o = package.loaded[\"jit.opt\"] or (jit and jit.opt) if o and o.start then o.start(\"maxmcode=16384\", \"maxtrace=4000\", \"maxrecord=8000\", \"maxirconst=2000\", \"sizemcode=256\", \"maxside=500\", \"maxsnap=1000\", \"loopunroll=15\"{extra}) end"), "=lemni_jitopt").exec()?;
+        crate::iload(&lua, &format!("local o = package.loaded[\"jit.opt\"] or (jit and jit.opt) __lemni_jitflush = jit and jit.flush __lemni_jitoff = jit and jit.off __lemni_dgetinfo = debug.getinfo __lemni_dgetup = debug.getupvalue if o and o.start then o.start(\"maxmcode=16384\", \"maxtrace=4000\", \"maxrecord=4000\", \"maxirconst=500\", \"sizemcode=64\", \"maxside=100\", \"maxsnap=500\", \"loopunroll=15\"{extra}) end"), "=lemni_jitopt").exec()?;
         if crate::env_flag("LEMNI_DEVPROF") {
-            crate::iload(&lua, "__lemni_dbg_setupvalue = debug.setupvalue __lemni_dbg_jitattach = jit.attach __lemni_dbg_jitutil = jit.util", "=lemni_devprof").exec()?;
+            crate::iload(&lua, "__lemni_dbg_setupvalue = debug.setupvalue __lemni_dbg_jitattach = jit.attach __lemni_dbg_jitutil = jit.util LEMNI_DEVPROF = { jitattach = jit.attach, jitutil = jit.util }", "=lemni_devprof").exec()?;
         }
         crate::iload(&lua, include_str!("libs/apiparity.lua"), "=lemni_apiparity").exec()?;
-        crate::iload(&lua, "package.loaded.ffi = nil; ffi = nil; package.preload.ffi = nil; if __lemni_cvar_bind then __lemni_cvar_bind(__lemni_u32ptr) end __lemni_cvar_bind = nil; __lemni_u32ptr = nil; __lemni_f32ptr = nil; __lemni_i32ptr = nil; __lemni_f64ptr = nil; __lemni_f64buf = nil", "=lemni_ffi").exec()?;
+        crate::iload(&lua, "package.loaded.ffi = nil; ffi = nil; package.preload.ffi = nil; if __lemni_cvar_bind then __lemni_cvar_bind(__lemni_u32ptr) end __lemni_cvar_bind = nil; if __lemni_net_ffibind then __lemni_net_ffibind(__lemni_cfunc) end __lemni_net_ffibind = nil; if __lemni_timer_ffibind then __lemni_timer_ffibind(__lemni_cfunc) end __lemni_timer_ffibind = nil; __lemni_u32ptr = nil; __lemni_f32ptr = nil; __lemni_i32ptr = nil; __lemni_f64ptr = nil; __lemni_f64buf = nil; __lemni_cfunc = nil; __lemni_cfbuf = nil; __lemni_entbuf = nil; __lemni_entbufs = nil", "=lemni_ffi").exec()?;
         Ok(())
     }
 
@@ -549,12 +678,16 @@ impl Runtime {
     }
 
     pub fn think(&self, curtime: f64, frametime: f64) {
-        {
+        let flush = {
             let mut sh = self.shared.lock();
             sh.curtime = curtime;
             sh.frametime = frametime;
             sh.tick_count += 1;
             set_clock(curtime, frametime, sh.tick_count);
+            sh.tick_count == 1000
+        };
+        if flush {
+            let _ = crate::iload(&self.lua, include_str!("libs/jitflush.lua"), "=lemni_jitflush").exec();
         }
         libs::http::pump(self);
     }
@@ -567,33 +700,45 @@ impl Runtime {
         let vfs = self.shared.lock().vfs.clone();
         let n = self.shared.lock().included.len();
         if n != self.shared.lock().watch_n {
-            let paths: Vec<String> = self.shared.lock().included.iter().filter(|(_, v)| v.is_some()).map(|(k, _)| k.clone()).collect();
-            let mut unwatched = Vec::new();
             let mut sh = self.shared.lock();
-            for p in paths {
+            let paths: Vec<(String, Option<std::path::PathBuf>)> = sh.included.iter().filter(|(_, v)| v.is_some()).map(|(k, _)| (k.clone(), sh.disk_of.get(k).cloned())).collect();
+            let mut roots: HashMap<std::path::PathBuf, Vec<String>> = HashMap::new();
+            let mut unwatched = Vec::new();
+            for (p, d) in paths {
                 let depth = p.split('/').filter(|c| !c.is_empty()).count();
-                let root = vfs.disk_path(&p, PathId::Game).and_then(|d| d.ancestors().nth(depth).map(|r| r.to_path_buf()));
-                match root {
-                    Some(r) if sh.watch.watch(&r) => {}
-                    _ => unwatched.push(p),
+                let d = d.or_else(|| vfs.disk_path(&p, PathId::Game));
+                match d.and_then(|d| d.ancestors().nth(depth).map(|r| r.to_path_buf())) {
+                    Some(r) => roots.entry(r).or_default().push(p),
+                    None => unwatched.push(p),
+                }
+            }
+            for (r, files) in roots {
+                if !sh.watch.watch(&r) {
+                    unwatched.extend(files);
                 }
             }
             sh.unwatched = unwatched;
             sh.watch_n = n;
-            sh.watch.mark();
         }
         let (dirty, unwatched) = {
             let sh = self.shared.lock();
-            (sh.watch.take(), if sh.unwatched.is_empty() { Vec::new() } else { sh.unwatched.clone() })
+            (sh.watch.take_changes(), if sh.unwatched.is_empty() { Vec::new() } else { sh.unwatched.clone() })
         };
-        if !dirty && unwatched.is_empty() {
+        if dirty.is_none() && unwatched.is_empty() {
             return Vec::new();
         }
-        let snapshot: Vec<(String, Option<std::time::SystemTime>)> = if dirty {
-            self.shared.lock().included.iter().map(|(k, v)| (k.clone(), *v)).collect()
-        } else {
+        let snapshot: Vec<(String, Option<std::time::SystemTime>)> = {
             let sh = self.shared.lock();
-            unwatched.into_iter().filter_map(|k| sh.included.get(&k).map(|v| (k, *v))).collect()
+            let full = matches!(dirty, Some(None));
+            let mut v: Vec<(String, Option<std::time::SystemTime>)> = match &dirty {
+                Some(None) => sh.included.iter().map(|(k, v)| (k.clone(), *v)).collect(),
+                Some(Some(list)) => list.iter().filter_map(|d| sh.by_disk.get(d)).filter_map(|k| sh.included.get(k).map(|v| (k.clone(), *v))).collect(),
+                None => Vec::new(),
+            };
+            if !full {
+                v.extend(unwatched.into_iter().filter_map(|k| sh.included.get(&k).map(|v| (k, *v))));
+            }
+            v
         };
         let mut changed = Vec::new();
         for (path, old) in snapshot {
@@ -693,7 +838,7 @@ struct Frame {
     native: bool,
 }
 
-fn is_internal_src(src: &str) -> bool {
+pub(crate) fn is_internal_src(src: &str) -> bool {
     let s = src.trim_start_matches(['=', '@']);
     s.starts_with("lemni_")
 }

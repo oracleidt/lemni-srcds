@@ -414,7 +414,31 @@ impl CollisionModel {
             let d = dot(&pl.normal, &p) - pl.dist;
             node = if d >= 0.0 { nd.children[0] } else { nd.children[1] };
         }
-        self.leafs.get((-node - 1) as usize).map(|l| l.contents).unwrap_or(0)
+        let Some(l) = self.leafs.get((-node - 1) as usize) else { return 0 };
+        let mut c = l.contents;
+        for k in 0..l.num_leaf_brushes as usize {
+            let Some(&bi) = self.leaf_brushes.get(l.first_leaf_brush as usize + k) else { continue };
+            let Some(b) = self.brushes.get(bi as usize) else { continue };
+            if b.num_sides <= 0 || b.contents & !c == 0 {
+                continue;
+            }
+            let mut inside = true;
+            for s in 0..b.num_sides as usize {
+                let Some(side) = self.sides.get(b.first_side as usize + s) else { continue };
+                if side.bevel {
+                    continue;
+                }
+                let pl = &self.planes[side.plane as usize];
+                if dot(&pl.normal, &p) - pl.dist > 0.0 {
+                    inside = false;
+                    break;
+                }
+            }
+            if inside {
+                c |= b.contents;
+            }
+        }
+        c
     }
 
     pub fn clusters_in_box(&self, mins: [f32; 3], maxs: [f32; 3], out: &mut Vec<i32>, limit: usize) -> bool {

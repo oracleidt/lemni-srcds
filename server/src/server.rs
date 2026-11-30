@@ -381,8 +381,14 @@ impl Server {
                 if self.pending.len() > 16384 {
                     self.pending.retain(|_, p| p.issued.elapsed() < Duration::from_secs(10));
                 }
-                let server_challenge = rand::random::<u32>() | 1;
-                self.pending.insert(from, PendingChallenge { server_challenge, issued: Instant::now() });
+                let server_challenge = match self.pending.get(&from) {
+                    Some(p) if p.issued.elapsed() < Duration::from_secs(20) => p.server_challenge,
+                    _ => {
+                        let c = rand::random::<u32>() | 1;
+                        self.pending.insert(from, PendingChallenge { server_challenge: c, issued: Instant::now() });
+                        c
+                    }
+                };
                 let resp = connless::encode_challenge(&Challenge {
                     server_challenge,
                     client_challenge: q.client_challenge,
@@ -410,6 +416,10 @@ impl Server {
                 return;
             }
         };
+        if self.clients.iter().flatten().any(|cl| cl.addr == from && cl.challenge == c.server_challenge && cl.signon < crate::session::SIGNON_FULL) {
+            self.net.send(from, &connless::encode_connection(c.client_challenge));
+            return;
+        }
         let Some(p) = self.pending.get(&from) else {
             self.reject(from, c.client_challenge, "#GameUI_ServerRejectBadChallenge");
             return;
@@ -832,14 +842,25 @@ impl Server {
                 stack.push(format!("{d}/{sub}"));
             }
         }
+        let registered: Option<std::collections::HashSet<String>> = rt
+            .lua
+            .load("local t = {} if scripted_ents and scripted_ents.GetList then for k in pairs(scripted_ents.GetList()) do t[#t + 1] = string.lower(k) end end if weapons and weapons.GetList then for _, w in ipairs(weapons.GetList()) do if w.ClassName then t[#t + 1] = string.lower(w.ClassName) end end end return t")
+            .eval::<Vec<String>>()
+            .ok()
+            .filter(|v| !v.is_empty())
+            .map(|v| v.into_iter().collect());
+        let known = |kind: &str, cls: &str| kind == "effects" || registered.as_ref().is_none_or(|r| r.contains(&cls.to_ascii_lowercase()));
         for pre in &lua_paths {
             for kind in ["entities", "weapons", "effects"] {
                 let dir = format!("{pre}{kind}");
                 let (files, dirs) = find(&format!("{dir}/*"));
                 for f in files.into_iter().filter(|f| f.ends_with(".lua")) {
+                    if !known(kind, f.trim_end_matches(".lua")) {
+                        continue;
+                    }
                     push(format!("{dir}/{f}"), &mut out);
                 }
-                for sub in dirs {
+                for sub in dirs.into_iter().filter(|d| known(kind, d)) {
                     let names: &[&str] = if kind == "effects" { &["init.lua"] } else { &["shared.lua", "cl_init.lua"] };
                     for n in names {
                         let p = format!("{dir}/{sub}/{n}");
@@ -972,6 +993,38 @@ impl Server {
             Ok(c) => c,
             Err(_) => return,
         };
+        let mut events: Vec<(bool, u8)> = Vec::new();
+        if let Some(c) = self.clients[slot].as_mut() {
+            for cmd in cmds.iter() {
+                if c.keys_cmd != i32::MIN && cmd.command_number <= c.keys_cmd {
+                    continue;
+                }
+                c.keys_cmd = cmd.command_number;
+                let now: Vec<u8> = cmd.extra5.iter().copied().filter(|&b| b != 0).collect();
+                for &k in c.keys_down.iter() {
+                    if !now.contains(&k) {
+                        events.push((false, k));
+                    }
+                }
+                for &k in now.iter() {
+                    if !c.keys_down.contains(&k) {
+                        events.push((true, k));
+                    }
+                }
+                c.keys_down = now;
+            }
+        }
+        if !events.is_empty() {
+            if crate::env_flag("LEMNI_KEYLOG") {
+                crate::conln!("keys slot {slot}: {:?}", events);
+            }
+            if let Some(rt) = &self.lua {
+                let ply = rt.entity_value(slot as u32 + 1);
+                for (down, k) in events {
+                    rt.hook_call(if down { "PlayerButtonDown" } else { "PlayerButtonUp" }, (ply.clone(), k as i64));
+                }
+            }
+        }
         self.run_cmds(slot, cmds);
     }
 
@@ -1004,6 +1057,7 @@ impl Server {
         let zombie = self.cvars.bool("bot_zombie");
         let crouch = self.cvars.int("bot_crouch") != 0;
         let attack = self.cvars.bool("bot_attack");
+        let wander = self.cvars.bool("lemni_bot_wander");
         let lua_tick = self.lua.as_ref().map(|rt| rt.shared.lock().tick_count as i32);
         for (slot, num, va, engine) in bots {
             let num = lua_tick.map(|t| t.max(num)).unwrap_or(num);
@@ -1019,7 +1073,7 @@ impl Server {
                     cmd = m;
                     cmd.command_number = num;
                     cmd.viewangles[1] += mimic_yaw;
-                } else if !zombie {
+                } else if !zombie && wander {
                     if let Some(rt) = &self.lua {
                         if let Ok(f) = gmod::ienv(&rt.lua).get::<mlua::Function>("__lemni_engine_bot_cmd") {
                             match f.call::<(Option<f32>, f32, f32, f32, f32, f32, i32)>(slot as u32 + 1) {
@@ -1619,7 +1673,10 @@ impl Server {
                         [v[0], v[1], v[2] + 64.0]
                     };
                     let row = tx.viewer_row(eye);
-                    let (m, rec) = g.world.packet_entities_for(None, &world::FrameCache::default(), slot + 1, |i| tx.visible(i, slot + 1, row.as_deref()));
+                    let now_tick = g.world.tick;
+                    let np = g.players.len();
+                    let born_now = |i: usize| i > np && g.world.ents.get(i).and_then(|e| e.as_ref()).is_some_and(|e| e.created == now_tick);
+                    let (m, rec) = g.world.packet_entities_for(None, &world::FrameCache::default(), slot + 1, |i| !born_now(i) && !g.world.is_scripted(i) && tx.visible(i, slot + 1, row.as_deref()));
                     Some((m, rec))
                 } else {
                     None
@@ -1655,6 +1712,9 @@ impl Server {
                 }
                 if state == SIGNON_FULL {
                     info!("{name} is fully connected");
+                    if let Some(c) = self.clients[slot].as_mut() {
+                        c.hold_scripted = Some(Instant::now() + Duration::from_secs(5));
+                    }
                     if let Some(rt) = &self.lua {
                         let uid = self.clients[slot].as_ref().map(|c| c.user_id).unwrap_or(0) as i64;
                         rt.fire_game_event("player_activate", &[("userid", gmod::EventValue::Int(uid))]);
@@ -1858,7 +1918,33 @@ impl Server {
     }
 
     fn process_outbox(&mut self) {
+        let ntick = self.net_tick;
+        for c in self.clients.iter_mut().flatten() {
+            if c.resync_at.is_some_and(|t| Instant::now() >= t) {
+                c.resync_at = None;
+                let _ = ntick;
+            }
+        }
+        let ready: Vec<usize> = self
+            .clients
+            .iter_mut()
+            .flatten()
+            .filter_map(|c| {
+                let t = c.nw_sync_at?;
+                let acked = c.snapshot_tick.is_some_and(|s| c.acked_tick >= s);
+                if acked || t.elapsed() > Duration::from_secs(5) {
+                    c.nw_sync_at = None;
+                    Some(c.slot)
+                } else {
+                    None
+                }
+            })
+            .collect();
         if let Some(rt) = &self.lua {
+            for slot in ready {
+                let ply = rt.entity_value(slot as u32 + 1);
+                let _ = rt.call_global("__lemni_sync_nwvars", ply);
+            }
             let _ = rt.call_global("__lemni_nw_flush", ());
         }
         let cmds = std::mem::take(&mut self.game.lock().outbox);
@@ -2323,6 +2409,7 @@ impl Server {
                         .filter_map(|e| e.vector("origin").map(|o| (o, e.vector("angles").map(|a| a[1]).unwrap_or(0.0))))
                         .collect();
                     g.collision = bsp::CollisionModel::from_bsp(&b).ok().map(Arc::new);
+                    gmod::set_point_contents(g.collision.clone().map(|cm| Arc::new(move |p: [f32; 3]| cm.point_contents(p)) as gmod::PointContentsFn));
                     g.vis = b.visibility().map(Arc::new);
                     g.vfs = Some(self.vfs.clone());
                     g.phys = Some(crate::phys::PhysState::new(&b, self.cvars.float("sv_gravity"), Some(&self.vfs)));
@@ -2438,6 +2525,28 @@ impl Server {
         out
     }
 
+    fn sync_view_entities(&mut self) {
+        let g = self.game.lock();
+        for c in self.clients.iter_mut().flatten() {
+            if c.signon < SIGNON_SPAWN {
+                continue;
+            }
+            let me = c.slot as u32 + 1;
+            let want = match g.world.get(me as usize, "m_hViewEntity") {
+                Some(sendtable::Value::Int(h)) if (*h as i64 & 0x7fffff) != 0x7fffff => {
+                    let i = (*h & 0x1fff) as u32;
+                    if i != 0 && g.world.ents.get(i as usize).is_some_and(|e| e.is_some()) { i } else { me }
+                }
+                _ => me,
+            };
+            let cur = if c.view_ent == 0 { me } else { c.view_ent };
+            if want != cur {
+                c.view_ent = want;
+                c.queue_reliable(&[Msg::SetView(want)]);
+            }
+        }
+    }
+
     fn send_frames(&mut self) {
         const MAX_DELTA_AGE: u32 = 256;
         const MAX_SNAPSHOT_TEMPENTS: usize = 64;
@@ -2524,6 +2633,7 @@ impl Server {
             }
         }
         let par = due.len() >= PAR_SEND_MIN;
+        let maxp = self.cfg.max_players as usize;
         let job = |c: &mut crate::session::Client| {
             let mut w = bitbuf::BitWriter::with_capacity(512);
             proto::msg::encode(&tick_msg, &mut w);
@@ -2533,9 +2643,20 @@ impl Server {
                 c.frames.ack(acked);
                 let now = world.tick;
                 let base = if now.wrapping_sub(acked) > MAX_DELTA_AGE { None } else { c.frames.get(acked) };
-                if !waiting_snapshot && (base.is_some() || now.wrapping_sub(c.last_full) >= 8) {
+                let full_pending = match c.full_wait {
+                    Some((t, _)) if c.acked_tick >= 0 && c.acked_tick as u32 >= t => {
+                        c.full_wait = None;
+                        false
+                    }
+                    Some((_, at)) => !(at.elapsed() > Duration::from_secs(2) && c.last_packet.elapsed() < Duration::from_millis(100)),
+                    None => false,
+                };
+                if !waiting_snapshot && !full_pending && (base.is_some() || now.wrapping_sub(c.last_full) >= 8) {
                     if base.is_none() {
                         c.last_full = now;
+                        if c.signon >= SIGNON_FULL {
+                            c.full_wait = Some((now, Instant::now()));
+                        }
                     }
                     while let Some(&(t, st)) = c.sent_stamps.front() {
                         if t <= acked {
@@ -2565,8 +2686,23 @@ impl Server {
                         let top: Vec<String> = st.iter().take(12).map(|(n, cnt, db, eb)| format!("{n}:{cnt}/{}B/{}B", db / 8, eb / 8)).collect();
                         tracing::info!("fdebug pstats base {:?} now {} {:?}", base.map(|b| b.tick), now, top);
                     }
-                    let (m, rec) = world.packet_entities_for(base, cache, viewer, |i| tx.visible(i, viewer, row.as_deref()));
+                    let recreate = c.recreate_pending && base.is_some();
+                    if recreate {
+                        c.recreate_pending = false;
+                    }
+                    let hold = match c.hold_scripted {
+                        Some(t) if wall < t => true,
+                        Some(_) => {
+                            c.hold_scripted = None;
+                            false
+                        }
+                        None => c.signon < SIGNON_FULL,
+                    };
+                    let (m, rec) = world.packet_entities_ex(base, cache, viewer, |i| !(hold && world.is_scripted(i)) && tx.visible(i, viewer, row.as_deref()), |i| recreate && i > maxp);
                     proto::msg::encode(&m, &mut w);
+                    if recreate {
+                        c.frames.clear();
+                    }
                     c.frames.push(rec);
                     if !c.te_q.is_empty() {
                         let from = c.te_q.len().saturating_sub(MAX_SNAPSHOT_TEMPENTS);
@@ -2626,11 +2762,12 @@ impl Server {
     }
 
     fn drop_timed_out(&mut self) {
+        let limit = self.cvars.float("sv_timeout").max(5.0);
         let timed_out: Vec<usize> = self
             .clients
             .iter()
             .flatten()
-            .filter(|c| c.last_packet.elapsed() > Duration::from_secs(if c.signon >= SIGNON_FULL { 30 } else { 90 }))
+            .filter(|c| c.last_packet.elapsed().as_secs_f32() > if c.signon >= SIGNON_FULL { limit } else { limit.max(90.0) })
             .map(|c| c.slot)
             .collect();
         for slot in timed_out {
@@ -2721,6 +2858,7 @@ impl Server {
             sh.tick_interval = 1.0 / self.cfg.tickrate as f64;
         }
         rt.set_engine(Box::new(crate::game::GameEngine(self.game.clone())));
+        gmod::set_direct_engine(Some(Arc::new(crate::game::GameEngine(self.game.clone())) as gmod::DirectEngine));
         let gm = self.cvars.string("gamemode");
         let t = Instant::now();
         vfs::set_frozen(true);
@@ -2866,6 +3004,8 @@ impl Server {
             self.sync_lua_tables();
             self.broadcast_table_changes();
             let t2 = Instant::now();
+            self.sync_view_entities();
+            crate::sound::flush_sound_stops(self);
             self.send_frames();
             self.game.lock().world.tick = self.net_tick as u32 + 1;
             let t3 = Instant::now();

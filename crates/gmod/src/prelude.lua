@@ -17,6 +17,10 @@ function __lemni_f64ptr(addr) if not addr or addr == 0 then return nil end retur
 function __lemni_f32ptr(addr) if not addr or addr == 0 then return nil end return ffi.cast("float*", addr) end
 function __lemni_i32ptr(addr) if not addr or addr == 0 then return nil end return ffi.cast("int32_t*", addr) end
 function __lemni_f64buf(n) local b = ffi.new("double[?]", n) return b, tonumber(ffi.cast("uintptr_t", b)) end
+function __lemni_cfunc(addr, ct) if not addr or addr == 0 then return nil end return ffi.cast(ct, addr) end
+__lemni_cfbuf = ffi.new("float[8]")
+__lemni_entbuf = ffi.new("uint32_t[32768]")
+__lemni_entbufs = { ffi.new("uint32_t[32768]"), ffi.new("uint32_t[32768]") }
 local function f32(x)
 	if x == 0 then return x end
 	if x < 1e38 and x > -1e38 and (x > 1.2e-38 or x < -1.2e-38) then

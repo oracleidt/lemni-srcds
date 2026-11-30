@@ -674,6 +674,15 @@ impl<'a> Mover<'a> {
 
     fn run_hulls(&self, st: &mut MoveState, cmd: &UserCmd, speeds: &PlayerSpeeds, frametime: f32, maxspeed_override: Option<f32>) {
         st.tick_base += 1;
+        if st.movetype == MOVETYPE_NONE && st.flags & FL_FROZEN == 0 && !st.dead {
+            st.old_buttons = cmd.buttons;
+            st.game_moved = false;
+            let (fwd, right, up) = angle_vectors(cmd.viewangles);
+            let pre = self.hull(st.ducked());
+            let mut pctx = Ctx { st: &mut *st, cmd, ft: frametime, maxspeed: 0.0, fwd, right, up };
+            pre.categorize_position(&mut pctx);
+            return;
+        }
         if st.flags & FL_FROZEN != 0 || st.movetype == MOVETYPE_NONE {
             st.old_buttons = cmd.buttons;
             return;

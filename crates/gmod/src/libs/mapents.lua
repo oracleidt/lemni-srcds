@@ -400,10 +400,33 @@ UNIVERSAL.setparent = function(e, s, p, act, caller)
 end
 UNIVERSAL.setparentattachment = function(e, s, p)
 	local par = e:GetParent()
-	if isvalid(par) then local a = par:LookupAttachment(p) if a and a > 0 then e:SetParent(par, a) end end
+	if isvalid(par) then
+		local a = par:LookupAttachment(p)
+		if a and a > 0 then
+			e:SetParent(par, a)
+			e:SetLocalPos(Vector(0, 0, 0))
+			e:SetLocalAngles(Angle(0, 0, 0))
+		end
+	end
 	return true
 end
-UNIVERSAL.setparentattachmentmaintainoffset = UNIVERSAL.setparentattachment
+UNIVERSAL.setparentattachmentmaintainoffset = function(e, s, p)
+	local par = e:GetParent()
+	if isvalid(par) then
+		local a = par:LookupAttachment(p)
+		if a and a > 0 then
+			local wp, wa = e:GetPos(), e:GetAngles()
+			local at = par:GetAttachment(a)
+			e:SetParent(par, a)
+			if at then
+				local lp, la = WorldToLocal(wp, wa, at.Pos, at.Ang)
+				e:SetLocalPos(lp)
+				e:SetLocalAngles(la)
+			end
+		end
+	end
+	return true
+end
 UNIVERSAL.clearparent = function(e) e:SetParent(NULL) return true end
 UNIVERSAL.addoutput = function(e, s, p)
 	local k, v = tostring(p or ""):match("^%s*(%S+)%s+(.*)$")

@@ -652,9 +652,15 @@ static void rec_loop_jit(jit_State *J, TraceNo lnk, LoopEvent ev)
   }  /* Side trace continues across a loop that's left or not entered. */
 }
 
+int lj_itern_nyi = 0;
+
 /* Record ITERN. */
 static LoopEvent rec_itern(jit_State *J, BCReg ra, BCReg rb)
 {
+  if (lj_itern_nyi) {
+    setintV(&J->errinfo, (int32_t)BC_ITERN);
+    lj_trace_err_info(J, LJ_TRERR_NYIBC);
+  }
 #if LJ_BE
   /* YAGNI: Disabled on big-endian due to issues with lj_vm_next,
   ** IR_HIOP, RID_RETLO/RID_RETHI and ra_destpair.

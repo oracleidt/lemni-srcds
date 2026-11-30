@@ -9,6 +9,7 @@ pub struct DirIndex {
     files: HashMap<String, (PathBuf, u64, u64)>,
     dirs: HashSet<String>,
     children: OnceLock<HashMap<String, (Vec<String>, Vec<String>)>>,
+    neg: parking_lot::Mutex<HashMap<String, std::time::Instant>>,
 }
 
 impl DirIndex {
@@ -40,7 +41,7 @@ impl DirIndex {
                 }
             }
         }
-        Ok(Self { root: root.to_path_buf(), files, dirs, children: OnceLock::new() })
+        Ok(Self { root: root.to_path_buf(), files, dirs, children: OnceLock::new(), neg: parking_lot::Mutex::new(HashMap::new()) })
     }
 
     pub fn len(&self) -> usize {
@@ -60,13 +61,31 @@ impl DirIndex {
         if first == "addons" || first == "download" || first == "cache" {
             return None;
         }
-        let path = match self.files.get(&n) {
-            Some(f) => f.0.clone(),
+        let (path, cacheable) = match self.files.get(&n) {
+            Some(f) => (f.0.clone(), false),
             None if frozen_path(&n) => return None,
-            None => self.root.join(&n),
+            None => (self.root.join(&n), first != "data"),
         };
-        let md = std::fs::metadata(&path).ok()?;
-        Some((path, md))
+        if cacheable {
+            if let Some(t) = self.neg.lock().get(&n) {
+                if t.elapsed() < std::time::Duration::from_secs(1) {
+                    return None;
+                }
+            }
+        }
+        match std::fs::metadata(&path) {
+            Ok(md) => Some((path, md)),
+            Err(_) => {
+                if cacheable {
+                    let mut g = self.neg.lock();
+                    if g.len() > 65536 {
+                        g.clear();
+                    }
+                    g.insert(n, std::time::Instant::now());
+                }
+                None
+            }
+        }
     }
 
     pub fn contains(&self, p: &str) -> bool {

@@ -198,10 +198,17 @@ local function layer_events(s, l)
 		if wrapped then hit = c > st or c <= en else hit = c > st and c <= en end
 		if hit then
 			local i = s.idx
-			if SCRIPTED[i] and TABLES[e] and rawget(TABLES[e], "HandleAnimEvent") then
-				call_ent(e, "HandleAnimEvent", ev.event, CurTime(), c, ev.type, ev.options)
-			elseif ev.name == "AE_SV_PLAYSOUND" or ev.event == 1004 or ev.event == 1008 then
-				e:EmitSound(ev.options)
+			local r
+			if SCRIPTED[i] and TABLES[e] and TABLES[e].HandleAnimEvent then
+				r = call_ent(e, "HandleAnimEvent", ev.event, CurTime(), c, ev.type, ev.options)
+			end
+			if r ~= true and ev.options and ev.options ~= "" then
+				if ev.event == 1100 then
+					local inp, prm = string.match(ev.options, "^(%S+)%s*(.*)$")
+					if inp then __lemni_accept_input(i, inp, prm or "", e, e, true) end
+				elseif ev.name == "AE_SV_PLAYSOUND" or ev.event == 1004 or ev.event == 1008 then
+					e:EmitSound(ev.options)
+				end
 			end
 		end
 	end

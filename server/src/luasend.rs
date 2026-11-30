@@ -26,6 +26,7 @@ pub fn register_cvars(r: &cvar::Registry) {
     r.register("sv_lua_obfuscate_seed", "0", 0, "Seed for sv_lua_obfuscate 2 local names. 0 = new names every process start (clients re-download after a restart), other values keep names and client caches stable.");
     r.register_bounded("sv_lua_compress_level", "9", 0, "LZMA level used for clientside Lua sent to clients (stock server uses 5).", Some(0.0), Some(9.0));
     r.register_bounded("sv_lua_send_fragments", "0", 0, "Reliable fragments per packet while a client downloads clientside Lua. 0 keeps the netchannel default.", Some(0.0), Some(31.0));
+    r.register("lemni_bot_wander", "0", 0, "Bots walk around on their own (lemni.ini gameplay bot_wander).");
     r.register("sv_lua_bundle", "1", 0, "Pack clientside Lua into a few shared-dictionary bundles (much smaller first join download, per-file caching kept). Applies at map start.");
 }
 

@@ -1,5 +1,52 @@
-use crate::{ctx, Runtime, Timer};
-use mlua::{Function, Lua, MultiValue, Value};
+use crate::{ctx, Runtime, Shared, Timer, TimerStore};
+use mlua::{Function, Lua, MultiValue, Table, Value};
+use parking_lot::{Mutex, RwLock};
+use std::sync::Arc;
+
+struct FfiTimers {
+    timers: Arc<Mutex<TimerStore>>,
+    order: Arc<Mutex<u64>>,
+    shared: Arc<Mutex<Shared>>,
+}
+
+static FT: RwLock<Option<FfiTimers>> = RwLock::new(None);
+
+extern "C" fn ffi_simple(delay: f64) -> f64 {
+    let g = FT.read();
+    let Some(s) = g.as_ref() else { return -1.0 };
+    let now = s.shared.lock().curtime;
+    let order = {
+        let mut o = s.order.lock();
+        *o += 1;
+        *o
+    };
+    s.timers.lock().insert(Timer { id: None, delay, reps: 1, done: 0, next: now + delay.max(0.0), paused_left: None, func: None, order });
+    order as f64
+}
+
+fn fn_table(lua: &Lua) -> Option<Table> {
+    lua.named_registry_value::<Table>("lemni_timer_fn").ok()
+}
+
+fn timer_fn(lua: &Lua, func: &Option<mlua::RegistryKey>, order: u64, fns: &mut Option<Option<Table>>) -> Option<Function> {
+    match func {
+        Some(k) => lua.registry_value::<Function>(k).ok(),
+        None => fns.get_or_insert_with(|| fn_table(lua)).as_ref().and_then(|t| t.raw_get::<Option<Function>>(order as i64).ok().flatten()),
+    }
+}
+
+fn drop_fn(lua: &Lua, func: Option<mlua::RegistryKey>, order: u64, fns: &mut Option<Option<Table>>) {
+    match func {
+        Some(k) => {
+            let _ = lua.remove_registry_value(k);
+        }
+        None => {
+            if let Some(t) = fns.get_or_insert_with(|| fn_table(lua)).as_ref() {
+                let _ = t.raw_set(order as i64, Value::Nil);
+            }
+        }
+    }
+}
 
 fn key_of(v: &Value) -> Option<String> {
     match v {
@@ -9,10 +56,6 @@ fn key_of(v: &Value) -> Option<String> {
         Value::Nil => None,
         other => Some(format!("{:p}", other.to_pointer())),
     }
-}
-
-fn find(timers: &[Timer], id: &str) -> Option<usize> {
-    timers.iter().position(|t| t.id.as_deref() == Some(id))
 }
 
 pub fn install(rt: &Runtime) -> mlua::Result<()> {
@@ -27,21 +70,19 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             let now = c.shared.lock().curtime;
             let order = c.next_timer_order();
             let key = lua.create_registry_value(func)?;
-            let mut timers = c.timers.lock();
-            if let Some(i) = find(&timers, &id) {
-                let old = timers.remove(i);
-                let _ = lua.remove_registry_value(old.func);
-            }
-            timers.push(Timer {
+            let old = c.timers.lock().insert(Timer {
                 id: Some(id),
                 delay: delay.max(0.0),
                 reps: reps.unwrap_or(1.0).max(0.0) as u32,
                 done: 0,
                 next: now + delay.max(0.0),
                 paused_left: None,
-                func: key,
+                func: Some(key),
                 order,
             });
+            if let Some(old) = old {
+                drop_fn(lua, old.func, old.order, &mut None);
+            }
             Ok(())
         })?,
     )?;
@@ -53,7 +94,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             let now = c.shared.lock().curtime;
             let order = c.next_timer_order();
             let key = lua.create_registry_value(func)?;
-            c.timers.lock().push(Timer { id: None, delay, reps: 1, done: 0, next: now + delay.max(0.0), paused_left: None, func: key, order });
+            c.timers.lock().insert(Timer { id: None, delay, reps: 1, done: 0, next: now + delay.max(0.0), paused_left: None, func: Some(key), order });
             Ok(())
         })?,
     )?;
@@ -61,10 +102,9 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     let remove = lua.create_function(|lua, id: Value| {
         let c = ctx(lua);
         let Some(id) = key_of(&id) else { return Ok(()) };
-        let mut timers = c.timers.lock();
-        if let Some(i) = find(&timers, &id) {
-            let old = timers.remove(i);
-            let _ = lua.remove_registry_value(old.func);
+        let old = c.timers.lock().remove_id(&id);
+        if let Some(old) = old {
+            drop_fn(lua, old.func, old.order, &mut None);
         }
         Ok(())
     })?;
@@ -75,7 +115,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         "Exists",
         lua.create_function(|lua, id: Value| {
             let c = ctx(lua);
-            Ok(key_of(&id).is_some_and(|id| find(&c.timers.lock(), &id).is_some()))
+            Ok(key_of(&id).is_some_and(|id| c.timers.lock().get_id(&id).is_some()))
         })?,
     )?;
 
@@ -90,17 +130,18 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 None => None,
             };
             let mut timers = c.timers.lock();
-            let Some(i) = find(&timers, &id) else { return Ok(false) };
-            let tm = &mut timers[i];
+            let Some(tm) = timers.get_id_mut(&id) else { return Ok(false) };
             tm.delay = delay.max(0.0);
             tm.next = now + tm.delay;
             if let Some(r) = reps {
                 tm.reps = r.max(0.0) as u32;
             }
-            if let Some(k) = new_key {
-                let old = std::mem::replace(&mut tm.func, k);
-                drop(timers);
-                let _ = lua.remove_registry_value(old);
+            let order = tm.order;
+            let old = new_key.map(|k| std::mem::replace(&mut tm.func, Some(k)));
+            timers.schedule(order);
+            drop(timers);
+            if let Some(old) = old {
+                drop_fn(lua, old, order, &mut None);
             }
             Ok(true)
         })?,
@@ -113,10 +154,12 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             let Some(id) = key_of(&id) else { return Ok(false) };
             let now = c.shared.lock().curtime;
             let mut timers = c.timers.lock();
-            let Some(i) = find(&timers, &id) else { return Ok(false) };
-            timers[i].done = 0;
-            timers[i].next = now + timers[i].delay;
-            timers[i].paused_left = None;
+            let Some(tm) = timers.get_id_mut(&id) else { return Ok(false) };
+            tm.done = 0;
+            tm.next = now + tm.delay;
+            tm.paused_left = None;
+            let order = tm.order;
+            timers.schedule(order);
             Ok(true)
         })?,
     )?;
@@ -127,9 +170,9 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             let c = ctx(lua);
             let Some(id) = key_of(&id) else { return Ok(false) };
             let mut timers = c.timers.lock();
-            let Some(i) = find(&timers, &id) else { return Ok(false) };
-            timers[i].done = 0;
-            timers[i].paused_left = Some(timers[i].delay);
+            let Some(tm) = timers.get_id_mut(&id) else { return Ok(false) };
+            tm.done = 0;
+            tm.paused_left = Some(tm.delay);
             Ok(true)
         })?,
     )?;
@@ -141,11 +184,11 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             let Some(id) = key_of(&id) else { return Ok(false) };
             let now = c.shared.lock().curtime;
             let mut timers = c.timers.lock();
-            let Some(i) = find(&timers, &id) else { return Ok(false) };
-            if timers[i].paused_left.is_some() {
+            let Some(tm) = timers.get_id_mut(&id) else { return Ok(false) };
+            if tm.paused_left.is_some() {
                 return Ok(false);
             }
-            timers[i].paused_left = Some((timers[i].next - now).max(0.0));
+            tm.paused_left = Some((tm.next - now).max(0.0));
             Ok(true)
         })?,
     )?;
@@ -154,9 +197,9 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         "IsPaused",
         lua.create_function(|lua, id: Value| {
             let c = ctx(lua);
-            let Some(id) = key_of(&id) else { return Ok(false) };
-            let timers = c.timers.lock();
-            Ok(find(&timers, &id).is_some_and(|i| timers[i].paused_left.is_some()))
+            let Some(id) = key_of(&id) else { return Ok(None) };
+            let r = c.timers.lock().get_id(&id).map(|t| t.paused_left.is_some());
+            Ok(r)
         })?,
     )?;
 
@@ -167,10 +210,12 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             let Some(id) = key_of(&id) else { return Ok(false) };
             let now = c.shared.lock().curtime;
             let mut timers = c.timers.lock();
-            let Some(i) = find(&timers, &id) else { return Ok(false) };
-            match timers[i].paused_left.take() {
+            let Some(tm) = timers.get_id_mut(&id) else { return Ok(false) };
+            match tm.paused_left.take() {
                 Some(left) => {
-                    timers[i].next = now + left;
+                    tm.next = now + left;
+                    let order = tm.order;
+                    timers.schedule(order);
                     Ok(true)
                 }
                 None => Ok(false),
@@ -185,14 +230,16 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             let Some(id) = key_of(&id) else { return Ok(false) };
             let now = c.shared.lock().curtime;
             let mut timers = c.timers.lock();
-            let Some(i) = find(&timers, &id) else { return Ok(false) };
-            match timers[i].paused_left.take() {
+            let Some(tm) = timers.get_id_mut(&id) else { return Ok(false) };
+            match tm.paused_left.take() {
                 Some(left) => {
-                    timers[i].next = now + left;
+                    tm.next = now + left;
+                    let order = tm.order;
+                    timers.schedule(order);
                     Ok(true)
                 }
                 None => {
-                    timers[i].paused_left = Some((timers[i].next - now).max(0.0));
+                    tm.paused_left = Some((tm.next - now).max(0.0));
                     Ok(false)
                 }
             }
@@ -205,8 +252,8 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             let c = ctx(lua);
             let Some(id) = key_of(&id) else { return Ok(None) };
             let now = c.shared.lock().curtime;
-            let timers = c.timers.lock();
-            Ok(find(&timers, &id).map(|i| timers[i].paused_left.unwrap_or(timers[i].next - now)))
+            let r = c.timers.lock().get_id(&id).map(|t| t.paused_left.unwrap_or(t.next - now));
+            Ok(r)
         })?,
     )?;
 
@@ -215,8 +262,8 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         lua.create_function(|lua, id: Value| {
             let c = ctx(lua);
             let Some(id) = key_of(&id) else { return Ok(None) };
-            let timers = c.timers.lock();
-            Ok(find(&timers, &id).map(|i| if timers[i].reps == 0 { 0 } else { timers[i].reps.saturating_sub(timers[i].done) }))
+            let r = c.timers.lock().get_id(&id).map(|t| if t.reps == 0 { 0 } else { t.reps.saturating_sub(t.done) });
+            Ok(r)
         })?,
     )?;
 
@@ -228,6 +275,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             let now = c.shared.lock().curtime;
             let out = lua.create_table()?;
             let timers = c.timers.lock();
+            let mut fns = None;
             for (i, tm) in timers.iter().enumerate() {
                 let e = lua.create_table()?;
                 if let Some(id) = &tm.id {
@@ -236,14 +284,20 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 e.set("left", tm.paused_left.unwrap_or(tm.next - now))?;
                 e.set("reps", if tm.reps == 0 { -1 } else { tm.reps as i64 - tm.done as i64 })?;
                 e.set("paused", tm.paused_left.is_some())?;
-                let f: Function = lua.registry_value(&tm.func)?;
-                e.set("fn", f)?;
+                if let Some(f) = timer_fn(lua, &tm.func, tm.order, &mut fns) {
+                    e.set("fn", f)?;
+                }
                 out.set(i + 1, e)?;
             }
             Ok(out)
         })?,
     )?;
+    let fns = lua.create_table()?;
+    lua.set_named_registry_value("lemni_timer_fn", &fns)?;
+    *FT.write() = Some(FfiTimers { timers: rt.timers.clone(), order: rt.timer_order.clone(), shared: rt.shared.clone() });
+    let raw: Function = t.get("Simple")?;
     lua.globals().set("timer", t)?;
+    crate::iload(lua, include_str!("timer.lua"), "=lemni_timer").call::<()>((fns, ffi_simple as extern "C" fn(f64) -> f64 as usize as f64, raw))?;
     Ok(())
 }
 
@@ -253,53 +307,51 @@ pub fn run_due(rt: &Runtime, now: f64) {
 
 pub fn run_due_lua(lua: &Lua, now: f64) {
     let c = ctx(lua);
-    let mut floor: Option<u64> = None;
-    for _ in 0..1024 {
-        let (due, top) = {
-            let timers = c.timers.lock();
-            let top = timers.iter().map(|t| t.order).max();
-            let mut due: Vec<(u64, Option<String>)> = timers
-                .iter()
-                .filter(|t| t.paused_left.is_none() && t.next <= now && floor.is_none_or(|f| t.order > f))
-                .map(|t| (t.order, t.id.clone()))
-                .collect();
-            due.sort_by_key(|d| d.0);
-            (due, top)
-        };
-        if due.is_empty() {
-            break;
+    for simple in [true, false] {
+        let mut floor: Option<u64> = None;
+        for _ in 0..1024 {
+            let (due, top) = {
+                let mut timers = c.timers.lock();
+                let top = timers.max_order();
+                (timers.take_due(now, floor, simple), top)
+            };
+            if due.is_empty() {
+                break;
+            }
+            floor = top.max(floor);
+            run_batch(lua, &c, now, due);
         }
-        floor = top.max(floor);
-        run_batch(lua, &c, now, due);
     }
 }
 
 fn run_batch(lua: &Lua, c: &crate::Ctx, now: f64, due: Vec<(u64, Option<String>)>) {
+    let mut fns = None;
     for (order, id) in due {
         let f: Function = {
             let mut timers = c.timers.lock();
-            let i = match timers.binary_search_by_key(&order, |t| t.order) {
-                Ok(i) => i,
-                Err(_) => match timers.iter().position(|t| t.order == order) {
-                    Some(i) => i,
-                    None => continue,
-                },
-            };
-            if timers[i].paused_left.is_some() || timers[i].next > now {
+            let Some(t) = timers.get_order_mut(order) else { continue };
+            if t.paused_left.is_some() || t.next > now {
+                timers.schedule(order);
                 continue;
             }
-            let Ok(f) = lua.registry_value::<Function>(&timers[i].func) else { continue };
-            let t = &mut timers[i];
+            let Some(f) = timer_fn(lua, &t.func, order, &mut fns) else {
+                if let Some(old) = timers.remove_order(order) {
+                    drop_fn(lua, old.func, order, &mut fns);
+                }
+                continue;
+            };
             t.done += 1;
             let finished = t.reps != 0 && t.done >= t.reps;
             if finished {
-                let old = timers.remove(i);
-                let _ = lua.remove_registry_value(old.func);
+                if let Some(old) = timers.remove_order(order) {
+                    drop_fn(lua, old.func, order, &mut fns);
+                }
             } else {
                 t.next = if t.delay > 0.0 { t.next + t.delay } else { now };
                 if t.next < now - 1.0 {
                     t.next = now + t.delay;
                 }
+                timers.schedule(order);
             }
             f
         };

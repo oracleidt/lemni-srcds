@@ -42,7 +42,15 @@ pub(crate) fn sweep_parts<'a>(parts: impl Iterator<Item = (&'a SharedShape, &'a 
     let len_in = (d.length() * METERS_TO_INCHES).max(1e-6);
     let eps = 0.03125 / len_in;
     let mut best: Option<(f32, [f32; 3], bool)> = None;
+    let sw_min = [start[0].min(end[0]) + mins[0], start[1].min(end[1]) + mins[1], start[2].min(end[2]) + mins[2]];
+    let sw_max = [start[0].max(end[0]) + maxs[0], start[1].max(end[1]) + maxs[1], start[2].max(end[2]) + maxs[2]];
+    let (amin, amax) = (to_m(sw_min), to_m(sw_max));
+    let pad = 0.05;
     for (shape, pose) in parts {
+        let bb = shape.compute_aabb(pose);
+        if bb.maxs.x < amin.x - pad || bb.mins.x > amax.x + pad || bb.maxs.y < amin.y - pad || bb.mins.y > amax.y + pad || bb.maxs.z < amin.z - pad || bb.mins.z > amax.z + pad {
+            continue;
+        }
         if line {
             let len = d.length();
             if len < 1e-9 {
@@ -61,8 +69,8 @@ pub(crate) fn sweep_parts<'a>(parts: impl Iterator<Item = (&'a SharedShape, &'a 
             }
             continue;
         }
-        if let Some(h) = super::sat::Hull::from_shape(&**shape, pose) {
-            match h.sweep_box(pos1.translation, cub.half_extents, d) {
+        if let Some(hit) = super::sat::sweep_box_shape(&**shape, pose, pos1.translation, cub.half_extents, d) {
+            match hit {
                 Some(super::sat::SatHit::Start { depth, normal }) => {
                     let away = d.length_squared() > 1e-12 && normal.dot(d) >= -1e-4 * d.length();
                     if away || (depth < SHALLOW_PEN_M && d.length_squared() <= 1e-12) {

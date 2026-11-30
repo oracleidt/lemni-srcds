@@ -181,61 +181,62 @@ function __lemni_argerr(narg, expected, v, present, level, mm)
 	error("bad argument #" .. narg .. " to '" .. name .. "' (" .. extra .. ")", (level or 2) + 1)
 end
 local argerr = __lemni_argerr
+local isV, isA = isvector, isangle
+local CK = {}
+local function checker(e)
+	local c = CK[e]
+	if c then return c end
+	if e == "number" then
+		c = function(v) local t = rawtype(v) if t == "number" then return true, v end if t == "string" then local n = tonumber(v) if n then return true, n end end return false end
+	elseif e == "string" then
+		c = function(v) local t = rawtype(v) if t == "string" then return true, v end if t == "number" then return true, tostring(v) end return false end
+	elseif e == "rawstring" then
+		c = function(v) return rawtype(v) == "string", v end
+	elseif e == "Vector" and isV then
+		c = function(v) return isV(v), v end
+	elseif e == "Angle" and isA then
+		c = function(v) return isA(v), v end
+	elseif e == "Entity" then
+		c = function(v) return isent(v), v end
+	elseif e == "table" or e == "function" or e == "boolean" then
+		c = function(v) return rawtype(v) == e, v end
+	else
+		c = function(v) return ok(e, v) end
+	end
+	CK[e] = c
+	return c
+end
+local gen = __lemni_loadstring
+__lemni_loadstring = nil
 local function wrap(f, sig)
 	local n = #sig
 	local order = sig.order
-	if n <= 4 then
-		local no = #order
-		local o1, o2, o3, o4 = order[1], order[2], order[3], order[4]
-		local function chk(i, a1, a2, a3, a4, c)
-			local e = sig[i]
-			if e == "" or e == nil then return a1, a2, a3, a4 end
-			local v = (i == 1 and a1) or (i == 2 and a2) or (i == 3 and a3) or a4
-			if i == 1 then v = a1 elseif i == 2 then v = a2 elseif i == 3 then v = a3 else v = a4 end
-			local good, conv = ok(e, v)
-			if not good then argerr(i, (e == "rawstring" and "string") or (e == "EntityOrVector" and "Entity") or e, v, i <= c, 3) end
-			if i == 1 then a1 = conv elseif i == 2 then a2 = conv elseif i == 3 then a3 = conv else a4 = conv end
-			return a1, a2, a3, a4
-		end
-		local generic = function(...)
-			local c = select("#", ...)
-			local args = { ... }
-			for _, i in ipairs(order) do
-				local e = sig[i]
-				if e ~= "" then
-					local good, conv = ok(e, args[i])
-					if not good then argerr(i, (e == "rawstring" and "string") or (e == "EntityOrVector" and "Entity") or e, args[i], i <= c, 2) end
-					args[i] = conv
-				end
-			end
-			return f(unpack(args, 1, c > n and c or n))
-		end
-		return function(...)
-			local c = select("#", ...)
-			if c > 4 then return generic(...) end
-			local a1, a2, a3, a4 = ...
-			if no >= 1 then a1, a2, a3, a4 = chk(o1, a1, a2, a3, a4, c) end
-			if no >= 2 then a1, a2, a3, a4 = chk(o2, a1, a2, a3, a4, c) end
-			if no >= 3 then a1, a2, a3, a4 = chk(o3, a1, a2, a3, a4, c) end
-			if no >= 4 then a1, a2, a3, a4 = chk(o4, a1, a2, a3, a4, c) end
-			local m = c > n and c or n
-			if m == 0 then return f() elseif m == 1 then return f(a1) elseif m == 2 then return f(a1, a2) elseif m == 3 then return f(a1, a2, a3) end
-			return f(a1, a2, a3, a4)
+	local args = {}
+	for i = 1, n do args[i] = "a" .. i end
+	local al = table.concat(args, ", ")
+	local cks, body = {}, {}
+	for _, i in ipairs(order) do
+		local e = sig[i]
+		if e and e ~= "" then
+			cks[#cks + 1] = checker(e)
+			local nm = (e == "rawstring" and "string") or (e == "EntityOrVector" and "Entity") or e
+			body[#body + 1] = string.format("do local g, v = C%d(a%d) if not g then argerr(%d, %q, a%d, %d <= c, 2) end a%d = v end", #cks, i, i, nm, i, i, i)
 		end
 	end
-	return function(...)
-		local c = select("#", ...)
-		local args = { ... }
-		for _, i in ipairs(order) do
-			local e = sig[i]
-			if e ~= "" then
-				local good, conv = ok(e, args[i])
-				if not good then argerr(i, (e == "rawstring" and "string") or (e == "EntityOrVector" and "Entity") or e, args[i], i <= c, 2) end
-				args[i] = conv
-			end
-		end
-		return f(unpack(args, 1, c > n and c or n))
+	local cn = {}
+	for k = 1, #cks do cn[k] = "C" .. k end
+	local src
+	if n == 0 then
+		src = "local f = ... return function(...) return f(...) end"
+	else
+		src = "local f, argerr, select" .. (#cn > 0 and (", " .. table.concat(cn, ", ")) or "") .. " = ... "
+			.. "return function(...) local c = select('#', ...) local " .. al .. " = ... "
+			.. table.concat(body, " ") .. " "
+			.. "if c > " .. n .. " then return f(" .. al .. ", select(" .. (n + 1) .. ", ...)) end "
+			.. "return f(" .. al .. ") end"
 	end
+	local chunk = gen(src, "=lemni_argcheck_gen")
+	return chunk(f, argerr, select, unpack(cks))
 end
 for name, sig in pairs(S) do
 	local lib, k = name:match("^([^%.]+)%.(.+)$")

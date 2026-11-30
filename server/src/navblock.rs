@@ -48,7 +48,7 @@ fn area_starts_solid(g: &Game, filter: &[u32], center: [f32; 3], sx: f32, sy: f3
     let origin = [center[0], center[1], center[2] + HALF_HUMAN_HEIGHT];
     let hx = (sx / 2.0 - 5.0).min(HALF_HUMAN_WIDTH).max(1.0);
     let hy = (sy / 2.0 - 5.0).min(HALF_HUMAN_WIDTH).max(1.0);
-    let q = TraceQuery {
+    let q = TraceQuery { collision_group: 0,
         start: origin,
         end: origin,
         mins: [-hx, -hy, 0.0],

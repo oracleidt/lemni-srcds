@@ -99,6 +99,9 @@ pub struct Game {
     pub sounds: soundscript::SoundScripts,
     pub sentences: crate::sentence::Sentences,
     pub sound_durations: HashMap<String, f32>,
+    pub wav_loops: HashMap<String, bool>,
+    pub loop_sounds: HashMap<usize, Vec<(u32, u32)>>,
+    pub pending_sound_stops: Vec<(usize, u32, u32)>,
     pub actor_genders: HashMap<String, String>,
     pub hitboxes: crate::hitbox::HitboxCache,
     pub sound_seq: u32,
@@ -165,6 +168,9 @@ impl Game {
             actor_genders: HashMap::new(),
             hitboxes: crate::hitbox::HitboxCache::default(),
             sound_seq: 0,
+            wav_loops: HashMap::new(),
+            loop_sounds: HashMap::new(),
+            pending_sound_stops: Vec::new(),
             decal_names: crate::sound::decal_defaults().into_iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
             phys: None,
             dispcol: None,
@@ -559,6 +565,30 @@ impl Engine for GameEngine {
         crate::trace::trace(&g, q)
     }
 
+    fn point_contents(&self, p: [f32; 3]) -> i32 {
+        let g = self.0.lock();
+        match g.collision.as_ref() {
+            Some(cm) => cm.point_contents(p),
+            None => 0,
+        }
+    }
+
+    fn entity_ids(&self, out: &mut [u32]) -> usize {
+        let g = self.0.lock();
+        let mut n = 0;
+        for &i in &g.world.order {
+            if n * 2 + 1 >= out.len() {
+                break;
+            }
+            if let Some(Some(e)) = g.world.ents.get(i as usize) {
+                out[n * 2] = i;
+                out[n * 2 + 1] = e.serial;
+                n += 1;
+            }
+        }
+        n
+    }
+
     fn entities(&self) -> Vec<(u32, u32, String)> {
         let g = self.0.lock();
         let mut out = Vec::with_capacity(g.world.order.len());
@@ -588,6 +618,46 @@ impl Engine for GameEngine {
 
     fn pos_table(&self) -> usize {
         self.0.lock().world.pos_ptr()
+    }
+
+    fn ang_table(&self) -> usize {
+        self.0.lock().world.ang_ptr()
+    }
+
+    fn phys_valid(&self, idx: usize) -> bool {
+        self.0.lock().phys_body(idx).is_some()
+    }
+
+    fn bone_xform(&self, idx: usize, bone: usize) -> Option<[f32; 6]> {
+        let mut g = self.0.lock();
+        if g.world.ents.get(idx).and_then(|e| e.as_ref()).is_none() {
+            return None;
+        }
+        let bones = g.setup_bones(idx)?;
+        let m = bones.get(bone)?;
+        let a = mdl::math::matrix_angles(m);
+        Some([m[0][3], m[1][3], m[2][3], a[0], a[1], a[2]])
+    }
+
+    fn dyn_velocity(&self, idx: usize) -> Option<[f32; 3]> {
+        let g = self.0.lock();
+        if idx >= 1 && idx <= g.players.len() {
+            return None;
+        }
+        let (b, p) = (g.phys_body(idx)?, g.phys.as_ref()?);
+        if p.world.motion_type(b) == Some(physics::MotionType::Dynamic) {
+            return Some(p.world.get_velocity(b).unwrap_or([0.0; 3]));
+        }
+        None
+    }
+
+    fn phys_vel(&self, idx: usize, bone: usize) -> [f32; 3] {
+        let g = self.0.lock();
+        let body = if bone > 0 { g.phys_ragdoll_body(idx, bone) } else { g.phys_body(idx) };
+        match (g.phys.as_ref(), body) {
+            (Some(p), Some(b)) => p.world.get_velocity(b).unwrap_or([0.0; 3]),
+            _ => [0.0; 3],
+        }
     }
 
     fn hotf_table(&self) -> usize {
@@ -712,8 +782,14 @@ impl Engine for GameEngine {
                 };
                 return EVal::Bool(ls == 0);
             }
-            "angles" | "prop:m_angRotation" if !is_player => {
+            "angles" if !is_player => {
+                return EVal::Vec(g.abs_angles(idx));
+            }
+            "prop:m_angRotation" | "localangles" if !is_player => {
                 return EVal::Vec(g.get_angles(idx));
+            }
+            "localorigin" if !is_player => {
+                return EVal::Vec(g.get_origin_local(idx));
             }
             "origin" if !is_player => {
                 let v = |i: usize, n: &str| match g.world.get(i, n) {
@@ -957,7 +1033,15 @@ impl Engine for GameEngine {
             "model" => {
                 if let EVal::Str(s) = &v {
                     let mi = g.precache(TABLE_MODELPRECACHE, s);
-                    return g.world.set(idx, "m_nModelIndex", Value::Int(mi));
+                    let prev = g.world.get(idx, "m_nModelIndex").cloned();
+                    let ok = g.world.set(idx, "m_nModelIndex", Value::Int(mi));
+                    if prev != Some(Value::Int(mi)) {
+                        let n = g.studio_for(idx).map(|st| st.poses.len().min(mdl::studio::MAXSTUDIOPOSEPARAM)).unwrap_or(0);
+                        if n > 0 {
+                            g.anim_set_poses_n(idx, &vec![0.0f32; n]);
+                        }
+                    }
+                    return ok;
                 }
                 return false;
             }
@@ -993,6 +1077,21 @@ impl Engine for GameEngine {
             _ => {}
         }
         let is_player = g.world.ents[idx].as_ref().map(|e| g.world.reg.classes[e.class].name == "CGMOD_Player").unwrap_or(false);
+        let (key, v) = match (key, v) {
+            ("angles", EVal::Vec(a)) if !is_player && g.move_parent(idx).is_some() => ("localangles", EVal::Vec(g.world_to_parent(idx, None, Some(a)).1)),
+            ("origin", EVal::Vec(o)) if !is_player && g.move_parent(idx).is_some() => ("localorigin", EVal::Vec(g.world_to_parent(idx, Some(o), None).0)),
+            (k, v) => (k, v),
+        };
+        let key = if key == "localangles" { "angles" } else { key };
+        if !is_player && key == "localorigin" {
+            if let EVal::Vec(o) = v {
+                let ok = g.set_origin(idx, o);
+                g.phys_teleport(idx);
+                g.touch_simtime(idx);
+                return ok;
+            }
+            return false;
+        }
         if !is_player && (key == "angles" || key == "prop:m_angRotation") {
             if let EVal::Vec(a) = v {
                 g.set_angles(idx, a);
@@ -1099,6 +1198,11 @@ impl Engine for GameEngine {
             }
         }
         g.phys_remove(idx);
+        if let Some(list) = g.loop_sounds.remove(&idx) {
+            for (snd, ch) in list {
+                g.pending_sound_stops.push((idx, ch, snd));
+            }
+        }
         g.world.remove(idx);
         g.classnames.remove(&idx);
         g.map_entities.remove(&idx);
@@ -1157,6 +1261,15 @@ impl Engine for GameEngine {
 
     fn precache_sound(&mut self, path: &str) -> i32 {
         self.0.lock().precache(TABLE_SOUNDPRECACHE, path)
+    }
+
+    fn push_net(&self, target: gmod::engine::Target, data: Vec<u8>, bits: usize, unreliable: bool) -> bool {
+        let mut g = self.0.lock();
+        if g.players.iter().all(|p| p.is_none()) {
+            return true;
+        }
+        g.outbox.push(EngineCmd::Net { target, data, bits, unreliable });
+        true
     }
 
     fn command(&mut self, cmd: EngineCmd) {
@@ -1263,14 +1376,15 @@ impl Engine for GameEngine {
                     list.push((idx as u32, true, [0.0; 3], [0.0; 3]));
                     continue;
                 }
-                let origin = match g.world.get(idx, "m_vecOrigin") {
-                    Some(Value::Vector(v)) => *v,
-                    _ => continue,
-                };
+                let Some(origin) = g.world.origin_raw(idx) else { continue };
                 let o = [origin[0] as f64, origin[1] as f64, origin[2] as f64];
-                let (lo, hi) = match (g.world.get(idx, "m_vecMins"), g.world.get(idx, "m_vecMaxs")) {
-                    (Some(Value::Vector(mn)), Some(Value::Vector(mx))) => {
-                        let ang = g.get_angles(idx);
+                let (wmn, wmx, wang) = g.world.mins_maxs_ang(idx);
+                let (lo, hi) = match (wmn, wmx) {
+                    (Some(mn), Some(mx)) => {
+                        let ang = match wang {
+                            Some(a) => a,
+                            None => g.get_angles(idx),
+                        };
                         let (mn, mx) = ([mn[0] as f64, mn[1] as f64, mn[2] as f64], [mx[0] as f64, mx[1] as f64, mx[2] as f64]);
                         if ang == [0.0; 3] {
                             ([o[0] + mn[0], o[1] + mn[1], o[2] + mn[2]], [o[0] + mx[0], o[1] + mx[1], o[2] + mx[2]])
@@ -1594,13 +1708,10 @@ fn player_set(g: &mut Game, idx: usize, key: &str, v: EVal) -> bool {
                 Some(Value::Int(h)) => idx_of_handle(*h),
                 _ => None,
             };
-            let mut pos = vec(g, idx, "m_vecOrigin");
-            let mut ang = vec(g, idx, "m_angRotation");
-            if let Some(op) = old_parent.filter(|&p| g.world.ents.get(p).map(|e| e.is_some()).unwrap_or(false)) {
-                let (pp, pa) = (vec(g, op, "m_vecOrigin"), vec(g, op, "m_angRotation"));
-                pos = local_to_world(pos, pp, pa);
-                ang = [ang[0] + pa[0], ang[1] + pa[1], ang[2] + pa[2]];
-            }
+            let _ = (old_parent, vec);
+            let am = g.abs_matrix(idx);
+            let mut pos = [am[0][3], am[1][3], am[2][3]];
+            let mut ang = crate::ragdoll::matrix_angles(&am);
             let hv = match parent {
                 Some(t) => {
                     let fx = match g.world.get(idx, "m_fEffects") {
@@ -1612,9 +1723,13 @@ fn player_set(g: &mut Game, idx: usize, key: &str, v: EVal) -> bool {
                         pos = [0.0; 3];
                         ang = [0.0; 3];
                     } else {
-                        let (pp, pa) = (vec(g, t, "m_vecOrigin"), vec(g, t, "m_angRotation"));
-                        pos = world_to_local(pos, pp, pa);
-                        ang = [ang[0] - pa[0], ang[1] - pa[1], ang[2] - pa[2]];
+                        let inv = mat_invert(&g.abs_matrix(t));
+                        let mut lp = [0.0f32; 3];
+                        for i in 0..3 {
+                            lp[i] = inv[i][0] * pos[0] + inv[i][1] * pos[1] + inv[i][2] * pos[2] + inv[i][3];
+                        }
+                        ang = crate::ragdoll::matrix_angles(&mdl::anim::concat(&inv, &crate::ragdoll::angle_matrix(ang, [0.0; 3])));
+                        pos = lp;
                     }
                     g.handle(t) as i32
                 }
@@ -1675,6 +1790,19 @@ fn basis(a: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3]) {
     let r = [-sr * sp * cy + cr * sy, -sr * sp * sy - cr * cy, -sr * cp];
     let u = [cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp];
     (f, r, u)
+}
+
+fn mat_invert(m: &mdl::anim::Mat34) -> mdl::anim::Mat34 {
+    let mut o = [[0.0f32; 4]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            o[i][j] = m[j][i];
+        }
+    }
+    for i in 0..3 {
+        o[i][3] = -(o[i][0] * m[0][3] + o[i][1] * m[1][3] + o[i][2] * m[2][3]);
+    }
+    o
 }
 
 pub fn world_to_local(p: [f32; 3], origin: [f32; 3], ang: [f32; 3]) -> [f32; 3] {
@@ -1920,6 +2048,56 @@ impl Game {
             return true;
         }
         ok
+    }
+
+    pub fn move_parent(&self, idx: usize) -> Option<usize> {
+        match self.world.get(idx, "moveparent") {
+            Some(Value::Int(h)) => idx_of_handle(*h).filter(|&p| p != idx && self.world.ents.get(p).map(|e| e.is_some()).unwrap_or(false)),
+            _ => None,
+        }
+    }
+
+    fn local_origin_of(&self, idx: usize) -> [f32; 3] {
+        if idx >= 1 && idx <= self.players.len() {
+            if let Some(Some(p)) = self.players.get(idx - 1) {
+                return p.mv.origin;
+            }
+        }
+        self.get_origin_local(idx)
+    }
+
+    pub fn abs_matrix(&self, idx: usize) -> mdl::anim::Mat34 {
+        let mut m = crate::ragdoll::angle_matrix(self.get_angles(idx), self.local_origin_of(idx));
+        let mut cur = idx;
+        for _ in 0..8 {
+            let Some(p) = self.move_parent(cur) else { break };
+            let pm = crate::ragdoll::angle_matrix(self.get_angles(p), self.local_origin_of(p));
+            m = mdl::anim::concat(&pm, &m);
+            cur = p;
+        }
+        m
+    }
+
+    pub fn abs_angles(&self, idx: usize) -> [f32; 3] {
+        if self.move_parent(idx).is_none() {
+            return self.get_angles(idx);
+        }
+        crate::ragdoll::matrix_angles(&self.abs_matrix(idx))
+    }
+
+    pub fn world_to_parent(&self, idx: usize, pos: Option<[f32; 3]>, ang: Option<[f32; 3]>) -> ([f32; 3], [f32; 3]) {
+        let Some(p) = self.move_parent(idx) else { return (pos.unwrap_or([0.0; 3]), ang.unwrap_or([0.0; 3])) };
+        let pm = self.abs_matrix(p);
+        let inv = mat_invert(&pm);
+        let lp = pos.map(|v| {
+            let mut o = [0.0f32; 3];
+            for i in 0..3 {
+                o[i] = inv[i][0] * v[0] + inv[i][1] * v[1] + inv[i][2] * v[2] + inv[i][3];
+            }
+            o
+        });
+        let la = ang.map(|a| crate::ragdoll::matrix_angles(&mdl::anim::concat(&inv, &crate::ragdoll::angle_matrix(a, [0.0; 3]))));
+        (lp.unwrap_or([0.0; 3]), la.unwrap_or([0.0; 3]))
     }
 
     pub fn set_origin(&mut self, idx: usize, o: [f32; 3]) -> bool {

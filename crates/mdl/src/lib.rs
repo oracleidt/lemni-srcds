@@ -12,6 +12,7 @@ pub struct Sequence {
     pub bbmax: [f32; 3],
     pub num_blends: i32,
     pub anim_flags: i32,
+    pub anims: Vec<i32>,
     pub movements: Vec<Movement>,
     pub ground_speed: f32,
     pub movement: [f32; 3],
@@ -22,6 +23,10 @@ pub struct Sequence {
     pub exit_node: i32,
     pub node_flags: i32,
     pub keyvalues: String,
+    pub group_size: [i32; 2],
+    pub param_index: [i32; 2],
+    pub param_start: [f32; 2],
+    pub param_end: [f32; 2],
 }
 
 #[derive(Debug, Clone, Default)]
@@ -100,6 +105,15 @@ pub struct Hitbox {
 }
 
 #[derive(Debug, Clone, Default)]
+pub struct AnimDesc {
+    pub name: String,
+    pub fps: f32,
+    pub flags: i32,
+    pub frames: i32,
+    pub movement: [f32; 3],
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct PoseParam {
     pub name: String,
     pub start: f32,
@@ -119,6 +133,7 @@ pub struct Model {
     pub flags: i32,
     pub bones: Vec<Bone>,
     pub sequences: Vec<Sequence>,
+    pub anims: Vec<AnimDesc>,
     pub bodyparts: Vec<BodyPart>,
     pub attachments: Vec<Attachment>,
     pub pose_params: Vec<PoseParam>,
@@ -267,6 +282,14 @@ pub fn parse(data: &[u8]) -> Option<Model> {
     let animindex = r.i32(184)? as usize;
     let numseq = count(r.i32(188)?, 65536);
     let seqindex = r.i32(192)? as usize;
+    for k in 0..numanim {
+        let a = animindex + k * 100;
+        let Some(name_rel) = r.i32(a + 4) else { break };
+        let nm = count(r.i32(a + 20).unwrap_or(0), 4096);
+        let mi = r.i32(a + 24).unwrap_or(0) as i64;
+        let movement = if nm > 0 && mi != 0 { r.vec3((a as i64 + mi) as usize + (nm - 1) * 44 + 32).unwrap_or([0.0; 3]) } else { [0.0; 3] };
+        m.anims.push(AnimDesc { name: r.rel_str(a, name_rel), fps: r.f32(a + 8).unwrap_or(30.0), flags: r.i32(a + 12).unwrap_or(0), frames: r.i32(a + 16).unwrap_or(1), movement });
+    }
     for i in 0..numseq {
         let s = seqindex + i * 212;
         let Some(label_rel) = r.i32(s + 4) else { break };
@@ -368,6 +391,20 @@ pub fn parse(data: &[u8]) -> Option<Model> {
                 }
             }
         }
+        seq.group_size = [r.i32(s + 68).unwrap_or(1).max(1), r.i32(s + 72).unwrap_or(1).max(1)];
+        seq.param_index = [r.i32(s + 76).unwrap_or(-1), r.i32(s + 80).unwrap_or(-1)];
+        seq.param_start = [r.f32(s + 84).unwrap_or(0.0), r.f32(s + 88).unwrap_or(0.0)];
+        seq.param_end = [r.f32(s + 92).unwrap_or(0.0), r.f32(s + 96).unwrap_or(0.0)];
+        let aii = r.i32(s + 60).unwrap_or(0);
+        if aii != 0 {
+            let nb = count(r.i32(s + 56).unwrap_or(1), 64).max(1);
+            for b in 0..nb {
+                let ai = r.i16((s as i64 + aii as i64) as usize + b * 2).unwrap_or(-1);
+                if ai >= 0 && (ai as usize) < numanim {
+                    seq.anims.push(ai as i32);
+                }
+            }
+        }
         m.sequences.push(seq);
     }
     let numnodes = count(r.i32(248).unwrap_or(0), 64);
@@ -433,6 +470,17 @@ pub fn parse(data: &[u8]) -> Option<Model> {
         let Some(name_rel) = r.i32(p) else { break };
         m.pose_params.push(PoseParam { name: r.rel_str(p, name_rel), start: r.f32(p + 8).unwrap_or(0.0), end: r.f32(p + 12).unwrap_or(1.0) });
     }
+    for si in 0..m.sequences.len() {
+        if m.sequences[si].anims.len() > 1 {
+            let raw: Vec<f32> = m.pose_params.iter().map(|p| if p.end != p.start { ((0.0 - p.start) / (p.end - p.start)).clamp(0.0, 1.0) } else { 0.0 }).collect();
+            if let Some((d, mv)) = m.blend_timing(si, &raw) {
+                let seq = &mut m.sequences[si];
+                seq.duration = d;
+                seq.movement = mv;
+                seq.ground_speed = if d > 0.0 { (mv[0] * mv[0] + mv[1] * mv[1] + mv[2] * mv[2]).sqrt() / d } else { 0.0 };
+            }
+        }
+    }
     m.surface_prop = r.rel_str(0, r.i32(308)?);
     let kvindex = r.i32(312)?;
     let kvsize = r.i32(316)?;
@@ -481,6 +529,54 @@ impl Model {
             return 0;
         }
         (body / bp.base) % n
+    }
+
+    fn local_pose(&self, seq: &Sequence, axis: usize, norm: &[f32]) -> (usize, f32) {
+        let gs = seq.group_size[axis].max(1) as usize;
+        let pi = seq.param_index[axis];
+        if gs <= 1 || pi < 0 {
+            return (0, 0.0);
+        }
+        let Some(pp) = self.pose_params.get(pi as usize) else { return (0, 0.0) };
+        let real = norm.get(pi as usize).copied().unwrap_or(0.0) * (pp.end - pp.start) + pp.start;
+        let (ps, pe) = (seq.param_start[axis], seq.param_end[axis]);
+        let v = if ps != pe { ((real - ps) / (pe - ps)).clamp(0.0, 1.0) } else { 0.0 };
+        let pos = v * (gs - 1) as f32;
+        let mut idx = pos as usize;
+        if idx >= gs - 1 {
+            idx = gs - 2;
+        }
+        (idx, pos - idx as f32)
+    }
+
+    pub fn blend_timing(&self, si: usize, norm: &[f32]) -> Option<(f32, [f32; 3])> {
+        let seq = self.sequences.get(si)?;
+        let (i0, s0) = self.local_pose(seq, 0, norm);
+        let (i1, s1) = self.local_pose(seq, 1, norm);
+        let gs0 = seq.group_size[0].max(1) as usize;
+        let pick = |x: usize, y: usize| -> Option<&AnimDesc> {
+            let k = y * gs0 + x;
+            seq.anims.get(k).or_else(|| seq.anims.last()).and_then(|&a| self.anims.get(a as usize))
+        };
+        let parts = [(i0, i1, (1.0 - s0) * (1.0 - s1)), (i0 + 1, i1, s0 * (1.0 - s1)), (i0, i1 + 1, (1.0 - s0) * s1), (i0 + 1, i1 + 1, s0 * s1)];
+        let mut cps = 0.0f32;
+        let mut mv = [0.0f32; 3];
+        for (x, y, w) in parts {
+            if w <= 0.0 {
+                continue;
+            }
+            let Some(a) = pick(x, y) else { continue };
+            if a.frames > 1 && a.fps > 0.0 {
+                cps += a.fps / (a.frames - 1) as f32 * w;
+            }
+            for k in 0..3 {
+                mv[k] += a.movement[k] * w;
+            }
+        }
+        if cps <= 0.0 {
+            return None;
+        }
+        Some((1.0 / cps, mv))
     }
 
     pub fn set_anim_pose(&mut self, data: &[u8], local: &[([f32; 3], anim::Quat)]) {

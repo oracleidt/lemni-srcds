@@ -135,6 +135,21 @@ pub trait Engine: Send {
     fn pos_table(&self) -> usize {
         0
     }
+    fn ang_table(&self) -> usize {
+        0
+    }
+    fn phys_valid(&self, _idx: usize) -> bool {
+        false
+    }
+    fn dyn_velocity(&self, _idx: usize) -> Option<[f32; 3]> {
+        None
+    }
+    fn bone_xform(&self, _idx: usize, _bone: usize) -> Option<[f32; 6]> {
+        None
+    }
+    fn phys_vel(&self, _idx: usize, _bone: usize) -> [f32; 3] {
+        [0.0; 3]
+    }
     fn hotf_table(&self) -> usize {
         0
     }
@@ -171,6 +186,27 @@ pub trait Engine: Send {
     fn command(&mut self, cmd: EngineCmd);
     fn trace(&self, q: &TraceQuery) -> TraceHit {
         TraceHit { fraction: 1.0, endpos: q.end, entity: -1, ..Default::default() }
+    }
+    fn push_net(&self, _target: Target, _data: Vec<u8>, _bits: usize, _unreliable: bool) -> bool {
+        false
+    }
+
+    fn entity_ids(&self, out: &mut [u32]) -> usize {
+        let mut n = 0;
+        for (i, s, _) in self.entities() {
+            if n * 2 + 1 >= out.len() {
+                break;
+            }
+            out[n * 2] = i;
+            out[n * 2 + 1] = s;
+            n += 1;
+        }
+        n
+    }
+
+    fn point_contents(&self, p: [f32; 3]) -> i32 {
+        let h = self.trace(&TraceQuery { collision_group: 0, start: p, end: p, mins: [0.0; 3], maxs: [0.0; 3], mask: -1, filter: Vec::new(), ignore_world: false, world_only: true });
+        if h.startsolid { h.contents } else { 0 }
     }
     fn sound_props(&self, _: &str) -> Option<SoundDef> {
         None
@@ -272,6 +308,7 @@ pub struct TraceQuery {
     pub filter: Vec<u32>,
     pub ignore_world: bool,
     pub world_only: bool,
+    pub collision_group: i32,
 }
 
 #[derive(Debug, Clone, Default)]

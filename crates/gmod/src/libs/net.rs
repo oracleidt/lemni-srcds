@@ -299,9 +299,82 @@ fn targets_of(lua: &Lua, v: &Value) -> Vec<u32> {
     }
 }
 
+static FNET: parking_lot::RwLock<Option<Arc<Mutex<NetState>>>> = parking_lot::RwLock::new(None);
+
+fn fnet<R>(def: R, f: impl FnOnce(&mut NetState) -> R) -> R {
+    let g = FNET.read();
+    match g.as_ref() {
+        Some(s) => f(&mut s.lock()),
+        None => def,
+    }
+}
+
+extern "C" fn ffi_start(id: u32, unrel: i32) -> i32 {
+    fnet(0, |g| {
+        if g.out.is_some() {
+            return 0;
+        }
+        let mut w = BitWriter::with_capacity(64);
+        w.write_u8(0);
+        w.write_u16(id as u16);
+        g.out = Some((NetBuf { w, overflow: false }, unrel != 0));
+        1
+    })
+}
+
+extern "C" fn ffi_started() -> i32 {
+    fnet(0, |g| g.out.is_some() as i32)
+}
+
+extern "C" fn ffi_wuint(v: f64, bits: f64, signed: i32) {
+    fnet((), |g| {
+        if let Some((w, _)) = g.out.as_mut() {
+            let bits = to_bits(bits);
+            if signed != 0 {
+                w.sbits(cint_f64(v), bits);
+            } else {
+                w.ubits(cuint_f64(v) as u64, bits);
+            }
+        }
+    })
+}
+
+extern "C" fn ffi_broadcast() {
+    let Some((b, unreliable)) = fnet(None, |g| g.out.take()) else { return };
+    if b.overflow {
+        return;
+    }
+    let bits = b.w.bits_written();
+    let mut data = Some(b.w.into_bytes());
+    if !crate::ffiapi::with_direct(|e| e.push_net(Target::All, data.take().unwrap_or_default(), bits, unreliable)) {
+        if let Some(data) = data {
+            crate::ffiapi::with_mut((), |e| e.command(EngineCmd::Net { target: Target::All, data, bits, unreliable }));
+        }
+    }
+}
+
 pub fn install(rt: &Runtime, st: Arc<Mutex<NetState>>) -> mlua::Result<()> {
     let lua = &rt.lua;
     let n = lua.create_table()?;
+    *FNET.write() = Some(st.clone());
+    let ff = lua.create_table()?;
+    ff.set("start", ffi_start as extern "C" fn(u32, i32) -> i32 as usize as f64)?;
+    ff.set("started", ffi_started as extern "C" fn() -> i32 as usize as f64)?;
+    ff.set("wuint", ffi_wuint as extern "C" fn(f64, f64, i32) as usize as f64)?;
+    ff.set("broadcast", ffi_broadcast as extern "C" fn() as usize as f64)?;
+    n.set("__ffi", ff)?;
+    let s2 = st.clone();
+    n.set(
+        "__setprev",
+        lua.create_function(move |_, name: mlua::String| {
+            s2.lock().out_name = String::from_utf8_lossy(&name.as_bytes()).into_owned();
+            Ok(())
+        })?,
+    )?;
+    n.set(
+        "__id",
+        lua.create_function(|lua, name: mlua::String| Ok(ctx(lua).shared.lock().net_lookup.get(&String::from_utf8_lossy(&name.as_bytes()).to_ascii_lowercase()).copied()))?,
+    )?;
 
     let s = st.clone();
     n.set(
@@ -312,7 +385,8 @@ pub fn install(rt: &Runtime, st: Arc<Mutex<NetState>>) -> mlua::Result<()> {
             if started(&s) {
                 let c = ctx(lua);
                 c.shared.lock().errors += 1;
-                let stk = crate::lua_stack(lua, 1);
+                let lvl = if lua.inspect_stack(1).is_some_and(|d| crate::is_internal_src(d.source().source.as_deref().unwrap_or(""))) { 2 } else { 1 };
+                let stk = crate::lua_stack(lua, lvl);
                 c.print_error(&format!("\n{} Warning! A net message ({prev}) is already started! Discarding in favor of the new message! ({name})\n{}\n", crate::error_tag(&stk), stk));
             }
             let c = ctx(lua);

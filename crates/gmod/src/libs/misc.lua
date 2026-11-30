@@ -43,6 +43,7 @@ io = nil
 package.loaded.io = nil
 dofile = nil
 loadfile = nil
+__lemni_loadstring = loadstring
 load = nil
 loadstring = nil
 package.loadlib = nil

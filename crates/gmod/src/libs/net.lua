@@ -4,6 +4,41 @@ local rv, ra, rn = net.__ReadVectorRaw, net.__ReadAngleRaw, net.__ReadNormalRaw
 net.__WriteVectorRaw, net.__WriteAngleRaw, net.__WriteNormalRaw, net.__ReadVectorRaw, net.__ReadAngleRaw, net.__ReadNormalRaw = nil, nil, nil, nil, nil, nil
 local started, reading = __lemni_net_started, __lemni_net_reading
 local select = select
+do
+	local ff, net_id, set_prev = net.__ffi, net.__id, net.__setprev
+	net.__ffi, net.__id, net.__setprev = nil, nil, nil
+	local raw_start, raw_wuint, raw_wint, raw_bcast = net.Start, net.WriteUInt, net.WriteInt, net.Broadcast
+	local raw_started = started
+	local c_start, c_started, c_wuint, c_bcast
+	function __lemni_net_ffibind(cf)
+		c_start = cf(ff.start, "int(*)(uint32_t, int)")
+		c_started = cf(ff.started, "int(*)(void)")
+		c_wuint = cf(ff.wuint, "void(*)(double, double, int)")
+		c_bcast = cf(ff.broadcast, "void(*)(void)")
+	end
+	started = function() if c_started then return c_started() ~= 0 end return raw_started() end
+	local NID = {}
+	local type = type
+	local cur
+	function net.Start(name, unrel)
+		local id = NID[name]
+		if id and c_start and c_start(id, (unrel and unrel ~= 0) and 1 or 0) ~= 0 then cur = name return true end
+		if cur and c_started and c_started() ~= 0 then set_prev(cur) end
+		local r = raw_start(name, unrel)
+		cur = name
+		if not id and type(name) == "string" then NID[name] = net_id(name) end
+		return r
+	end
+	function net.WriteUInt(v, bits)
+		if c_wuint and type(v) == "number" and type(bits) == "number" then c_wuint(v, bits, 0) return end
+		return raw_wuint(v, bits)
+	end
+	function net.WriteInt(v, bits)
+		if c_wuint and type(v) == "number" and type(bits) == "number" then c_wuint(v, bits, 1) return end
+		return raw_wint(v, bits)
+	end
+	function net.Broadcast() if c_bcast then return c_bcast() end return raw_bcast() end
+end
 
 function net.WriteVector(...)
 	if not started() then return end
@@ -127,13 +162,33 @@ function __lemni_send_nwvar(target, ent, kind, name, value)
 	end
 end
 function __lemni_nw_flush()
+	if __lemni_remove_flush then __lemni_remove_flush() end
 	local n = #NW_ORDER
 	if n == 0 then return end
 	local order, pending = NW_ORDER, NW_PENDING
 	NW_ORDER, NW_PENDING = {}, {}
+	local born, now = __lemni_born, engine.TickCount()
 	for i = 1, n do
 		local ent = order[i]
 		local q = pending[ent]
+		if q and born and IsValid(ent) then
+			local bo = born[ent:EntIndex()]
+			local hold = bo ~= nil and bo >= now - 1
+			if not hold then
+				for j = 1, #q do
+					local v = q[q[j]][2]
+					if type(v) ~= "number" and type(v) ~= "string" and type(v) ~= "boolean" and IsEntity(v) and IsValid(v) and (born[v:EntIndex()] or -10) >= now - 1 then
+						hold = true
+						break
+					end
+				end
+			end
+			if hold then
+				NW_PENDING[ent] = q
+				NW_ORDER[#NW_ORDER + 1] = ent
+				q = nil
+			end
+		end
 		if q and IsValid(ent) then
 			for j = 1, #q do
 				local name = q[j]

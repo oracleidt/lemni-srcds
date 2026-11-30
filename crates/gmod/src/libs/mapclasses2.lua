@@ -1344,6 +1344,26 @@ FIRE.input.extinguishtemporary = function(e, s) fire_stop(e, s) end
 FIRE.remove = function(e, s) if isvalid(s.ps) then s.ps:Remove() end end
 MC.env_fire = FIRE
 
+local WIND_KV = { minwind = { "m_iMinWind", true }, maxwind = { "m_iMaxWind", true }, mingust = { "m_iMinGust", true }, maxgust = { "m_iMaxGust", true }, mingustdelay = { "m_flMinGustDelay" }, maxgustdelay = { "m_flMaxGustDelay" }, gustduration = { "m_flGustDuration" }, gustdirchange = { "m_iGustDirChange", true } }
+local function wind_kv(e, k, v)
+	local m = WIND_KV[k]
+	if not m then return end
+	local n = tonumber(v) or 0
+	if m[2] then setprop(e, m[1], floor(n)) else setfloat(e, m[1], n) end
+end
+local WIND = { input = {}, brushphys = false }
+WIND.init = function(e, s, kv)
+	for k, m in pairs(WIND_KV) do wind_kv(e, k, kv[k] or (k == "mingustdelay" and "10") or (k == "maxgustdelay" and "20") or (k == "gustduration" and "5") or "0") end
+	local yaw = e:GetAngles().y % 360
+	setprop(e, "m_iInitialWindDir", floor(yaw))
+	setfloat(e, "m_flInitialWindSpeed", 0)
+	setprop(e, "m_iWindSeed", 0)
+	setfloat(e, "m_flStartTime", engine.TickInterval and engine.TickInterval() or 0.015)
+	setprop(e, "m_nSolidType", 0)
+end
+WIND.keyvalue = function(e, s, k, v) wind_kv(e, k, v) end
+MC.env_wind = WIND
+
 local PSYS = { input = {}, brushphys = false }
 PSYS.init = function(e, s, kv)
 	local idx = particle_index(kv.effect_name)

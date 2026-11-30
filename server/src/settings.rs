@@ -20,6 +20,7 @@ pub struct Settings {
     pub lua_obfuscate: i32,
     pub cpu_cores: Vec<usize>,
     pub smooth_vehicles: bool,
+    pub bot_wander: bool,
 }
 
 impl Default for Settings {
@@ -42,6 +43,7 @@ impl Default for Settings {
             lua_obfuscate: 0,
             cpu_cores: Vec::new(),
             smooth_vehicles: true,
+            bot_wander: false,
         }
     }
 }
@@ -84,6 +86,9 @@ show_ip = false
 ; Smoother vehicle handling than stock Source: progressive steering, eased throttle
 ; and a stability assist that keeps the car following the steering. Off = stock feel.
 smooth_vehicles = true
+; Bots added with the bot command walk around on their own, turning at walls.
+; Off = bots stand still like on a stock server.
+bot_wander = false
 
 [performance]
 ; Print a frame time breakdown every 10 seconds (same as lemni_perf 1).
@@ -182,6 +187,7 @@ impl Settings {
             ("performance", "cpu_cores") => self.cpu_cores = parse_cores(val),
             ("performance", "lua_gc_pause") => self.lua_gc_pause = n.map(|v| if v == 150 { 200 } else { v.clamp(50, 1000) as i32 }).unwrap_or(self.lua_gc_pause),
             ("gameplay", "smooth_vehicles") => self.smooth_vehicles = b.unwrap_or(self.smooth_vehicles),
+            ("gameplay", "bot_wander") => self.bot_wander = b.unwrap_or(self.bot_wander),
             ("security", "lua_obfuscate") => self.lua_obfuscate = n.map(|v| v.clamp(0, 2) as i32).unwrap_or(self.lua_obfuscate),
             _ => {}
         }

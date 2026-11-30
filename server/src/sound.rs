@@ -178,6 +178,23 @@ impl Server {
         if sound_num <= 0 {
             return;
         }
+        let ch = channel.clamp(0, 7) as u32;
+        if cmd.entity > 0 {
+            let ent = cmd.entity as usize;
+            if stop {
+                if let Some(list) = g.loop_sounds.get_mut(&ent) {
+                    list.retain(|&(s, c)| s != sound_num as u32 || c != ch);
+                    if list.is_empty() {
+                        g.loop_sounds.remove(&ent);
+                    }
+                }
+            } else if wave_loops(&mut g, &wave) {
+                let list = g.loop_sounds.entry(ent).or_default();
+                if !list.contains(&(sound_num as u32, ch)) {
+                    list.push((sound_num as u32, ch));
+                }
+            }
+        }
         let origin = cmd.origin.unwrap_or_else(|| g.origin_of(cmd.entity));
         g.sound_seq = (g.sound_seq + 1) & 1023;
         let info = SoundInfo {
@@ -374,6 +391,35 @@ impl Server {
             if let Some(c) = self.clients[s].as_mut() {
                 c.te_q.push(te.clone());
             }
+        }
+    }
+}
+
+fn wave_loops(g: &mut Game, wave: &str) -> bool {
+    let w = crate::sentence::strip_sound_chars(wave).replace('\\', "/").to_ascii_lowercase();
+    if let Some(l) = g.wav_loops.get(&w) {
+        return *l;
+    }
+    let path = if w.starts_with("sound/") { w.clone() } else { format!("sound/{w}") };
+    let l = w.ends_with(".wav") && g.vfs.as_ref().and_then(|v| v.read(&path, vfs::PathId::Game)).is_some_and(|b| crate::sentence::wav_loops(&b));
+    g.wav_loops.insert(w, l);
+    l
+}
+
+pub fn flush_sound_stops(server: &mut crate::server::Server) {
+    let stops = std::mem::take(&mut server.game.lock().pending_sound_stops);
+    if stops.is_empty() {
+        return;
+    }
+    for (ent, ch, snd) in stops {
+        let seq = {
+            let mut g = server.game.lock();
+            g.sound_seq = (g.sound_seq + 1) & 1023;
+            g.sound_seq
+        };
+        let info = SoundInfo { sequence: seq, entity: ent as i32, channel: ch, flags: SND_STOP as u32, sound_num: snd, ..Default::default() };
+        for c in server.clients.iter_mut().flatten() {
+            c.snd_q.push(info.clone());
         }
     }
 }

@@ -97,14 +97,14 @@ __lemni_vehicle_init = init_vehicle
 local base_spawn = EntityMeta.Spawn
 function EntityMeta:Spawn()
 	base_spawn(self)
-	if self:IsVehicle() then init_vehicle(self) end
+	if __lemni_isveh(self) then init_vehicle(self) end
 end
 
 local base_created = __lemni_map_ent_created
 function __lemni_map_ent_created(idx, kv)
 	base_created(idx, kv)
 	local e = wrap(idx)
-	if IsValid(e) and e:IsVehicle() then PENDING[#PENDING + 1] = e end
+	if IsValid(e) and __lemni_isveh(e) then PENDING[#PENDING + 1] = e end
 end
 
 local function hidehud(ply, on)
@@ -873,7 +873,7 @@ function __lemni_vehicle_use(ply, ent)
 		ply:ExitVehicle()
 		return true
 	end
-	if IsValid(ent) and ent:IsVehicle() then
+	if IsValid(ent) and string.sub(CLASSES[ent] or "", 1, 13) == "prop_vehicle_" then
 		init_vehicle(ent)
 		local s = STATE[ent]
 		if s and s.veh_locked then return true end
@@ -1069,7 +1069,7 @@ end
 
 local base_tdi = EntityMeta.TakeDamageInfo
 function EntityMeta:TakeDamageInfo(dmg)
-	if not self:IsVehicle() or not IsValid(self) then return base_tdi(self, dmg) end
+	if not IsValid(self) or not __lemni_isveh(self) then return base_tdi(self, dmg) end
 	if hook.Run("EntityTakeDamage", self, dmg) == true then return end
 	local i = eidx(self)
 	local force = dmg:GetDamageForce()
@@ -1106,7 +1106,7 @@ end
 local base_accept = __lemni_accept_input
 function __lemni_accept_input(idx, input, param, activator, caller, direct)
 	local e = wrap(idx)
-	if IsValid(e) and e:IsVehicle() then
+	if IsValid(e) and __lemni_isveh(e) then
 		local l = string.lower(tostring(input))
 		local s = state(e)
 		local i = eidx(e)

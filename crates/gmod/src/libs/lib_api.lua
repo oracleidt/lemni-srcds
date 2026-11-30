@@ -929,6 +929,15 @@ function ents.FindInSphere(pos, radius)
 	local out = {}
 	radius = tonumber(radius) or 0
 	local r2 = radius * radius
+	local cf, buf = E.c_findents, E.entbuf
+	if cf and buf then
+		local n, m = cf(1, pos.x, pos.y, pos.z, r2, 0, 0, buf, 32768), 0
+		for k = 0, n - 1 do
+			local e = wrap(buf[k])
+			if e ~= NULL then m = m + 1 out[m] = e end
+		end
+		return out
+	end
 	for _, i in ipairs(E.findents(1, pos.x, pos.y, pos.z, r2)) do
 		local e = wrap(i)
 		if e ~= NULL then out[#out + 1] = e end
@@ -939,6 +948,15 @@ function ents.FindInBox(mins, maxs)
 	local out = {}
 	local ax, ay, az = math.min(mins.x, maxs.x), math.min(mins.y, maxs.y), math.min(mins.z, maxs.z)
 	local bx, by, bz = math.max(mins.x, maxs.x), math.max(mins.y, maxs.y), math.max(mins.z, maxs.z)
+	local cf, buf = E.c_findents, E.entbuf
+	if cf and buf then
+		local n, m = cf(0, ax, ay, az, bx, by, bz, buf, 32768), 0
+		for k = 0, n - 1 do
+			local e = wrap(buf[k])
+			if e ~= NULL then m = m + 1 out[m] = e end
+		end
+		return out
+	end
 	for _, i in ipairs(E.findents(0, ax, ay, az, bx, by, bz)) do
 		local e = wrap(i)
 		if e ~= NULL then out[#out + 1] = e end

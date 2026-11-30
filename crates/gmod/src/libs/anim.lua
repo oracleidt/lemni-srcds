@@ -452,7 +452,7 @@ function EntityMeta:SequenceDuration(seq)
 	if i then
 		if seq == nil then seq = self:GetSequence() end
 		local d = aget(i, "anim:duration:" .. floor(tonumber(seq) or 0))
-		if d then return d end
+		if d and d > 0 then return d end
 	end
 	return base_seqdur(self, seq)
 end
@@ -472,6 +472,12 @@ end
 function EntityMeta:GetBonePosition(b)
 	local i = pidx(self)
 	b = floor(tonumber(b) or -1)
+	local cb = E.c_bonexform
+	if i and b >= 0 and cb then
+		local o = E.cfbuf
+		if cb(i, b, o) ~= 0 then return Vector(o[0], o[1], o[2]), Angle(o[3], o[4], o[5]) end
+		return base_bonepos(self, b)
+	end
 	if i and b >= 0 then
 		local x, y, z = E.get(i, "bone:pos:" .. b)
 		if x then

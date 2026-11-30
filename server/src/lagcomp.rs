@@ -207,7 +207,7 @@ impl Game {
 
     fn lag_trace_entity(&self, idx: usize, start: V3, end: V3) -> gmod::engine::TraceHit {
         let (mins, maxs) = self.lag_size(idx);
-        crate::trace::trace(self, &TraceQuery { start, end, mins, maxs, mask: MASK_PLAYERSOLID, filter: vec![idx as u32], ignore_world: false, world_only: false })
+        crate::trace::trace(self, &TraceQuery { collision_group: 0, start, end, mins, maxs, mask: MASK_PLAYERSOLID, filter: vec![idx as u32], ignore_world: false, world_only: false })
     }
 
     fn lag_record(&mut self, idx: usize, handle: u32, anims: bool) {

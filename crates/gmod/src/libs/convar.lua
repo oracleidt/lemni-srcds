@@ -51,3 +51,21 @@ function ConVarMeta:SetInt(v) cv.__Set(NAMES[self], tostring(math.floor(tonumber
 function ConVarMeta:SetBool(v) cv.__Set(NAMES[self], v and "1" or "0") end
 function ConVarMeta:Revert() cv.__Revert(NAMES[self]) end
 ConVarMeta.__tostring = function(s) return "ConVar [" .. NAMES[s] .. "]" end
+do
+	local raw = GetConVar_Internal
+	local NEG, nneg = {}, 0
+	if raw then
+		GetConVar_Internal = function(name)
+			if not GENP then GENP = u32ptr(cv.__GenPtr()) end
+			local g = GENP[0]
+			if NEG[name] == g then return nil end
+			local o = raw(name)
+			if o == nil and name ~= nil and name == name then
+				if nneg > 4096 then NEG, nneg = {}, 0 end
+				NEG[name] = g
+				nneg = nneg + 1
+			end
+			return o
+		end
+	end
+end

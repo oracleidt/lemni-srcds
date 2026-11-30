@@ -335,6 +335,10 @@ local function loadone(kind, global, lib, folder, key, cls)
 	exec(key)
 	local v = _G[global]
 	_G[global] = nil
+	if kind == "entities" and v and v.Type == nil and v.Base == nil then
+		MsgN("Refusing to load " .. cls .. " because it is missing Type and Base keys!")
+		return
+	end
 	local L = _G[lib]
 	if v and L and L.Register then
 		local ok, e = pcall(L.Register, v, cls)

@@ -18,7 +18,7 @@ struct EngWorld(Eng);
 
 impl EngWorld {
     fn trace(&self, start: Vec3, end: Vec3, mins: Vec3, maxs: Vec3, mask: i32) -> crate::engine::TraceHit {
-        let q = TraceQuery {
+        let q = TraceQuery { collision_group: 0,
             start: [start.x, start.y, start.z],
             end: [end.x, end.y, end.z],
             mins: [mins.x, mins.y, mins.z],

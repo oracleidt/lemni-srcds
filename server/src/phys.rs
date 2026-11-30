@@ -1,7 +1,7 @@
 use crate::game::{Game, TABLE_MODELPRECACHE};
 use physics::{BodyId, BodyParams, CollisionShape, ConstraintId, ConstraintParams, ContactEvent, MotionType, PhyFile, PhysWorld, SurfaceProps};
 use sendtable::Value;
-use std::collections::HashMap;
+type HashMap<K, V> = std::collections::HashMap<K, V, rustc_hash::FxBuildHasher>;
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -27,6 +27,7 @@ pub struct PhysState {
     pub last_sv_gravity: f32,
     pub shadows: std::collections::HashSet<usize>,
     pub held: std::collections::HashSet<usize>,
+    pub owner_nc: HashMap<usize, (usize, BodyId, BodyId)>,
 }
 
 pub fn load_surface_props(vfs: Option<&vfs::Vfs>) -> SurfaceProps {
@@ -112,7 +113,7 @@ impl PhysState {
         world.set_surfaces(load_surface_props(vfs));
         match physics::BspCollision::build(b) {
             Ok(col) => {
-                let mut cache: HashMap<String, u16> = HashMap::new();
+                let mut cache: HashMap<String, u16> = HashMap::default();
                 let table: Vec<u16> = col
                     .texinfo_names
                     .iter()
@@ -134,19 +135,20 @@ impl PhysState {
         tracing::info!("physics world built in {:?} ({} surfaceprops, {} world colliders)", t.elapsed(), world.surfaces().len(), world.world_collider_count());
         Self {
             world,
-            bodies: HashMap::new(),
-            shapes: HashMap::new(),
-            constraints: HashMap::new(),
-            pending_offset: HashMap::new(),
-            pending_material: HashMap::new(),
+            bodies: HashMap::default(),
+            shapes: HashMap::default(),
+            constraints: HashMap::default(),
+            pending_offset: HashMap::default(),
+            pending_material: HashMap::default(),
             contacts: Vec::new(),
             broken: Vec::new(),
-            ragdolls: HashMap::new(),
-            volumes: HashMap::new(),
+            ragdolls: HashMap::default(),
+            volumes: HashMap::default(),
             surface_data_seen: 0,
             last_sv_gravity: f32::NAN,
             shadows: std::collections::HashSet::new(),
             held: std::collections::HashSet::new(),
+            owner_nc: HashMap::default(),
         }
     }
 }
@@ -427,7 +429,55 @@ impl Game {
     }
 
     pub fn phys_step(&mut self, dt: f32) {
+        let parented: std::collections::HashSet<usize> = self.phys.as_ref().map(|p| p.bodies.keys().copied().filter(|&i| self.move_parent(i).is_some()).collect()).unwrap_or_default();
+        let np = self.players.len();
+        let owner_body = |o: usize| -> Option<BodyId> {
+            if o >= 1 && o <= np {
+                return self.players.get(o - 1).and_then(|p| p.as_ref()).and_then(|p| p.vphys.body);
+            }
+            self.phys.as_ref().and_then(|p| p.bodies.get(&o).map(|x| x.0))
+        };
+        let owners: HashMap<usize, (usize, BodyId)> = self
+            .phys
+            .as_ref()
+            .map(|p| {
+                p.bodies
+                    .keys()
+                    .filter_map(|&i| {
+                        let h = match self.world.get(i, "m_hOwnerEntity") {
+                            Some(Value::Int(h)) => *h,
+                            _ => return None,
+                        };
+                        if (h as i64 & 0x7fffff) == 0x7fffff {
+                            return None;
+                        }
+                        let o = (h & 0x1fff) as usize;
+                        if o == i {
+                            return None;
+                        }
+                        owner_body(o).map(|ob| (i, (o, ob)))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let Some(p) = self.phys.as_mut() else { return };
+        let stale_nc: Vec<usize> = p.owner_nc.iter().filter(|(i, (o, b, ob))| owners.get(*i) != Some(&(*o, *ob)) || p.bodies.get(*i).map(|x| x.0) != Some(*b)).map(|(i, _)| *i).collect();
+        for i in stale_nc {
+            if let Some((_, b, ob)) = p.owner_nc.remove(&i) {
+                p.world.remove_nocollide(b, ob);
+            }
+        }
+        for (i, (o, ob)) in owners {
+            if p.owner_nc.contains_key(&i) {
+                continue;
+            }
+            if let Some(&(b, _)) = p.bodies.get(&i) {
+                if !p.world.has_nocollide(b, ob) {
+                    p.world.add_nocollide(b, ob);
+                    p.owner_nc.insert(i, (o, b, ob));
+                }
+            }
+        }
         let stale_r: Vec<usize> = p.ragdolls.iter().filter(|(i, r)| self.world.ents.get(**i).and_then(|e| e.as_ref()).map(|e| e.serial != r.serial).unwrap_or(true)).map(|(i, _)| *i).collect();
         for i in stale_r {
             if let Some(r) = p.ragdolls.remove(&i) {
@@ -461,7 +511,7 @@ impl Game {
         let updates: Vec<(usize, [f32; 3], [f32; 3], [f32; 3])> = p
             .bodies
             .iter()
-            .filter(|(i, (b, _))| !p.ragdolls.contains_key(*i) && !p.world.is_asleep(*b) && p.world.motion_type(*b) == Some(MotionType::Dynamic))
+            .filter(|(i, (b, _))| !parented.contains(*i) && !p.ragdolls.contains_key(*i) && !p.world.is_asleep(*b) && p.world.motion_type(*b) == Some(MotionType::Dynamic))
             .filter_map(|(i, (b, _))| {
                 let (pos, ang) = p.world.get_pos_ang(*b)?;
                 let vel = p.world.get_velocity(*b).unwrap_or([0.0; 3]);

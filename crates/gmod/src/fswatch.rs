@@ -2,11 +2,17 @@ use notify::{RecursiveMode, Watcher as _};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+
+pub fn norm(p: &Path) -> String {
+    p.to_string_lossy().replace('\\', "/").to_ascii_lowercase()
+}
 
 #[derive(Default)]
 pub struct Watcher {
     dirty: Arc<AtomicBool>,
+    rescan: Arc<AtomicBool>,
+    changed: Arc<Mutex<HashSet<String>>>,
     inner: Option<notify::RecommendedWatcher>,
     roots: HashSet<PathBuf>,
     failed: HashSet<PathBuf>,
@@ -22,13 +28,27 @@ impl Watcher {
         }
         if self.inner.is_none() {
             let dirty = self.dirty.clone();
+            let rescan = self.rescan.clone();
+            let changed = self.changed.clone();
             let w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| match res {
                 Ok(ev) => {
-                    if ev.need_rescan() || ev.paths.iter().any(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lua"))) {
+                    if ev.need_rescan() {
+                        rescan.store(true, Ordering::Release);
                         dirty.store(true, Ordering::Release);
+                    } else {
+                        let lua: Vec<String> = ev.paths.iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lua"))).map(|p| norm(p)).collect();
+                        if !lua.is_empty() {
+                            if let Ok(mut c) = changed.lock() {
+                                c.extend(lua);
+                            }
+                            dirty.store(true, Ordering::Release);
+                        }
                     }
                 }
-                Err(_) => dirty.store(true, Ordering::Release),
+                Err(_) => {
+                    rescan.store(true, Ordering::Release);
+                    dirty.store(true, Ordering::Release);
+                }
             });
             match w {
                 Ok(w) => self.inner = Some(w),
@@ -49,6 +69,17 @@ impl Watcher {
 
     pub fn take(&self) -> bool {
         self.dirty.swap(false, Ordering::AcqRel)
+    }
+
+    pub fn take_changes(&self) -> Option<Option<Vec<String>>> {
+        if !self.dirty.swap(false, Ordering::AcqRel) {
+            return None;
+        }
+        let list: Vec<String> = self.changed.lock().map(|mut c| c.drain().collect()).unwrap_or_default();
+        if self.rescan.swap(false, Ordering::AcqRel) {
+            return Some(None);
+        }
+        Some(Some(list))
     }
 
     pub fn mark(&self) {

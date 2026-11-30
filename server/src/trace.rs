@@ -476,6 +476,38 @@ fn trace_grid(g: &Game, cands: &std::sync::Arc<Vec<(u32, u32, f32)>>) -> std::sy
     gr
 }
 
+fn should_collide(a: i32, b: i32) -> bool {
+    let (g0, g1) = if a > b { (b, a) } else { (a, b) };
+    if (g0 == 5 || g0 == 8) && g1 == 17 {
+        return false;
+    }
+    if g0 == 1 && g1 == 17 {
+        return true;
+    }
+    if g0 == 10 || g1 == 10 {
+        return false;
+    }
+    if g1 == 14 && g0 != 9 {
+        return false;
+    }
+    if g0 == 5 && g1 == 15 {
+        return false;
+    }
+    if g0 == 1 || g0 == 2 {
+        return false;
+    }
+    if g0 == 3 && g1 == 3 {
+        return false;
+    }
+    if g0 == 6 && g1 == 6 {
+        return false;
+    }
+    if g1 == 12 && g0 != 7 {
+        return false;
+    }
+    true
+}
+
 pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
     let mut best = TraceHit { fraction: 1.0, endpos: q.end, entity: -1, ..Default::default() };
     if !q.ignore_world {
@@ -638,6 +670,9 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                 continue;
             }
             let cix = &bidx[e.class];
+            if q.collision_group > 0 && !should_collide(q.collision_group, fi(e, cix.collision_group) as i32) {
+                continue;
+            }
             let is_player = idx <= nplayers;
             if is_player {
                 if g.players[idx - 1].is_none() || fi(e, cix.life_state) != 0 {

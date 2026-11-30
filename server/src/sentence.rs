@@ -196,6 +196,33 @@ impl Sentences {
     }
 }
 
+pub fn wav_loops(data: &[u8]) -> bool {
+    if data.len() < 12 || &data[0..4] != b"RIFF" || &data[8..12] != b"WAVE" {
+        return false;
+    }
+    let mut p = 12usize;
+    while p + 8 <= data.len() {
+        let id = &data[p..p + 4];
+        let size = u32::from_le_bytes([data[p + 4], data[p + 5], data[p + 6], data[p + 7]]) as usize;
+        let body = p + 8;
+        match id {
+            b"cue " if body + 4 <= data.len() => {
+                if u32::from_le_bytes([data[body], data[body + 1], data[body + 2], data[body + 3]]) > 0 {
+                    return true;
+                }
+            }
+            b"smpl" if body + 32 <= data.len() => {
+                if u32::from_le_bytes([data[body + 28], data[body + 29], data[body + 30], data[body + 31]]) > 0 {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        p = body + size + (size & 1);
+    }
+    false
+}
+
 pub fn wav_duration(data: &[u8]) -> Option<f32> {
     if data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WAVE" {
         let mut p = 12usize;

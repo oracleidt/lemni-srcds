@@ -11,7 +11,7 @@ use std::sync::Arc;
 use crate::chunk::ChunkMode;
 use crate::error::{Error, Result};
 use crate::function::Function;
-use crate::memory::{MemoryState, ALLOCATOR};
+use crate::memory::MemoryState;
 use crate::state::util::{callback_error_ext, ref_stack_pop};
 use crate::stdlib::StdLib;
 use crate::string::String;
@@ -111,13 +111,7 @@ impl RawLua {
     }
 
     pub(super) unsafe fn new(libs: StdLib, options: LuaOptions) -> XRc<ReentrantMutex<Self>> {
-        let mem_state: *mut MemoryState = Box::into_raw(Box::default());
-        let mut state = ffi::lua_newstate(ALLOCATOR, mem_state as *mut c_void);
-        // If state is null then switch to Lua internal allocator
-        if state.is_null() {
-            drop(Box::from_raw(mem_state));
-            state = ffi::luaL_newstate();
-        }
+        let state = ffi::luaL_newstate();
         assert!(!state.is_null(), "Failed to create a Lua VM");
 
         ffi::luaL_requiref(state, cstr!("_G"), ffi::luaopen_base, 1);

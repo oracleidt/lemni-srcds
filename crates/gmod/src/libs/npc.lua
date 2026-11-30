@@ -292,6 +292,7 @@ local function set_seq(st, seq, reset)
 		st.seq = seq
 		st.si = st.m.sequences[seq + 1]
 		st.cycle = 0
+		st.evc = -1
 		st.seqdone = false
 		st.par = (st.par + 1) % 8
 		setpropi(i, "m_nSequence", seq)
@@ -327,16 +328,47 @@ local function seq_dur(st)
 	if not si or not si.duration or si.duration <= 0 then return 0.5 end
 	return si.duration / max(0.05, st.rate or 1)
 end
+local function seq_events(st, si, a, b, wrapped)
+	local evs = si.events
+	if not evs then return end
+	local e = st.e
+	local t = SCRIPTED[st.idx] and TABLES[e]
+	local h = t and t.HandleAnimEvent
+	for k = 1, #evs do
+		local ev = evs[k]
+		local c = ev.cycle
+		local hit
+		if wrapped then hit = c > a or c <= b else hit = c > a and c <= b end
+		if hit then
+			local r
+			if h then r = call_ent(e, "HandleAnimEvent", ev.event, CurTime(), c, ev.type, ev.options) end
+			if r ~= true and ev.options ~= "" then
+				if ev.event == 1100 then
+					local inp, prm = string.match(ev.options, "^(%S+)%s*(.*)$")
+					if inp then __lemni_accept_input(st.idx, inp, prm or "", e, e, true) end
+				elseif ev.name == "AE_SV_PLAYSOUND" or ev.event == 1004 or ev.event == 1008 then
+					e:EmitSound(ev.options)
+				end
+			end
+		end
+	end
+end
 local function anim_tick(st, dt)
 	local si = st.si
 	if not si then return end
 	if si.duration and si.duration > 0 then
 		local c = st.cycle + dt * (st.rate or 1) / si.duration
+		if si.events and (st.rate or 1) > 0 then
+			local a = st.evc or st.cycle
+			if c >= 1 and si.looping then seq_events(st, si, a, c - floor(c), true)
+			else seq_events(st, si, a, min(c, 1), false) end
+		end
 		if c >= 1 then
 			if si.looping then c = c - floor(c) else c = 1 st.seqdone = true end
 		elseif c < 0 then
 			if si.looping then c = c - floor(c) else c = 0 end
 		end
+		st.evc = c
 		if c ~= st.cycle then
 			st.cycle = c
 			setprop(st.idx, "m_flCycle", c)
@@ -823,7 +855,9 @@ end
 local function face_tick(st, dt)
 	local d = normyaw((st.ideal_yaw or st.yaw) - st.yaw)
 	if abs(d) < 0.01 then return end
-	local mx = (st.yawspeed or 180) * dt
+	local ys = st.yawspeed or 180
+	if st.scripted then ys = ys * 10 end
+	local mx = ys * min(dt, 0.2)
 	local y
 	if abs(d) <= mx then y = st.ideal_yaw else y = st.yaw + (d > 0 and mx or -mx) end
 	st.yaw = normyaw(y)
@@ -983,6 +1017,20 @@ local function ground_tick(st, now, dt)
 	local e = st.e
 	local pos = e:GetPos()
 	if st.navjump then NAV.jump_tick(st, now, dt) return end
+	local nt = st.nav_target
+	if st.moving and st.goal and nt ~= nil then
+		if not IsValid(nt) then
+			stop_move(st)
+		elseif now >= (st.next_track or 0) then
+			st.next_track = now + 0.2
+			local tp = nt:GetPos()
+			if dist2d(tp, pos) <= (st.goal_tol or 24) and abs(tp.z - pos.z) < 72 then
+				arrive(st)
+				return
+			end
+			if st.goal:DistToSqr(tp) > 24 * 24 then move_to(st, tp, st.run, st.goal_tol, nt) end
+		end
+	end
 	if st.moving and st.route then
 		if now >= (st.next_simplify or 0) then NAV.simplify(st, false) end
 		local w = st.route[1]
@@ -1038,6 +1086,10 @@ local function ground_tick(st, now, dt)
 				NAV.refind(st)
 			end
 		end
+	end
+	if st.onground and not st.moving and not st.def.nogravity and not st.climbing and not st.navjump then
+		local tr = trace_hull(st, pos, pos - V(0, 0, 2))
+		if not tr.StartSolid and tr.Fraction >= 1 then st.onground = false st.vz = 0 end
 	end
 	if not st.onground and not st.def.nogravity and not st.climbing then
 		st.vz = (st.vz or 0) - cvnum("sv_gravity", 600) * dt
@@ -1999,7 +2051,7 @@ local function npc_die(st, dmg)
 	st.attack = nil
 	local e = st.e
 	local i = st.idx
-	E.setint(i, "health", 0)
+	if e:Health() > 0 then E.setint(i, "health", 0) end
 	setpropi(i, "m_lifeState", 1)
 	stop_move(st)
 	npc_cleanup(st)
@@ -2227,7 +2279,10 @@ local function npc_init(e, class)
 	if not def.fly and not def.nogravity then
 		local tr = trace_hull(st, pos + V(0, 0, 1), pos - V(0, 0, 2))
 		st.onground = tr.Fraction < 1 and not tr.StartSolid
-		if tr.StartSolid then st.onground = true end
+		if tr.StartSolid then
+			st.onground = true
+			Msg(string.format("NPC %s stuck in wall--level design error at (%.2f %.2f %.2f)\n", class or e:GetClass(), pos.x, pos.y, pos.z))
+		end
 	end
 	if def.brain == "turret" then st.turret_state = "closed" end
 	local eq = kvget(kv, "additionalequipment")
@@ -2249,7 +2304,12 @@ local function scripted_init(e)
 	st.cls = (t and t.m_iClass) or 8
 	st.yawspeed = (t and t.m_fMaxYawSpeed) or 200
 	if e:OBBMaxs():LengthSqr() < 1 then e:SetCollisionBounds(V(-13, -13, 0), V(13, 13, 72)) end
-	st.mins, st.maxs = e:OBBMins(), e:OBBMaxs()
+	local hb = pre and pre.hull and HULLS[pre.hull]
+	if hb then
+		st.mins, st.maxs = V(hb[1], hb[2], hb[3]), V(hb[4], hb[5], hb[6])
+	else
+		st.mins, st.maxs = e:OBBMins(), e:OBBMaxs()
+	end
 	st.radius = max(abs(st.mins.x), abs(st.maxs.x))
 	if e:Health() <= 0 then e:SetHealth(100) end
 	if e:GetMaxHealth() <= 0 or e:GetMaxHealth() < e:Health() then e:SetMaxHealth(e:Health()) end
@@ -2419,6 +2479,9 @@ local function task_start(st, id, data, now)
 		if name:find("ENEMY_LKP") then k = "enemylkp" elseif name:find("ENEMY") then k = "enemy" elseif name:find("TARGET") then k = "target" elseif name:find("PLAYER") then k = "player" elseif name:find("LASTPOSITION") then k = "last" elseif name:find("SAVEPOSITION") then k = "save" end
 		local p
 		if name == "TASK_GET_PATH_TO_RANDOM_NODE" then p = random_point(st, 64, max(128, n)) else p = goal_pos(st, k) end
+		local ge
+		if k == "enemy" then ge = st.enemy elseif k == "target" then ge = st.target elseif k == "player" then ge = nearest_player(st.e:GetPos(), 1e9) end
+		st.navgoal_ent = IsValid(ge) and ge or nil
 		if p then st.navgoal = p task_complete(st) else task_fail(st, "no path") end
 	elseif name == "TASK_FIND_COVER_FROM_ENEMY" or name == "TASK_FIND_LATERAL_COVER_FROM_ENEMY" or name == "TASK_FIND_NODE_COVER_FROM_ENEMY" or name == "TASK_FIND_FAR_NODE_COVER_FROM_ENEMY" or name == "TASK_FIND_NEAR_NODE_COVER_FROM_ENEMY" or name == "TASK_FIND_BACKAWAY_FROM_SAVEPOSITION" or name == "TASK_FIND_COVER_FROM_ORIGIN" or name == "TASK_MOVE_AWAY_PATH" then
 		local from = IsValid(st.enemy) and st.enemy:GetPos() or st.e:GetPos() + fwd_of(st.yaw) * 100
@@ -2428,7 +2491,15 @@ local function task_start(st, id, data, now)
 		st.navgoal = random_point(st, 64, max(128, n > 0 and n or 300))
 		if st.navgoal then task_complete(st) else task_fail(st, "no wander") end
 	elseif name:find("^TASK_RUN_PATH") or name:find("^TASK_WALK_PATH") or name == "TASK_STRAFE_PATH" then
-		if st.navgoal then move_to(st, st.navgoal, name:find("RUN") ~= nil, 24) end
+		if st.navgoal then
+			local ge = st.navgoal_ent
+			if IsValid(ge) then
+				local r = (st.maxs and st.maxs.x or 13) + ge:OBBMaxs().x + 12
+				move_to(st, ge:GetPos(), name:find("RUN") ~= nil, r, ge)
+			else
+				move_to(st, st.navgoal, name:find("RUN") ~= nil, 24)
+			end
+		end
 		task_complete(st)
 	elseif name == "TASK_WAIT_FOR_MOVEMENT" or name == "TASK_WAIT_FOR_MOVEMENT_STEP" then
 		if not st.moving then task_complete(st) end
@@ -2523,6 +2594,7 @@ local function lua_npc_think(st, now)
 	if st.task then task_tick(st, now) end
 	if st.moving and not st.attack and not st.firing then
 		local act = act_num(st.run and "ACT_RUN" or "ACT_WALK")
+		st.ideal_act = act
 		scripted_play_act(st, act)
 	elseif not st.moving and (st.actkey == "walk" or st.actkey == "run" or st.actkey == "ACT_WALK" or st.actkey == "ACT_RUN") and not st.sched_lock then
 		play(st, "idle")
@@ -2548,12 +2620,17 @@ local function npc_tick(st, now, dt)
 	if st.leap then leap_tick(st, now, dt)
 	else
 		st.macc = (st.macc or (st.idx % 3) * dt) + dt
-		local need = (st.moving or not st.onground) and 0.044 or 0.2
+		local need = (st.moving or not st.onground) and 0 or 0.2
 		if st.macc >= need then
 			local mdt = min(st.macc, 0.25)
 			st.macc = 0
 			if st.fly then fly_tick(st, now, mdt) else ground_tick(st, now, mdt) end
 		end
+	end
+	local og = st.onground and true or false
+	if st.flog ~= og then
+		st.flog = og
+		if og then st.e:AddFlags(1) else st.e:RemoveFlags(1) end
 	end
 	if st.face_target and IsValid(st.enemy) and not st.moving then face(st, st.enemy:GetPos()) end
 	face_tick(st, dt)
@@ -2932,6 +3009,7 @@ function NPCMeta:ResetIdealActivity(act) self:SetIdealActivity(act) end
 function NPCMeta:MaintainActivity()
 	local st = npc_st(self)
 	if not st then return end
+	if st.moving and not st.attack and not st.firing then return end
 	if st.ideal_act and st.act_num ~= st.ideal_act then scripted_play_act(st, st.ideal_act) end
 	if not st.moving and not st.attack and not st.firing and not st.task and st.seqdone and st.si and not st.si.looping then
 		st.ideal_act = nil
@@ -2941,7 +3019,7 @@ end
 function NPCMeta:GetMovementActivity() local st = npc_st(self) return st and act_num(st.run and "ACT_RUN" or "ACT_WALK") or -1 end
 function NPCMeta:SetMovementActivity(act) local st = npc_st(self) if st then st.run = act == act_num("ACT_RUN") end end
 function NPCMeta:GetIdealSequence() return self:GetSequence() end
-function NPCMeta:SetIdealSequence(s) local st = npc_st(self) if st then set_seq(st, s, true) end end
+function NPCMeta:SetIdealSequence(s) local st = npc_st(self) if st and s ~= st.seq then set_seq(st, s, true) end end
 function NPCMeta:GetMovementSequence() return self:GetSequence() end
 function NPCMeta:SetMovementSequence(s) end
 function NPCMeta:SetArrivalActivity() end
@@ -3020,7 +3098,14 @@ function NPCMeta:IsMoveYawLocked() return false end
 function NPCMeta:SetMoveYawLocked() end
 function NPCMeta:GetStepHeight() local st = npc_st(self) return st and st.step or 18 end
 function NPCMeta:SetStepHeight(h) local st = npc_st(self) if st then st.step = tonumber(h) or 18 end end
-function NPCMeta:GetNavType() local st = npc_st(self) return (st and st.fly) and 2 or 1 end
+function NPCMeta:GetNavType()
+	local st = npc_st(self)
+	if not st then return NAV_GROUND end
+	if st.fly then return NAV_FLY end
+	if st.navjump then return NAV_JUMP end
+	if st.climbing then return NAV_CLIMB end
+	return NAV_GROUND
+end
 function NPCMeta:SetNavType(t) local st = npc_st(self) if st then st.fly = t == 2 end end
 function NPCMeta:SetMaxRouteRebuildTime() end
 function NPCMeta:GetIdealYaw() local st = npc_st(self) return st and st.ideal_yaw or self:GetAngles().y end
@@ -3074,7 +3159,13 @@ function NPCMeta:SetSquad(name)
 	if not name or name == "" then st.squad = nil return end
 	st.squad = tostring(name)
 	SQUADS[st.squad] = SQUADS[st.squad] or setmetatable({}, { __mode = "k" })
+	local hostile = false
+	for m in pairs(SQUADS[st.squad]) do
+		local ms = IsValid(m) and npc_st(m)
+		if ms and m ~= self and (disp(st, m) == D_HT or disp(st, m) == D_FR or disp(ms, self) == D_HT or disp(ms, self) == D_FR) then hostile = true break end
+	end
 	SQUADS[st.squad][self] = true
+	if hostile then Msg(string.format("ERROR: Squad '%s' has enemies in it!\n", st.squad)) end
 end
 function NPCMeta:IsSquadLeader() local st = npc_st(self) if not st or not st.squad then return false end return squad_members(st.squad)[1] == self end
 function NPCMeta:GetNearestSquadMember()

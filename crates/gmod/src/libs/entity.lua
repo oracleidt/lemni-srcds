@@ -76,7 +76,20 @@ SERIAL[NULL] = -1
 TABLES[NULL] = nil
 
 E.u32ptr, E.i32ptr, E.f64ptr, E.f32ptr = __lemni_u32ptr, __lemni_i32ptr, __lemni_f64ptr, __lemni_f32ptr
-function __lemni_set_serp(addr) E.maxp = nil E.GENP = E.ents_gen_ptr and E.i32ptr(E.ents_gen_ptr()) or nil E.pcache, E.ecache = nil, nil E.SERP = E.u32ptr(addr) E.HOTP = E.i32ptr(E.hot_ptr()) E.HOTD = E.f64ptr(E.hot_ptr()) E.HOTF = E.f64ptr(E.hotf_ptr()) E.POSF = E.pos_ptr and E.f32ptr and E.f32ptr(E.pos_ptr()) or nil end
+if __lemni_cfunc and E.ffifn then
+	local cf, ft = __lemni_cfunc, E.ffifn
+	E.cfbuf = __lemni_cfbuf
+	E.c_pc = cf(ft.pointcontents, "int(*)(float, float, float)")
+	E.c_dynvel = cf(ft.dynvel, "int(*)(int, float*)")
+	E.c_physvalid = cf(ft.physvalid, "int(*)(int)")
+	E.c_physvel = cf(ft.physvel, "void(*)(int, int, float*)")
+	E.c_bonexform = cf(ft.bonexform, "int(*)(int, int, float*)")
+	E.c_entlist = cf(ft.entlist, "int(*)(uint32_t*, int)")
+	E.c_findents = cf(ft.findents, "int(*)(uint32_t, double, double, double, double, double, double, uint32_t*, int)")
+	E.entbuf = __lemni_entbuf
+	E.lbufs, E.lcur = __lemni_entbufs, 1
+end
+function __lemni_set_serp(addr) E.maxp = nil E.GENP = E.ents_gen_ptr and E.i32ptr(E.ents_gen_ptr()) or nil E.pcache, E.ecache = nil, nil E.SERP = E.u32ptr(addr) E.HOTP = E.i32ptr(E.hot_ptr()) E.HOTD = E.f64ptr(E.hot_ptr()) E.HOTF = E.f64ptr(E.hotf_ptr()) E.POSF = E.pos_ptr and E.f32ptr and E.f32ptr(E.pos_ptr()) or nil local ap = E.ang_ptr and E.ang_ptr() or 0 E.ANGF = ap ~= 0 and E.f32ptr and E.f32ptr(ap) or nil end
 E.HSLOT = { m_fFlags = 1, movetype = 2, m_iHealth = 3, m_lifeState = 4, m_fEffects = 5, m_PlayerClass = 6, m_nModelIndex = 7, m_Driving = 8, m_iClip1 = 9, m_iClip2 = 10, m_iPrimaryAmmoType = 11, m_iSecondaryAmmoType = 12, m_nSequence = 13, m_iObserverMode = 14, m_bIsTyping = 15 }
 E.HDSLOT = { m_flNextPrimaryAttack = 0, m_flNextSecondaryAttack = 1, m_flTimeWeaponIdle = 2, m_flNextAttack = 3 }
 function __lemni_hprop(i, k)
@@ -211,12 +224,37 @@ function EntityMeta:GetPos()
 	return V(x or 0, y or 0, z or 0)
 end
 function EntityMeta:SetPos(v) local i = IDX[self] if i and i >= 0 then E.setvec(i, "origin", v.x, v.y, v.z) end end
-function EntityMeta:GetAngles() return ang(self, "angles") end
+function EntityMeta:GetAngles()
+	local i = IDX[self]
+	local hp, af = E.HOTP, E.ANGF
+	if i and hp and af and i > 0 and i < 8192 then
+		local b = i * 32
+		if hp[b] ~= 0 and bit.band(hp[b + 31], 7) == 5 then
+			local o = i * 3
+			return A(af[o], af[o + 1], af[o + 2])
+		end
+	end
+	return ang(self, "angles")
+end
 function EntityMeta:SetAngles(a) local i = IDX[self] if i and i >= 0 then E.setvec(i, "angles", a.p, a.y, a.r) end end
-function EntityMeta:GetLocalPos() return self:GetPos() end
-function EntityMeta:SetLocalPos(v) self:SetPos(v) end
-function EntityMeta:GetLocalAngles() return self:GetAngles() end
-function EntityMeta:SetLocalAngles(a) self:SetAngles(a) end
+function EntityMeta:GetLocalPos()
+	local i = IDX[self]
+	if not i or i < 0 then return V(0, 0, 0) end
+	if self:IsPlayer() then return self:GetPos() end
+	local x, y, z = E.get(i, "localorigin")
+	if x == nil then return self:GetPos() end
+	return V(x, y, z)
+end
+function EntityMeta:SetLocalPos(v) local i = IDX[self] if i and i >= 0 then if self:IsPlayer() then return self:SetPos(v) end E.setvec(i, "localorigin", v.x, v.y, v.z) end end
+function EntityMeta:GetLocalAngles()
+	local i = IDX[self]
+	if not i or i < 0 then return A(0, 0, 0) end
+	if self:IsPlayer() then return self:GetAngles() end
+	local x, y, z = E.get(i, "localangles")
+	if x == nil then return self:GetAngles() end
+	return A(x, y, z)
+end
+function EntityMeta:SetLocalAngles(a) local i = IDX[self] if i and i >= 0 then if self:IsPlayer() then return self:SetAngles(a) end E.setvec(i, "localangles", a.p, a.y, a.r) end end
 function EntityMeta:GetNetworkOrigin() return self:GetPos() end
 function EntityMeta:GetNetworkAngles() return self:GetAngles() end
 function EntityMeta:GetVelocity()
@@ -227,6 +265,16 @@ function EntityMeta:GetVelocity()
 		if m ~= 0 and bit.band(m, 64) ~= 0 and bit.band(hp[b + 30], 7) == 7 then
 			local f, o = E.HOTF, i * 8
 			return V(f[o], f[o + 1], f[o + 2])
+		end
+		if m ~= 0 then
+			local f = E.c_dynvel
+			if f then
+				local b = E.cfbuf
+				if f(i, b) ~= 0 then return V(b[0], b[1], b[2]) end
+			else
+				local x, y, z = E.dynvel(i)
+				if x then return V(x, y, z) end
+			end
 		end
 	end
 	return vec(self, "velocity")
@@ -351,6 +399,7 @@ function EntityMeta:IsPlayer() return getmetatable(self) == PlayerMeta or rawequ
 function EntityMeta:IsNPC() return rawequal(debug.getmetatable(self), proxymt.NPC) end
 function EntityMeta:IsWeapon() return rawequal(debug.getmetatable(self), proxymt.Weapon) end
 function EntityMeta:IsVehicle() return rawequal(debug.getmetatable(self), proxymt.Vehicle) end
+function __lemni_isveh(e) return rawequal(debug.getmetatable(e), proxymt.Vehicle) end
 function EntityMeta:IsNextBot() return rawequal(debug.getmetatable(self), proxymt.NextBot) end
 function EntityMeta:IsRagdoll() return CLASSES[self] == "prop_ragdoll" end
 function EntityMeta:IsWorld() local i = IDX[self] return i == 0 or (i ~= nil and i >= 8192) end
@@ -393,6 +442,11 @@ function EntityMeta:GetDTString(i) local x = IDX[self] if not x or x < 0 then re
 
 local NWVARS = setmetatable({}, { __mode = "k" })
 local GLOBALS = {}
+E.nwcopy = function(v)
+	if isvector(v) then return Vector(v.x, v.y, v.z) end
+	if isangle(v) then return Angle(v.p, v.y, v.r) end
+	return v
+end
 local function nw(self)
 	local t = NWVARS[self]
 	if not t then t = {} NWVARS[self] = t end
@@ -408,11 +462,12 @@ for _, kind in ipairs({ "Angle", "Bool", "Entity", "Float", "Int", "String", "Ve
 			return defaults[kind]
 		end
 		if kind == "Entity" and not IsValid(v) then return def or NULL end
-		return v
+		return E.nwcopy(v)
 	end
 	EntityMeta["SetNW" .. kind] = function(self, k, v)
 		local t = nw(self)
 		local old = t[k]
+		v = E.nwcopy(v)
 		t[k] = v
 		if old ~= v and __lemni_send_nwvar and IDX[self] and IDX[self] >= 0 then
 			__lemni_send_nwvar(nil, self, kind, k, v)
@@ -442,11 +497,12 @@ for _, kind in ipairs({ "Angle", "Bool", "Entity", "Float", "Int", "String", "Ve
 	local defaults = { Angle = Angle(0, 0, 0), Bool = false, Float = 0, Int = 0, String = "", Vector = Vector(0, 0, 0) }
 	_G["GetGlobal" .. kind] = function(k, def)
 		local v = GLOBALS[k]
-		if v == nil then if def ~= nil then return def end return defaults[kind] end
-		return v
+		if v == nil then if def ~= nil then return def end return E.nwcopy(defaults[kind]) end
+		return E.nwcopy(v)
 	end
 	_G["SetGlobal" .. kind] = function(k, v)
 		local old = GLOBALS[k]
+		v = E.nwcopy(v)
 		GLOBALS[k] = v
 		if old ~= v and __lemni_send_nwvar then __lemni_send_nwvar(nil, nil, kind, k, v) end
 	end
@@ -637,10 +693,50 @@ local function allents()
 		for i = 1, n do out[i] = c[i] end
 		return out
 	end
-	local list = E.list()
 	local out = {}
-	for i = 1, #list, 3 do
-		out[#out + 1] = wrap(list[i], list[i + 1], list[i + 2])
+	local lf, bufs = E.c_entlist, E.lbufs
+	if lf and bufs then
+		local nb = bufs[E.lcur]
+		local n = lf(nb, 32768)
+		local pb, pn, pfull = E.lprevbuf, E.lprevn or 0, E.lprevfull
+		local full = {}
+		local i = 0
+		for j = 0, n - 1 do
+			local ni, ns = nb[j * 2], nb[j * 2 + 1]
+			local w
+			if pfull and i < pn and pb[i * 2] == ni and pb[i * 2 + 1] == ns then
+				w = pfull[i + 1]
+				i = i + 1
+			elseif pfull and i + 1 < pn and pb[i * 2 + 2] == ni and pb[i * 2 + 3] == ns then
+				w = pfull[i + 2]
+				i = i + 2
+			else
+				w = wrap(ni, ns)
+			end
+			full[j + 1] = w
+		end
+		E.lprevbuf, E.lprevn, E.lprevfull = nb, n, full
+		E.lcur = 3 - E.lcur
+		local hid = E.HIDDEN
+		if hid and next(hid) ~= nil then
+			local m = 0
+			for k = 0, n - 1 do
+				if hid[nb[k * 2]] ~= nb[k * 2 + 1] then m = m + 1 out[m] = full[k + 1] end
+			end
+		else
+			if gp then
+				full.gen, full.n = gp[0], n
+				E.ecache = full
+				for k = 1, n do out[k] = full[k] end
+				return out
+			end
+			for k = 1, n do out[k] = full[k] end
+		end
+	else
+		local list = E.list()
+		for i = 1, #list, 3 do
+			out[#out + 1] = wrap(list[i], list[i + 1], list[i + 2])
+		end
 	end
 	if gp then
 		c = { gen = gp[0], n = #out }
@@ -655,15 +751,68 @@ function ents.GetCount()
 	if gp and c and c.gen == gp[0] then return c.n end
 	return #allents()
 end
-function ents.GetEdictCount() local l, n = E.list(), 0 for i = 1, #l, 3 do if l[i] < 8192 then n = n + 1 end end return n end
+function ents.GetEdictCount() local lf, buf = E.c_entlist, E.entbuf if lf and buf then local m, n, hid = lf(buf, 32768), 0, E.HIDDEN or {} for k = 0, m - 1 do if buf[k * 2] < 8192 and hid[buf[k * 2]] ~= buf[k * 2 + 1] then n = n + 1 end end return n end local l, n = E.list(), 0 for i = 1, #l, 3 do if l[i] < 8192 then n = n + 1 end end return n end
 function ents.GetByIndex(i) return Entity(i) end
 function ents.FindByClass(pattern)
-	local out = {}
-	local pat = "^" .. string.PatternSafe(pattern):gsub("%%%*", ".*") .. "$"
-	local list = E.list()
-	for i = 1, #list, 3 do
-		if list[i + 2]:match(pat) then out[#out + 1] = wrap(list[i], list[i + 1], list[i + 2]) end
+	local gp = E.GENP
+	local fc = E.fbc
+	if not (gp and fc and fc.gen == gp[0]) then
+		fc = { gen = gp and gp[0] or -1, r = {} }
+		E.fbc = fc
 	end
+	local hit = gp and fc.r[pattern]
+	if not hit then
+		local wild = string.find(pattern, "*", 1, true)
+		local b, all = fc.b, fc.all
+		fc.q = (fc.q or 0) + 1
+		if not b and not wild and fc.q == 1 then
+			all = allents()
+			fc.all = all
+			hit = {}
+			local m = 0
+			for k = 1, #all do
+				local e = all[k]
+				local c = CLASSES[e] or ""
+				if c == "ai_hint" then c = "hint" end
+				if c == pattern then m = m + 1 hit[m] = e end
+			end
+			if gp then fc.r[pattern] = hit end
+			local out = {}
+			for k = 1, m do out[k] = hit[k] end
+			return out
+		end
+		if not b then
+			b, all = {}, all or allents()
+			for k = 1, #all do
+				local e = all[k]
+				local c = CLASSES[e] or ""
+				if c == "ai_hint" then c = "hint" end
+				local l = b[c]
+				if not l then l = {} b[c] = l end
+				l[#l + 1] = e
+			end
+			fc.b, fc.all = b, all
+		end
+		if wild then
+			local pat = "^" .. string.PatternSafe(pattern):gsub("%%%*", ".*") .. "$"
+			local ok, any = {}, false
+			for c in pairs(b) do if c == pattern or c:match(pat) then ok[c] = true any = true end end
+			hit = {}
+			if any then
+				for k = 1, #all do
+					local e = all[k]
+					local c = CLASSES[e] or ""
+					if c == "ai_hint" then c = "hint" end
+					if ok[c] then hit[#hit + 1] = e end
+				end
+			end
+		else
+			hit = b[pattern] or {}
+		end
+		if gp then fc.r[pattern] = hit end
+	end
+	local out = {}
+	for k = 1, #hit do out[k] = hit[k] end
 	return out
 end
 function ents.FindByName(name)
@@ -755,6 +904,7 @@ function ents.Create(class)
 	if class == "instanced_scripted_scene" then return nil end
 	local st, sc, kind = sent_info(class)
 	local idx, serial = E.create(class, sc, st and class or nil)
+	if idx then E.BORN[idx] = engine.TickCount() end
 	if not idx then return NULL end
 	cache[idx] = nil
 	local e = wrap(idx, serial, (not st and CLASS_ALIAS[class]) or class)
@@ -969,7 +1119,30 @@ function EntityMeta:Remove()
 	call_ent(self, "OnRemove")
 	SCRIPTED[i] = nil
 	THINK_NEXT[i] = nil
-	E.remove(i)
+	local q = E.RMQ
+	q[#q + 1] = i
+	q[#q + 1] = SERIAL[self]
+	local kids = E.CHILDREN[i]
+	if kids then
+		E.CHILDREN[i] = nil
+		for c in pairs(kids) do
+			local ci = IDX[c]
+			if ci and ci > 0 and valid(c) and not c:IsPlayer() and E.get(ci, "parent") == i then c:Remove() end
+		end
+	end
+end
+E.RMQ = {}
+E.CHILDREN = {}
+E.BORN = {}
+__lemni_born = E.BORN
+function __lemni_remove_flush()
+	local q = E.RMQ
+	if #q == 0 then return end
+	E.RMQ = {}
+	for k = 1, #q, 2 do
+		local i, sr = q[k], q[k + 1]
+		if sr == nil or E.serial(i) == sr then E.remove(i) end
+	end
 end
 
 function ents.CreateClientProp() return NULL end
@@ -1394,7 +1567,16 @@ end
 function EntityMeta:SetParent(p, att)
 	local i = eidx(self)
 	if not i then return end
-	E.setint(i, "parent", eidx(p) or -1)
+	local ch = E.CHILDREN
+	local old = E.get(i, "parent")
+	if old and old >= 0 and ch[old] then ch[old][self] = nil end
+	local np = eidx(p)
+	if np and np >= 0 then
+		local t = ch[np]
+		if not t then t = setmetatable({}, { __mode = "k" }) ch[np] = t end
+		t[self] = true
+	end
+	E.setint(i, "parent", np or -1)
 	if att then E.setint(i, "prop:m_iParentAttachment", math.max(0, math.floor(tonumber(att) or 0))) end
 end
 function EntityMeta:GetParent()
@@ -1592,7 +1774,7 @@ function EntityMeta:SequenceDuration(i)
 	if not m then return 0 end
 	if i == nil then i = num(self, "prop:m_nSequence") end
 	local s = m.sequences[(tonumber(i) or 0) + 1]
-	return s and s.duration or 0
+	return s and s.duration or 0.1
 end
 function EntityMeta:GetSequenceActivityName(i) local m = emdl(self) local s = m and m.sequences[(tonumber(i) or 0) + 1] return s and s.act or "" end
 function EntityMeta:GetSequenceActivity(i)
@@ -1774,7 +1956,15 @@ local function filter_list(filter, out)
 	if ft == "table" then
 		for _, f in pairs(filter) do
 			if type(f) == "string" then
-				for _, e in ipairs(ents.FindByClass(f)) do local i = IDX[e] if i and i >= 0 then out[#out + 1] = i end end
+				local gp = E.GENP
+				local g = gp and gp[0]
+				local c = TQ[f]
+				if not c or not g or c.gen ~= g then
+					c = { gen = g }
+					for _, e in ipairs(ents.FindByClass(f)) do local i = IDX[e] if i and i >= 0 then c[#c + 1] = i end end
+					TQ[f] = c
+				end
+				for k = 1, #c do out[#out + 1] = c[k] end
 			else
 				local i = IDX[f]
 				if i and i >= 0 then out[#out + 1] = i end
@@ -1799,6 +1989,8 @@ local function do_trace(t, hull)
 	local mask = t.mask or MASK_SOLID or 33570827
 	local flags = 0
 	if t.ignoreworld then flags = flags + 1 end
+	local cg = t.collisiongroup
+	if type(cg) == "number" and cg > 0 and cg < 256 then flags = flags + math.floor(cg) * 256 end
 	local filt = t.filter
 	local fn = type(filt) == "function" and filt or nil
 	local list
@@ -1910,8 +2102,9 @@ function util.IsInWorld(pos)
 	return not r[9]
 end
 function util.PointContents(pos)
-	local r = E.trace({ pos.x, pos.y, pos.z, pos.x, pos.y, pos.z, 0, 0, 0, 0, 0, 0 }, -1, {}, 2)
-	return r[9] and r[11] or 0
+	local f = E.c_pc
+	if f then return f(pos.x, pos.y, pos.z) end
+	return E.pointcontents(pos.x, pos.y, pos.z)
 end
 
 function EntityMeta:OBBMins() local a, b, c = E.get(IDX[self] or 0, "prop:m_vecMins") return Vector(a or 0, b or 0, c or 0) end
@@ -1936,10 +2129,13 @@ function EntityMeta:BoundingRadius() return (self:OBBMaxs() - self:OBBMins()):Le
 function EntityMeta:SetCollisionBounds(mn, mx)
 	local i = IDX[self]
 	if not i or i < 0 then return end
-	E.setvec(i, "prop:m_vecMins", mn.x, mn.y, mn.z)
-	E.setvec(i, "prop:m_vecMaxs", mx.x, mx.y, mx.z)
-	E.setvec(i, "prop:m_vecMinsPreScaled", mn.x, mn.y, mn.z)
-	E.setvec(i, "prop:m_vecMaxsPreScaled", mx.x, mx.y, mx.z)
+	local min, max = math.min, math.max
+	local ax, ay, az, bx, by, bz = mn.x, mn.y, mn.z, mx.x, mx.y, mx.z
+	local lx, ly, lz, hx, hy, hz = min(ax, bx), min(ay, by), min(az, bz), max(ax, bx), max(ay, by), max(az, bz)
+	E.setvec(i, "prop:m_vecMins", lx, ly, lz)
+	E.setvec(i, "prop:m_vecMaxs", hx, hy, hz)
+	E.setvec(i, "prop:m_vecMinsPreScaled", lx, ly, lz)
+	E.setvec(i, "prop:m_vecMaxsPreScaled", hx, hy, hz)
 end
 function EntityMeta:SetCollisionBoundsWS(a, b)
 	local p = self:GetPos()
@@ -2024,6 +2220,7 @@ MoveMeta.__index = MoveMeta
 local CF = setmetatable({}, { __mode = "k" })
 local MF = setmetatable({}, { __mode = "k" })
 local CMDS, MVS, OLDBTN = {}, {}, {}
+OLDBTN.cur = {}
 
 local function newcmd() local p = newproxy(false) dsetmt(p, CmdMeta) CF[p] = {} return p end
 local function newmv() local p = newproxy(false) dsetmt(p, MoveMeta) MF[p] = {} return p end
@@ -2146,6 +2343,7 @@ local function weapon_frame(ply, idx, buttons, old)
 		end
 	end
 	call_ent(w, "Think")
+	if rawget(t, "Tick") then call_ent(w, "Tick") end
 end
 
 function __lemni_cmd_pre(idx)
@@ -2159,14 +2357,15 @@ function __lemni_cmd_pre(idx)
 	cf.impulse, cf.mx, cf.my, cf.wheel, cf.num, cf.tick, cf.wsel = IO[8], IO[9], IO[10], IO[11], IO[12], IO[13], IO[22]
 	cf.seed = IO[23] or -1
 	__lemni_pred_seed = cf.seed
-	local op, oy, orr = cf.p, cf.y, cf.r
 	local g0 = E.MVGEN
 	hook.Run("StartCommand", ply, cmd)
+	local op, oy, orr = cf.p, cf.y, cf.r
 	local mv = MVS[idx]
 	if not mv then mv = newmv() MVS[idx] = mv end
 	local mf = MF[mv]
 	local old = OLDBTN[idx] or 0
 	mf.buttons, mf.old = cf.buttons, old
+	OLDBTN.cur[idx] = cf.buttons
 	mf.fwd, mf.side, mf.up = cf.fwd, cf.side, cf.up
 	mf.p, mf.y, mf.r = op, oy, orr
 	mf.mp, mf.my, mf.mr = cf.p, cf.y, cf.r
@@ -2197,6 +2396,20 @@ function __lemni_cmd_pre(idx)
 	end
 	local skip
 	if __lemni_vehicle_move and __lemni_vehicle_move(ply, mv) then skip = true else skip = hook.Run("Move", ply, mv) == true end
+	local aw = ply:GetActiveWeapon()
+	local awt = IsValid(aw) and SCRIPTED[IDX[aw]] and TABLES[aw]
+	if awt and rawget(awt, "FreezeMovement") and call_ent(aw, "FreezeMovement") == true then
+		local ea = ply:EyeAngles()
+		mf.mp, mf.my, mf.mr = ea.p, ea.y, ea.r
+	end
+	local mo2 = mf.origin
+	if mo2.x == IO[14] and mo2.y == IO[15] and mo2.z == IO[16] then
+		local cx, cy, cz = E.get(idx, "origin")
+		if cx and (cx ~= mo2.x or cy ~= mo2.y or cz ~= mo2.z) then
+			mo2.x, mo2.y, mo2.z = cx, cy, cz
+			mf.dirty = true
+		end
+	end
 	IO[1], IO[2], IO[3], IO[4] = tonumber(mf.buttons) or 0, tonumber(mf.fwd) or 0, tonumber(mf.side) or 0, tonumber(mf.up) or 0
 	IO[5], IO[6], IO[7] = tonumber(mf.mp) or 0, tonumber(mf.my) or 0, tonumber(mf.mr) or 0
 	IO[24], IO[25], IO[26] = tonumber(mf.p) or 0, tonumber(mf.y) or 0, tonumber(mf.r) or 0
@@ -2225,9 +2438,11 @@ function __lemni_cmd_post(idx)
 	local fin = hook.Run("FinishMove", ply, mv)
 	local buttons = mf.buttons or 0
 	local old = OLDBTN[idx] or 0
+	OLDBTN.cur[idx] = buttons
 	weapon_frame(ply, idx, buttons, old)
 	__lemni_pred_seed = -1
 	OLDBTN[idx] = buttons
+	OLDBTN.cur[idx] = nil
 	IO[14], IO[15], IO[16] = mf.origin.x, mf.origin.y, mf.origin.z
 	IO[17], IO[18], IO[19] = mf.vel.x, mf.vel.y, mf.vel.z
 	if mf.dirty or fin == true then E.setvec(idx, "velocity", mf.vel.x, mf.vel.y, mf.vel.z) end
@@ -2240,7 +2455,7 @@ function __lemni_cmd_post(idx)
 	return 0
 end
 
-function PlayerMeta:KeyDown(k) return bit.band(OLDBTN[IDX[self] or -1] or num(self, "buttons"), k) ~= 0 end
+function PlayerMeta:KeyDown(k) local i = IDX[self] or -1 return bit.band(OLDBTN.cur[i] or OLDBTN[i] or num(self, "buttons"), k) ~= 0 end
 function PlayerMeta:KeyDownLast(k) local m = MVS[IDX[self] or -1] return m ~= nil and bit.band(MF[m].old or 0, k) ~= 0 end
 function PlayerMeta:KeyPressed(k) local m = MVS[IDX[self] or -1] return m ~= nil and m:KeyPressed(k) end
 function PlayerMeta:KeyReleased(k) local m = MVS[IDX[self] or -1] return m ~= nil and m:KeyReleased(k) end
@@ -2601,7 +2816,8 @@ fire_bullets_body = function(self, bullet, suppress)
 	local dist = tonumber(bullet.Distance) or 56756
 	local damage = tonumber(bullet.Damage) or 1
 	local force = tonumber(bullet.Force) or 1
-	local filter = bullet.IgnoreEntity or self
+	local ign = bullet.IgnoreEntity
+	local filter = (IsValid(ign) and ign ~= self) and { self, ign } or self
 	local ammoid = bullet.AmmoType and game.GetAmmoID(bullet.AmmoType) or -1
 	if damage == 0 and ammoid > 0 then damage = game.GetAmmoPlayerDamage(ammoid) end
 	for shot = 1, n do
@@ -3218,7 +3434,12 @@ local function K(op) if __lemni_cur_bone and __lemni_cur_bone > 0 then return "p
 __lemni_physbackend = {
 	setpos = function(i, v) end,
 	setang = function(i, a) end,
-	getvel = function(i) local x, y, z = E.get(i, K("vel")) return Vector(x or 0, y or 0, z or 0) end,
+	getvel = function(i)
+		local f = E.c_physvel
+		if f then local b = E.cfbuf f(i, __lemni_cur_bone or 0, b) return Vector(b[0], b[1], b[2]) end
+		local x, y, z = E.physvel(i, __lemni_cur_bone or 0)
+		return Vector(x, y, z)
+	end,
 	setvel = function(i, v) E.setvec(i, K("vel"), vt(v)) end,
 	getangvel = function(i) local x, y, z = E.get(i, K("angvel")) return Vector(x or 0, y or 0, z or 0) end,
 	setangvel = function(i, v) E.setvec(i, K("angvel"), vt(v)) end,
@@ -3239,9 +3460,12 @@ local base_getphys = EntityMeta.GetPhysicsObject
 function EntityMeta:GetPhysicsObject()
 	local i = IDX[self]
 	if not i or i < 0 then return __lemni_null_phys end
-	if E.get(i, "phys_valid") ~= true and not self:IsPlayer() then return __lemni_null_phys end
+	local cpv = E.c_physvalid
+	local pv
+	if cpv then pv = cpv(i) ~= 0 else pv = E.physvalid(i) end
+	if not pv and not self:IsPlayer() then return __lemni_null_phys end
 	local p = base_getphys(self)
-	if p == __lemni_null_phys and E.get(i, "phys_valid") == true then
+	if p == __lemni_null_phys and pv then
 		__lemni_phys_reset(self)
 		p = base_getphys(self)
 	end
@@ -3659,7 +3883,7 @@ end
 __lemni_pickup_use = { prop_physics = 512, prop_physics_multiplayer = 512, prop_physics_override = 512, prop_physics_respawnable = 512, func_physbox = 0, func_physbox_multiplayer = 0 }
 local function do_use(ply, ent, first)
 	if hook.Run("PlayerUse", ply, ent) == false then return end
-	if ent:IsVehicle() then if first and __lemni_vehicle_use then __lemni_vehicle_use(ply, ent) end return end
+	if __lemni_isveh(ent) then if first and __lemni_vehicle_use then __lemni_vehicle_use(ply, ent) end return end
 	local i = IDX[ent]
 	local pu = __lemni_pickup_use[CLASSES[ent] or ""]
 	if pu and not SCRIPTED[i] then
@@ -3876,7 +4100,7 @@ function __lemni_player_use(idx, buttons, old)
 end
 local base_fire = EntityMeta.Fire
 function EntityMeta:Fire(input, param, delay, activator, caller)
-	if self:IsVehicle() and string.lower(tostring(input)) == "use" and IsValid(activator) and activator:IsPlayer() and (tonumber(delay) or 0) == 0 then
+	if __lemni_isveh(self) and string.lower(tostring(input)) == "use" and IsValid(activator) and activator:IsPlayer() and (tonumber(delay) or 0) == 0 then
 		__lemni_vehicle_use(activator, self)
 		return
 	end
