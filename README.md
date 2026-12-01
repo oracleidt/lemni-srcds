@@ -124,7 +124,7 @@ Options that map to a console variable only change its default value, so `server
 | Option | Default | Description |
 | --- | --- | --- |
 | `smooth_vehicles` | `true` | Smoother vehicle handling than stock. See [Smooth vehicles](#smooth-vehicles). `false` gives the stock Source handling. |
-| `bot_wander` | `false` | Bots added with the `bot` command walk around on their own and turn at walls. `false` keeps them standing still like on a stock server. |
+| `bot_wander` | `true` | Bots added with the `bot` command walk around on their own and turn at walls, like on a stock server. `false` keeps them standing still. |
 | `superadmin_host` | `false` | Superadmins count as the listen server host. See [Superadmins as host](#superadmins-as-host). |
 
 ### [performance]
@@ -163,7 +163,7 @@ show_ip = false
 
 [gameplay]
 smooth_vehicles = true
-bot_wander = false
+bot_wander = true
 superadmin_host = false
 
 [performance]

@@ -124,7 +124,7 @@ Les options liées à une variable console ne changent que sa valeur par défaut
 | Option | Défaut | Description |
 | --- | --- | --- |
 | `smooth_vehicles` | `true` | Conduite plus fluide que celle d'origine. Voir [Véhicules fluides](#véhicules-fluides). `false` redonne la conduite Source d'origine. |
-| `bot_wander` | `false` | Les bots ajoutés avec la commande `bot` se déplacent seuls et tournent devant les murs. `false` les laisse immobiles comme sur le serveur d'origine. |
+| `bot_wander` | `true` | Les bots ajoutés avec la commande `bot` se déplacent seuls et tournent devant les murs, comme sur le serveur d'origine. `false` les laisse immobiles. |
 | `superadmin_host` | `false` | Les superadmins comptent comme l'hôte du serveur. Voir [Superadmins comme hôte](#superadmins-comme-hôte). |
 
 ### [performance]
@@ -163,7 +163,7 @@ show_ip = false
 
 [gameplay]
 smooth_vehicles = true
-bot_wander = false
+bot_wander = true
 superadmin_host = false
 
 [performance]
