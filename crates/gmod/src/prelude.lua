@@ -1,9 +1,11 @@
-local ffi, clockaddr, rotaddr = ...
+local ffi, clockaddr, rotaddr, angvaddr = ...
 if clockaddr and clockaddr ~= 0 then
 	local clk = ffi.cast("const double*", clockaddr)
+	__lemni_clkw = ffi.cast("double*", clockaddr)
 	CurTime = function() return clk[0] end
 	UnPredictedCurTime = CurTime
 	FrameTime = function() return clk[1] end
+	RealTime = function() return clk[3] end
 	if engine then
 		engine.TickCount = function() return clk[2] end
 		engine.AbsoluteFrameTime = FrameTime
@@ -19,6 +21,7 @@ function __lemni_i32ptr(addr) if not addr or addr == 0 then return nil end retur
 function __lemni_f64buf(n) local b = ffi.new("double[?]", n) return b, tonumber(ffi.cast("uintptr_t", b)) end
 function __lemni_cfunc(addr, ct) if not addr or addr == 0 then return nil end return ffi.cast(ct, addr) end
 __lemni_cfbuf = ffi.new("float[8]")
+__lemni_ffinew = ffi.new
 __lemni_egetbuf = ffi.new("double[4]")
 __lemni_u8buf = ffi.new("uint8_t[65536]")
 __lemni_sendbuf = ffi.new("uint32_t[32768]")
@@ -443,33 +446,82 @@ AngleMeta.__unm = function(a) return act(-a.p, -a.y, -a.r) end
 AngleMeta.__eq = function(a, b) return isang(a) and isang(b) and a.p == b.p and a.y == b.y and a.r == b.r end
 AngleMeta.__tostring = function(a) return format("%.3f %.3f %.3f", a.p, a.y, a.r) end
 
-local D2R = f32(f32(math.pi) / 180)
-local function angvecs(a)
-	local p, y, r = f32(a.p * D2R), f32(a.y * D2R), f32(a.r * D2R)
-	local sp, cp = f32(sin(p)), f32(cos(p))
-	local sy, cy = f32(sin(y)), f32(cos(y))
-	local sr, cr = f32(sin(r)), f32(cos(r))
-	return sp, cp, sy, cy, sr, cr
+do
+local D2R, HPI, IPI = 0.01745329238474369, 1.5707963705062866, 0.31830987334251404
+local P1, P2, P3, P4 = 3.140625, 0.00096750259399414062, 1.5099067240953445e-07, 5.1266881365141792e-12
+local K4, K3, K2, K1 = 2.6057805371237919e-06, -0.00019809602235909551, 0.0083330627530813217, -0.16666659712791443
+local function ssin(x)
+	if x == 0 then return x end
+	local neg = x < 0
+	local ax = neg and -x or x
+	if ax > 10000 or ax ~= ax then return f32(sin(x)) end
+	local q = f32(ax * IPI)
+	local n = floor(q + 0.5)
+	if n - q == 0.5 and n % 2 == 1 then n = n - 1 end
+	local r = f32(ax - f32(n * P1))
+	r = f32(r - f32(n * P2))
+	r = f32(r - f32(n * P3))
+	r = f32(r - f32(n * P4))
+	local r2 = f32(r * r)
+	if n % 2 == 1 then r = -r end
+	local k = f32(f32(K4 * r2) + K3)
+	k = f32(f32(k * r2) + K2)
+	k = f32(f32(k * r2) + K1)
+	local v = f32(r + f32(f32(r2 * k) * r))
+	if neg then return -v end
+	return v
 end
+local function sc1(x)
+	local ax = x < 0 and -x or x
+	if ax < 0.0001220703125 then return x, f32(1 - f32(f32(ax * ax) * 0.5)) end
+	return ssin(x), ssin(f32(ax + HPI))
+end
+local AV = ffi.new("float[9]")
+local avf = angvaddr and angvaddr ~= 0 and ffi.cast("void(*)(float, float, float, float*)", angvaddr)
+local function pyv(p, y)
+	p, y = f32(p * D2R), f32(y * D2R)
+	return ssin(p), ssin(f32(p + HPI)), ssin(y), ssin(f32(y + HPI))
+end
+if avf then
+	function AngleMeta:Forward()
+		avf(self.p, self.y, 0, AV)
+		return vct(AV[0], AV[1], AV[2])
+	end
+	function __lemni_fwd_py(p, y)
+		avf(p, y, 0, AV)
+		return vct(AV[0], AV[1], AV[2])
+	end
+	function AngleMeta:Right()
+		avf(self.p, self.y, self.r, AV)
+		return vct(AV[3], AV[4], AV[5])
+	end
+	function AngleMeta:Up()
+		avf(self.p, self.y, self.r, AV)
+		return vct(AV[6], AV[7], AV[8])
+	end
+else
 function AngleMeta:Forward()
-	local sp, cp, sy, cy = angvecs(self)
-	return vct(cp * cy, cp * sy, -sp)
+	local sp, cp, sy, cy = pyv(self.p, self.y)
+	return vct(f32(cp * cy), f32(cp * sy), -sp)
 end
 function __lemni_fwd_py(p, y)
-	p, y = f32(p * D2R), f32(y * D2R)
-	local sp, cp = f32(sin(p)), f32(cos(p))
-	local sy, cy = f32(sin(y)), f32(cos(y))
-	return vct(cp * cy, cp * sy, -sp)
+	local sp, cp, sy, cy = pyv(p, y)
+	return vct(f32(cp * cy), f32(cp * sy), -sp)
 end
 function AngleMeta:Right()
-	local sp, cp, sy, cy, sr, cr = angvecs(self)
-	local t = f32(-sr * sp)
-	return vct(f32(t * cy) + f32(-cr * -sy), f32(t * sy) + f32(-cr * cy), -sr * cp)
+	local sp, cp, sy, cy = pyv(self.p, self.y)
+	local sr, cr = sc1(f32(self.r * D2R))
+	local t = f32(sr * sp)
+	return vct(f32(f32(cr * sy) - f32(t * cy)), f32(-f32(cr * cy) - f32(t * sy)), -f32(sr * cp))
 end
 function AngleMeta:Up()
-	local sp, cp, sy, cy, sr, cr = angvecs(self)
+	local sp, cp, sy, cy = pyv(self.p, self.y)
+	local sr, cr = sc1(f32(self.r * D2R))
 	local t = f32(cr * sp)
-	return vct(f32(t * cy) + f32(-sr * -sy), f32(t * sy) + f32(-sr * cy), cr * cp)
+	return vct(f32(f32(t * cy) + f32(sr * sy)), f32(f32(t * sy) - f32(sr * cy)), f32(cr * cp))
+end
+end
+__lemni_svsin = ssin
 end
 local function normang(a) a = a % 360 if a > 180 then a = a - 360 end return a end
 function AngleMeta:Normalize() self.p, self.y, self.r = normang(self.p), normang(self.y), normang(self.r) return self end

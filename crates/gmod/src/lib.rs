@@ -468,6 +468,7 @@ fn set_clock(curtime: f64, frametime: f64, ticks: u64) {
     CLOCK[0].store(curtime.to_bits(), Relaxed);
     CLOCK[1].store(frametime.to_bits(), Relaxed);
     CLOCK[2].store((ticks as f64).to_bits(), Relaxed);
+    CLOCK[3].store(((ffiapi::systime() as f32) as f64).to_bits(), Relaxed);
 }
 
 pub struct Runtime {
@@ -477,6 +478,7 @@ pub struct Runtime {
     pub shared: Arc<Mutex<Shared>>,
     pub timers: Arc<Mutex<TimerStore>>,
     timer_order: Arc<Mutex<u64>>,
+    hcall: std::sync::OnceLock<Option<Function>>,
 }
 
 impl Runtime {
@@ -524,7 +526,7 @@ impl Runtime {
             ext: ExtState::default(),
         }));
         let engine: Arc<Mutex<Box<dyn engine::Engine>>> = Arc::new(Mutex::new(Box::new(engine::NullEngine)));
-        let rt = Self { net: Arc::new(Mutex::new(libs::net::NetState::default())), engine: engine.clone(), lua, shared, timers: Arc::new(Mutex::new(TimerStore::default())), timer_order: Arc::new(Mutex::new(0)) };
+        let rt = Self { net: Arc::new(Mutex::new(libs::net::NetState::default())), engine: engine.clone(), lua, shared, timers: Arc::new(Mutex::new(TimerStore::default())), timer_order: Arc::new(Mutex::new(0)), hcall: std::sync::OnceLock::new() };
         ffiapi::bind(&engine);
         rt.lua.set_app_data(Ctx { engine, shared: rt.shared.clone(), timers: rt.timers.clone(), timer_order: rt.timer_order.clone() });
         native::prepare(&rt.lua);
@@ -557,7 +559,11 @@ impl Runtime {
         libs::net::install(self, self.net.clone())?;
         let ffi: Value = lua.load("return require('ffi')").eval()?;
         crate::ffiapi::set_start(self.shared.lock().start);
-        crate::iload(&lua, include_str!("prelude.lua"), "=lemni_prelude").call::<()>((ffi, CLOCK.as_ptr() as usize as f64, crate::ffiapi::rotate_axis as extern "C" fn(*mut f32) as usize as f64))?;
+        CLOCK[3].store(((ffiapi::systime() as f32) as f64).to_bits(), std::sync::atomic::Ordering::Relaxed);
+        if crate::env_flag("LEMNI_DEVPROF") {
+            crate::iload(&lua, "local p = package.preload[\"jit.profile\"] if p then __lemni_jitprofile_early = p(\"jit.profile\") end", "=lemni_jp").exec()?;
+        }
+        crate::iload(&lua, include_str!("prelude.lua"), "=lemni_prelude").call::<()>((ffi, CLOCK.as_ptr() as usize as f64, crate::ffiapi::rotate_axis as extern "C" fn(*mut f32) as usize as f64, crate::ffiapi::angle_vectors as extern "C" fn(f32, f32, f32, *mut f32) as usize as f64))?;
         let pause: i32 = std::env::var("LEMNI_GCPAUSE").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
         if pause != 200 {
             lua.load(format!("collectgarbage('setpause', {pause})")).exec()?;
@@ -582,10 +588,10 @@ impl Runtime {
         let extra: String = std::env::var("LEMNI_JITOPT").unwrap_or_default().split_whitespace().map(|o| format!(", \"{o}\"")).collect();
         crate::iload(&lua, &format!("local o = package.loaded[\"jit.opt\"] or (jit and jit.opt) __lemni_jitflush = jit and jit.flush __lemni_jitoff = jit and jit.off __lemni_dgetinfo = debug.getinfo __lemni_dgetup = debug.getupvalue if o and o.start then o.start(\"maxmcode=65536\", \"maxtrace=16000\", \"maxrecord=8000\", \"maxirconst=2000\", \"sizemcode=64\", \"maxside=100\", \"maxsnap=500\", \"loopunroll=60\"{extra}) end"), "=lemni_jitopt").exec()?;
         if crate::env_flag("LEMNI_DEVPROF") {
-            crate::iload(&lua, "__lemni_dbg_setupvalue = debug.setupvalue __lemni_dbg_jitattach = jit.attach __lemni_dbg_jitutil = jit.util LEMNI_DEVPROF = { jitattach = jit.attach, jitutil = jit.util }", "=lemni_devprof").exec()?;
+            crate::iload(&lua, "__lemni_dbg_setupvalue = debug.setupvalue __lemni_dbg_jitattach = jit.attach __lemni_dbg_jitutil = jit.util LEMNI_DEVPROF = { jitattach = jit.attach, jitutil = jit.util, profile = __lemni_jitprofile_early }", "=lemni_devprof").exec()?;
         }
         crate::iload(&lua, include_str!("libs/apiparity.lua"), "=lemni_apiparity").exec()?;
-        crate::iload(&lua, "package.loaded.ffi = nil; ffi = nil; package.preload.ffi = nil; if __lemni_cvar_bind then __lemni_cvar_bind(__lemni_u32ptr) end __lemni_cvar_bind = nil; if __lemni_net_ffibind then __lemni_net_ffibind(__lemni_cfunc, __lemni_sendbuf) end __lemni_net_ffibind = nil; if __lemni_timer_ffibind then __lemni_timer_ffibind(__lemni_cfunc) end __lemni_timer_ffibind = nil; __lemni_u32ptr = nil; __lemni_f32ptr = nil; __lemni_i32ptr = nil; __lemni_f64ptr = nil; __lemni_f64buf = nil; __lemni_cfunc = nil; __lemni_cfbuf = nil; __lemni_entbuf = nil; __lemni_entbufs = nil; __lemni_egetbuf = nil; __lemni_egetsp = nil; __lemni_sendbuf = nil; __lemni_ffistring = nil; __lemni_u8buf = nil", "=lemni_ffi").exec()?;
+        crate::iload(&lua, "package.loaded.ffi = nil; ffi = nil; package.preload.ffi = nil; if __lemni_cvar_bind then __lemni_cvar_bind(__lemni_u32ptr) end __lemni_cvar_bind = nil; if __lemni_net_ffibind then __lemni_net_ffibind(__lemni_cfunc, __lemni_sendbuf) end __lemni_net_ffibind = nil; if __lemni_timer_ffibind then __lemni_timer_ffibind(__lemni_cfunc) end __lemni_timer_ffibind = nil; __lemni_u32ptr = nil; __lemni_f32ptr = nil; __lemni_i32ptr = nil; __lemni_f64ptr = nil; __lemni_f64buf = nil; __lemni_cfunc = nil; __lemni_cfbuf = nil; __lemni_entbuf = nil; __lemni_entbufs = nil; __lemni_egetbuf = nil; __lemni_egetsp = nil; __lemni_sendbuf = nil; __lemni_ffistring = nil; __lemni_u8buf = nil; __lemni_ffinew = nil", "=lemni_ffi").exec()?;
         Ok(())
     }
 
@@ -694,6 +700,18 @@ impl Runtime {
     }
 
     pub fn hook_call(&self, name: &str, args: impl mlua::IntoLuaMulti) -> MultiValue {
+        let f = self.hcall.get_or_init(|| crate::iload(&self.lua, "return function(name, ...) local h = hook if type(h) ~= 'table' then return end local c = h.Call if type(c) ~= 'function' then return end local gm = GAMEMODE local ih = __lemni_ihook_run if type(ih) == 'function' then pcall(ih, name, ...) end return c(name, gm, ...) end", "=lemni_hcall").eval::<Function>().ok());
+        if let Some(f) = f {
+            let mut mv = args.into_lua_multi(&self.lua).unwrap_or_default();
+            mv.push_front(Value::String(self.lua.create_string(name).unwrap()));
+            return match f.call::<MultiValue>(mv) {
+                Ok(r) => r,
+                Err(e) => {
+                    self.report_error(&e);
+                    MultiValue::new()
+                }
+            };
+        }
         let g = self.lua.globals();
         let hook: Option<Table> = g.get("hook").ok();
         let Some(hook) = hook else { return MultiValue::new() };
@@ -718,13 +736,19 @@ impl Runtime {
     }
 
     pub fn think(&self, curtime: f64, frametime: f64) {
+        let t = self.shared.lock().tick_count + 1;
+        self.think_at(curtime, frametime, t);
+    }
+
+    pub fn think_at(&self, curtime: f64, frametime: f64, tick: u64) {
         let flush = {
             let mut sh = self.shared.lock();
             sh.curtime = curtime;
             sh.frametime = frametime;
-            sh.tick_count += 1;
+            let first = sh.tick_count < 1000;
+            sh.tick_count = tick;
             set_clock(curtime, frametime, sh.tick_count);
-            sh.tick_count == 1000
+            first && sh.tick_count >= 1000
         };
         if flush {
             let _ = crate::iload(&self.lua, include_str!("libs/jitflush.lua"), "=lemni_jitflush").exec();

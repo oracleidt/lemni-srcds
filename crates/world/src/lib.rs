@@ -19,6 +19,7 @@ pub struct Ent {
     pub prop_tick: Vec<u32>,
     pub created: u32,
     pub last_change: u32,
+    pub version: u32,
     pub history: VecDeque<(u32, Vec<u16>)>,
     pub dontsend: bool,
 }
@@ -26,6 +27,7 @@ pub struct Ent {
 impl Ent {
     fn record(&mut self, tick: u32, prop: usize) {
         self.last_change = tick;
+        self.version = self.version.wrapping_add(1);
         match self.history.back_mut() {
             Some((t, list)) if *t == tick => {
                 if !list.contains(&(prop as u16)) {
@@ -531,7 +533,12 @@ impl World {
 
     pub fn spawn_at(&mut self, idx: usize, class: usize, serial: Option<u32>) -> usize {
         let def = &self.reg.classes[class];
-        let values: Vec<Value> = def.flat.iter().map(|p| Value::zero(p)).collect();
+        let mut values: Vec<Value> = def.flat.iter().map(|p| Value::zero(p)).collect();
+        if let Some(v) = values.get_mut(self.parent_prop[class]) {
+            if matches!(v, Value::Int(0)) {
+                *v = Value::Int(0x7f_ffff);
+            }
+        }
         let n = values.len();
         let serial = serial.unwrap_or_else(|| {
             self.next_serial[idx] = (self.next_serial[idx] + 1) & SERIAL_MASK;
@@ -546,7 +553,7 @@ impl World {
             self.order.push(idx as u32);
         }
         self.spatial_gen += 1;
-        self.ents[idx] = Some(Ent { serial, class, values, prop_tick: vec![self.tick; n], created: self.tick, last_change: self.tick, history: VecDeque::new(), dontsend: false });
+        self.ents[idx] = Some(Ent { serial, class, values, prop_tick: vec![self.tick; n], created: self.tick, last_change: self.tick, version: 0, history: VecDeque::new(), dontsend: false });
         ENTS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.trace_gen += 1;
         self.np_gen += 1;
@@ -608,6 +615,7 @@ impl World {
         e.serial = self.next_serial[idx];
         e.created = self.tick;
         e.last_change = self.tick;
+        e.version = e.version.wrapping_add(1);
         e.history.clear();
         for t in e.prop_tick.iter_mut() {
             *t = self.tick;

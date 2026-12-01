@@ -29,6 +29,9 @@ struct Callbacks {
     failed: Option<RegistryKey>,
 }
 
+pub static HTTP_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static DEFER_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 struct HttpState {
     tx: Option<mpsc::Sender<Job>>,
     done: Arc<Mutex<Vec<(u64, Outcome)>>>,
@@ -145,6 +148,7 @@ fn ensure_workers(st: &mut HttpState) -> mpsc::Sender<Job> {
             let id = job.id;
             let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| perform(&agent, job))).unwrap_or_else(|_| Outcome::Err("unsuccessful".into()));
             done.lock().push((id, out));
+            HTTP_READY.store(true, std::sync::atomic::Ordering::Release);
         });
     }
     st.tx = Some(tx.clone());
@@ -235,6 +239,22 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
 
 pub fn pump(rt: &Runtime) {
     let lua = &rt.lua;
+    if HTTP_READY.swap(false, std::sync::atomic::Ordering::AcqRel) {
+        pump_http(rt);
+    }
+    super::game::flush_cvar_changes(lua);
+    if DEFER_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel) {
+        let run: Option<Function> = crate::ienv(lua).get("__lemni_run_deferred").ok();
+        if let Some(f) = run {
+            if let Err(e) = f.call::<()>(()) {
+                rt.report_error(&e);
+            }
+        }
+    }
+}
+
+fn pump_http(rt: &Runtime) {
+    let lua = &rt.lua;
     let ready: Vec<(Callbacks, Outcome)> = {
         let Some(st_ref) = lua.app_data_ref::<Mutex<HttpState>>() else { return };
         let mut st = st_ref.lock();
@@ -270,13 +290,6 @@ pub fn pump(rt: &Runtime) {
             let _ = lua.remove_registry_value(k);
         }
         if let Err(e) = r {
-            rt.report_error(&e);
-        }
-    }
-    super::game::flush_cvar_changes(lua);
-    let run: Option<Function> = crate::ienv(&lua).get("__lemni_run_deferred").ok();
-    if let Some(f) = run {
-        if let Err(e) = f.call::<()>(()) {
             rt.report_error(&e);
         }
     }

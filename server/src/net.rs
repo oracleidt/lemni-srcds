@@ -239,6 +239,8 @@ fn recv_loop(socket: Arc<UdpSocket>, tx: Sender<Inbound>, query: Arc<RwLock<Quer
     }
 }
 
+pub static INFO_SERVED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 fn handle_packet(st: &mut RecvState, mut data: Vec<u8>, from: SocketAddr, tx: &Sender<Inbound>, query: &Arc<RwLock<QueryState>>, out: &NetHandle) {
     let splits = &mut st.splits;
     let responder = &mut st.responder;
@@ -263,6 +265,9 @@ fn handle_packet(st: &mut RecvState, mut data: Vec<u8>, from: SocketAddr, tx: &S
                 if matches!(data.get(4), Some(b'T' | b'U' | b'V' | b'W')) {
                     let q = query.read();
                     if let Some(resp) = responder.handle(from.ip(), &data, &*q) {
+                        if data.get(4) == Some(&b'T') && resp.get(4) == Some(&0x49) {
+                            INFO_SERVED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
                         if resp.len() > split::MAX_ROUTABLE_PAYLOAD && p2p_id(&from).is_none() {
                             if let Ok(parts) = split::split(&resp, rand::random::<i32>() & 0x7fff_ffff, split::DEFAULT_SPLIT_SIZE) {
                                 for p in parts {

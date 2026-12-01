@@ -74,10 +74,30 @@ impl Game {
         Some((*b, ph.world.get_mass(*b).unwrap_or(0.0)))
     }
 
+    fn player_props4(&self, idx: usize) -> [i32; 4] {
+        let Some(e) = self.world.ents.get(idx).and_then(|e| e.as_ref()) else { return [0; 4] };
+        let key = (e.serial, e.version);
+        if !crate::game::nocache_k("pflags") {
+            if let Some(Some((k, v))) = self.pflag_cache.lock().unwrap().get(idx) {
+                if *k == key {
+                    return *v;
+                }
+            }
+        }
+        let v = [geti(self, idx, "m_lifeState"), geti(self, idx, "m_nSolidType"), geti(self, idx, "m_usSolidFlags"), geti(self, idx, "m_CollisionGroup")];
+        let mut c = self.pflag_cache.lock().unwrap();
+        if c.len() <= idx {
+            c.resize(idx + 1, None);
+        }
+        c[idx] = Some((key, v));
+        v
+    }
+
     fn shadow_wanted(&self, slot: usize) -> bool {
         let idx = slot + 1;
         let Some(Some(p)) = self.players.get(slot) else { return false };
-        if p.mv.dead || geti(self, idx, "m_lifeState") != 0 {
+        let pf = self.player_props4(idx);
+        if p.mv.dead || pf[0] != 0 {
             return false;
         }
         if self.world.ents.get(idx).map(|e| e.is_none()).unwrap_or(true) {
@@ -89,10 +109,10 @@ impl Game {
         if matches!(p.mv.movetype, 0 | 8 | 10) {
             return false;
         }
-        if geti(self, idx, "m_nSolidType") == 0 || geti(self, idx, "m_usSolidFlags") & 4 != 0 {
+        if pf[1] == 0 || pf[2] & 4 != 0 {
             return false;
         }
-        !ignores_players(geti(self, idx, "m_CollisionGroup")) || geti(self, idx, "m_CollisionGroup") == 0
+        !ignores_players(pf[3]) || pf[3] == 0
     }
 
     pub fn players_vphys_pre(&mut self, frametime: f32) {
@@ -101,15 +121,24 @@ impl Game {
         }
         let ignore: Vec<(BodyId, bool)> = {
             let ph = self.phys.as_ref().unwrap();
-            ph.bodies
-                .iter()
-                .map(|(i, (b, _))| {
-                    let cg = geti(self, *i, "m_CollisionGroup");
-                    let solid = geti(self, *i, "m_nSolidType");
-                    let flags = geti(self, *i, "m_usSolidFlags");
-                    (*b, ignores_players(cg) || solid == 0 || flags & 4 != 0 || ph.held.contains(i))
-                })
-                .collect()
+            let mut cache = self.pignore_cache.lock().unwrap();
+            let mut out = Vec::new();
+            for (i, (b, _)) in ph.bodies.iter() {
+                let (serial, lc) = self.world.ents.get(*i).and_then(|e| e.as_ref()).map(|e| (e.serial, e.version)).unwrap_or((0, 0));
+                let held = ph.held.contains(i);
+                if let Some(c) = cache.get(i) {
+                    if c.0 == serial && c.1 == lc && c.2 == held && c.3 == *b && !crate::game::nocache_k("pignore") {
+                        continue;
+                    }
+                }
+                let cg = geti(self, *i, "m_CollisionGroup");
+                let solid = geti(self, *i, "m_nSolidType");
+                let flags = geti(self, *i, "m_usSolidFlags");
+                let ig = ignores_players(cg) || solid == 0 || flags & 4 != 0 || held;
+                cache.insert(*i, (serial, lc, held, *b));
+                out.push((*b, ig));
+            }
+            out
         };
         if let Some(ph) = self.phys.as_mut() {
             for (b, ig) in ignore {

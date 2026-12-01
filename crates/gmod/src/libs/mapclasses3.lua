@@ -476,6 +476,7 @@ local function weapon_touch(w, p)
 end
 __lemni_weapon_touch = weapon_touch
 table.insert(MC.__prefix, { "weapon_", WEAPON })
+MC.weapon_striderbuster = { init = function(e) if (e:GetModel() or "") == "" then e:SetModel("models/magnusson_device.mdl") end end }
 local base_wspawn = EntityMeta.Spawn
 function EntityMeta:Spawn()
 	base_wspawn(self)

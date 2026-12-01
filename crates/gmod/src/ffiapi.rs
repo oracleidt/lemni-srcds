@@ -529,7 +529,11 @@ pub(crate) fn set_start(t: std::time::Instant) {
     }
 }
 
-extern "C" fn systime() -> f64 {
+extern "C" fn defer_mark() {
+    crate::libs::http::DEFER_PENDING.store(true, std::sync::atomic::Ordering::Release);
+}
+
+pub extern "C" fn systime() -> f64 {
     #[cfg(windows)]
     if let Some(&(base, inv)) = QPC.get() {
         return (qpc_now() - base) as f64 * inv;
@@ -560,6 +564,8 @@ pub(crate) fn table(lua: &mlua::Lua) -> mlua::Result<mlua::Table> {
     t.set("physvel", phys_vel as extern "C" fn(i32, i32, *mut f32) as usize as f64)?;
     t.set("bonexform", bone_xform as extern "C" fn(i32, i32, *mut f32) -> i32 as usize as f64)?;
     t.set("systime", systime as extern "C" fn() -> f64 as usize as f64)?;
+    t.set("defermark", defer_mark as extern "C" fn() as usize as f64)?;
+    t.set("vecrotate", vec_rotate as extern "C" fn(*mut f32) as usize as f64)?;
     t.set("eget", eget as extern "C" fn(u32, u32, *mut f64, *mut *const u8) -> i32 as usize as f64)?;
     t.set("eset", eset as extern "C" fn(u32, u32, i32, f64, f64, f64) -> i32 as usize as f64)?;
     t.set("findents", find_ents as extern "C" fn(u32, f64, f64, f64, f64, f64, f64, *mut u32, i32) -> i32 as usize as f64)?;
@@ -570,6 +576,29 @@ pub(crate) fn table(lua: &mlua::Lua) -> mlua::Result<mlua::Table> {
 fn sincos(r: f32) -> (f32, f32) {
     let d = r as f64;
     (d.sin() as f32, d.cos() as f32)
+}
+
+pub extern "C" fn angle_vectors(p: f32, y: f32, r: f32, out: *mut f32) {
+    if out.is_null() {
+        return;
+    }
+    let (f, rt, u) = mdl::svml::angle_vectors([p, y, r]);
+    let o = unsafe { std::slice::from_raw_parts_mut(out, 9) };
+    o[..3].copy_from_slice(&f);
+    o[3..6].copy_from_slice(&rt);
+    o[6..].copy_from_slice(&u);
+}
+
+pub extern "C" fn vec_rotate(io: *mut f32) {
+    if io.is_null() {
+        return;
+    }
+    let v = unsafe { std::slice::from_raw_parts_mut(io, 6) };
+    let m = mdl::math::angle_matrix([v[3], v[4], v[5]], [0.0; 3]);
+    let (x, y, z) = (v[0], v[1], v[2]);
+    for i in 0..3 {
+        v[i] = x * m[i][0] + y * m[i][1] + z * m[i][2];
+    }
 }
 
 pub extern "C" fn rotate_axis(io: *mut f32) {

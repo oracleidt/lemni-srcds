@@ -339,7 +339,7 @@ impl Server {
     }
 
     pub fn luasend_request(&mut self, slot: usize, b: &Bits) {
-        let Some((epoch, name)) = self.clients.get(slot).and_then(|c| c.as_ref()).map(|c| (c.connected_at, c.name.clone())) else { return };
+        let Some((epoch, name, nopack)) = self.clients.get(slot).and_then(|c| c.as_ref()).map(|c| (c.connected_at, c.name.clone(), c.nopack)) else { return };
         let level = self.luasend.settings(&self.cvars).2;
         let Some(s) = self.luasend.sync_slot(slot, epoch) else { return };
         if s.allowance == 0 {
@@ -356,7 +356,8 @@ impl Server {
         };
         let wanted: Vec<(u16, String, Option<Hash>)> = {
             let g = self.game.lock();
-            let Some(t) = g.tables.tables.get(TABLE_CLIENT_LUA_FILES) else { return };
+            let main = g.tables.tables.get(TABLE_CLIENT_LUA_FILES);
+            let Some(t) = (if nopack { g.lua_plain.as_ref().or(main) } else { main }) else { return };
             if indices.len() > t.len() {
                 warn!("{name}: Lua file request for {} files but the table has {}", indices.len(), t.len());
                 return;

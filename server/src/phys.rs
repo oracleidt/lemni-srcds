@@ -25,9 +25,9 @@ pub struct PhysState {
     pub volumes: HashMap<usize, f32>,
     pub surface_data_seen: usize,
     pub last_sv_gravity: f32,
-    pub shadows: std::collections::HashSet<usize>,
-    pub mshadows: std::collections::HashSet<usize>,
-    pub held: std::collections::HashSet<usize>,
+    pub shadows: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
+    pub mshadows: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
+    pub held: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
     pub owner_nc: HashMap<usize, (usize, BodyId, BodyId)>,
 }
 
@@ -147,9 +147,9 @@ impl PhysState {
             volumes: HashMap::default(),
             surface_data_seen: 0,
             last_sv_gravity: f32::NAN,
-            shadows: std::collections::HashSet::new(),
-            mshadows: std::collections::HashSet::new(),
-            held: std::collections::HashSet::new(),
+            shadows: Default::default(),
+            mshadows: Default::default(),
+            held: Default::default(),
             owner_nc: HashMap::default(),
         }
     }
@@ -471,7 +471,40 @@ impl Game {
     }
 
     pub fn phys_step(&mut self, dt: f32) {
-        let parented: std::collections::HashSet<usize> = self.phys.as_ref().map(|p| p.bodies.keys().copied().filter(|&i| self.move_parent(i).is_some()).collect()).unwrap_or_default();
+        let mut meta = std::mem::take(&mut self.phys_meta);
+        let mut parented: std::collections::HashSet<usize, rustc_hash::FxBuildHasher> = Default::default();
+        let mut owner_h: Vec<(usize, i32)> = Vec::new();
+        if let Some(p) = self.phys.as_ref() {
+            for &i in p.bodies.keys() {
+                let (ser, lc) = self.world.ents.get(i).and_then(|e| e.as_ref()).map(|e| (e.serial, e.version)).unwrap_or((0, 0));
+                let m = match meta.get(&i) {
+                    Some(m) if m.0 == ser && m.1 == lc && !crate::game::nocache_k("meta") => *m,
+                    _ => {
+                        let par = self.move_parent(i).is_some();
+                        let oh = match self.world.get(i, "m_hOwnerEntity") {
+                            Some(Value::Int(h)) => Some(*h),
+                            _ => None,
+                        };
+                        let ns = matches!(self.world.get(i, "m_usSolidFlags"), Some(Value::Int(f)) if f & 4 != 0);
+                        let m = (ser, lc, par, oh, ns);
+                        meta.insert(i, m);
+                        m
+                    }
+                };
+                if m.2 && self.move_parent(i).is_some() {
+                    parented.insert(i);
+                }
+                if let Some(h) = m.3 {
+                    owner_h.push((i, h));
+                }
+            }
+        }
+        if meta.len() > 2 * self.phys.as_ref().map(|p| p.bodies.len()).unwrap_or(0) + 64 {
+            let keep: Vec<usize> = self.phys.as_ref().map(|p| p.bodies.keys().copied().collect()).unwrap_or_default();
+            meta.retain(|k, _| keep.contains(k));
+        }
+        let nosolid: std::collections::HashSet<usize, rustc_hash::FxBuildHasher> = meta.iter().filter(|(_, m)| m.4).map(|(i, _)| *i).collect();
+        self.phys_meta = meta;
         let np = self.players.len();
         let owner_body = |o: usize| -> Option<BodyId> {
             if o >= 1 && o <= np {
@@ -479,29 +512,19 @@ impl Game {
             }
             self.phys.as_ref().and_then(|p| p.bodies.get(&o).map(|x| x.0))
         };
-        let owners: HashMap<usize, (usize, BodyId)> = self
-            .phys
-            .as_ref()
-            .map(|p| {
-                p.bodies
-                    .keys()
-                    .filter_map(|&i| {
-                        let h = match self.world.get(i, "m_hOwnerEntity") {
-                            Some(Value::Int(h)) => *h,
-                            _ => return None,
-                        };
-                        if (h as i64 & 0x7fffff) == 0x7fffff {
-                            return None;
-                        }
-                        let o = (h & 0x1fff) as usize;
-                        if o == i {
-                            return None;
-                        }
-                        owner_body(o).map(|ob| (i, (o, ob)))
-                    })
-                    .collect()
+        let owners: HashMap<usize, (usize, BodyId)> = owner_h
+            .iter()
+            .filter_map(|&(i, h)| {
+                if (h as i64 & 0x7fffff) == 0x7fffff {
+                    return None;
+                }
+                let o = (h & 0x1fff) as usize;
+                if o == i {
+                    return None;
+                }
+                owner_body(o).map(|ob| (i, (o, ob)))
             })
-            .unwrap_or_default();
+            .collect();
         let Some(p) = self.phys.as_mut() else { return };
         let stale_nc: Vec<usize> = p.owner_nc.iter().filter(|(i, (o, b, ob))| owners.get(*i) != Some(&(*o, *ob)) || p.bodies.get(*i).map(|x| x.0) != Some(*b)).map(|(i, _)| *i).collect();
         for i in stale_nc {
@@ -552,7 +575,7 @@ impl Game {
                 .iter()
                 .filter_map(|i| {
                     let b = p.bodies.get(i)?.0;
-                    let ns = matches!(self.world.get(*i, "m_usSolidFlags"), Some(Value::Int(f)) if f & 4 != 0);
+                    let ns = nosolid.contains(i);
                     (p.world.is_collision_enabled(b) == ns).then_some((b, !ns))
                 })
                 .collect();

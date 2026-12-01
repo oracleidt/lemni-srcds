@@ -974,66 +974,132 @@ pub fn movement_solids(g: &Game, viewer: usize) -> Vec<movement::Solid> {
             out.push(movement::Solid { mins: [o[0] - 16.0, o[1] - 16.0, o[2]], maxs: [o[0] + 16.0, o[1] + 16.0, o[2] + h], brush: None, id: idx as u32, shape: None, phys: false });
             continue;
         }
-        let mp = vi(e, si.moveparent);
-        if mp != 0 && (mp as i64 & EHANDLE_INVALID) != EHANDLE_INVALID {
-            continue;
-        }
-        if vi(e, si.solid_type) == 0 || vi(e, si.solid_flags) & (FSOLID_NOT_SOLID | FSOLID_TRIGGER) != 0 {
-            continue;
-        }
-        let cg = vi(e, si.group);
-        if matches!(cg, 1 | 2 | 10 | 11 | 12 | 15 | 20) {
-            continue;
-        }
-        let origin = vv(e, si.origin);
-        let mi = vi(e, si.model);
-        let brush = if mi > 0 {
-            g.tables.tables.get(TABLE_MODELPRECACHE).and_then(|t| t.get(mi as usize)).and_then(|e| e.string.strip_prefix('*').and_then(|n| n.parse::<usize>().ok()))
-        } else {
-            None
-        };
-        if brush.is_none() {
-            if let Some(ph) = g.phys.as_ref() {
-                let bodies: Vec<physics::BodyId> = if let Some(r) = ph.ragdolls.get(&idx) {
-                    r.bodies.clone()
-                } else if let Some((b, _)) = ph.bodies.get(&idx) {
-                    vec![*b]
-                } else {
-                    Vec::new()
-                };
-                let hulls: Vec<physics::BodyHull> = bodies.iter().filter_map(|b| ph.world.body_hull(*b)).collect();
-                if !hulls.is_empty() {
-                    let mut lo = [f32::MAX; 3];
-                    let mut hi = [f32::MIN; 3];
-                    for h in &hulls {
-                        for k in 0..3 {
-                            lo[k] = lo[k].min(h.mins[k]);
-                            hi[k] = hi[k].max(h.maxs[k]);
-                        }
+        let pk = solid_phys_key(g, idx, e.serial);
+        {
+            let c = g.solid_ent_cache.lock().unwrap();
+            if let Some(Some((ser, lc, k, sol))) = c.get(idx) {
+                if *ser == e.serial && *lc == e.version && *k == pk && !crate::game::nocache_k("solid") {
+                    if let Some(sol) = sol {
+                        out.push(sol.clone());
                     }
-                    let b0 = bodies[0];
-                    let heavy_rest = ph.world.get_mass(b0).unwrap_or(0.0) > 350.0 && ph.world.get_velocity(b0).map(|v| v[0] * v[0] + v[1] * v[1] + v[2] * v[2] < 25.0).unwrap_or(true);
-                    let moveable = ph.world.motion_type(b0) == Some(physics::MotionType::Dynamic) && ph.world.is_motion_enabled(b0) && !heavy_rest && !g.vehicles.map.contains_key(&idx);
-                    out.push(movement::Solid { mins: lo, maxs: hi, brush: None, id: idx as u32, shape: Some(std::sync::Arc::new(crate::pvphys::HullSolid(hulls))), phys: moveable });
                     continue;
                 }
             }
         }
-        let (a, b) = (vv(e, si.mins), vv(e, si.maxs));
-        if brush.is_none() && a == b {
-            continue;
+        let sol = solid_for(g, idx, e, si);
+        {
+            let mut c = g.solid_ent_cache.lock().unwrap();
+            if c.len() <= idx {
+                c.resize(idx + 1, None);
+            }
+            c[idx] = Some((e.serial, e.version, pk, sol.clone()));
         }
-        let flat = brush.is_some() || vi(e, si.solid_type) == 2 || is_npc_class(&g.world.reg.classes[e.class].name);
-        let ang = g.get_angles(idx);
-        let (mins, maxs) = rotated_aabb(a, b, if flat && brush.is_none() { [0.0; 3] } else { ang });
-        out.push(movement::Solid {
-            mins: [mins[0] + origin[0], mins[1] + origin[1], mins[2] + origin[2]],
-            maxs: [maxs[0] + origin[0], maxs[1] + origin[1], maxs[2] + origin[2]],
-            brush: brush.map(|n| (n, origin, ang)),
-            id: idx as u32,
-            shape: None,
-            phys: false,
-        });
+        if let Some(sol) = sol {
+            out.push(sol);
+        }
     }
     out
+}
+
+fn solid_phys_key(g: &Game, idx: usize, serial: u32) -> u64 {
+    let mut key: u64 = 0x9e37_79b9_7f4a_7c15 ^ serial as u64;
+    if let Some(ph) = g.phys.as_ref() {
+        let mut mix = |b: physics::BodyId| {
+            key = (key ^ ph.world.pose_key(b).unwrap_or(0)).wrapping_mul(0x0100_0000_01b3);
+            let f = (ph.world.is_motion_enabled(b) as u64) | ((ph.world.motion_type(b) == Some(physics::MotionType::Dynamic)) as u64) << 1 | (ph.world.is_asleep(b) as u64) << 2;
+            key = (key ^ f).wrapping_mul(0x0100_0000_01b3);
+        };
+        if let Some(r) = ph.ragdolls.get(&idx) {
+            for b in &r.bodies {
+                mix(*b);
+            }
+        } else if let Some((b, _)) = ph.bodies.get(&idx) {
+            mix(*b);
+        }
+    }
+    if let Some(p) = g.ent_pos.get(&idx) {
+        for v in p[1] {
+            key = (key ^ v.to_bits() as u64).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    key
+}
+
+fn solid_for(g: &Game, idx: usize, e: &world::Ent, si: &SolidIdx) -> Option<movement::Solid> {
+    let mp = vi(e, si.moveparent);
+    if mp != 0 && (mp as i64 & EHANDLE_INVALID) != EHANDLE_INVALID {
+        return None;
+    }
+    if vi(e, si.solid_type) == 0 || vi(e, si.solid_flags) & (FSOLID_NOT_SOLID | FSOLID_TRIGGER) != 0 {
+        return None;
+    }
+    let cg = vi(e, si.group);
+    if matches!(cg, 1 | 2 | 10 | 11 | 12 | 15 | 20) {
+        return None;
+    }
+    let origin = vv(e, si.origin);
+    let mi = vi(e, si.model);
+    let brush = if mi > 0 {
+        g.tables.tables.get(TABLE_MODELPRECACHE).and_then(|t| t.get(mi as usize)).and_then(|e| e.string.strip_prefix('*').and_then(|n| n.parse::<usize>().ok()))
+    } else {
+        None
+    };
+    if brush.is_none() {
+        if let Some(ph) = g.phys.as_ref() {
+            let bodies: Vec<physics::BodyId> = if let Some(r) = ph.ragdolls.get(&idx) {
+                r.bodies.clone()
+            } else if let Some((b, _)) = ph.bodies.get(&idx) {
+                vec![*b]
+            } else {
+                Vec::new()
+            };
+            let mut key: u64 = e.serial as u64;
+            for b in &bodies {
+                key = (key ^ ph.world.pose_key(*b).unwrap_or(0)).wrapping_mul(0x0100_0000_01b3);
+            }
+            let cached = if bodies.is_empty() || crate::game::nocache_k("hull") { None } else { g.hull_cache.lock().unwrap().get(&idx).filter(|c| c.0 == key).map(|c| (c.1, c.2, c.3.clone())) };
+            let built = match cached {
+                Some(c) => Some(c),
+                None => {
+                    let hulls: Vec<physics::BodyHull> = bodies.iter().filter_map(|b| ph.world.body_hull(*b)).collect();
+                    if hulls.is_empty() {
+                        None
+                    } else {
+                        let mut lo = [f32::MAX; 3];
+                        let mut hi = [f32::MIN; 3];
+                        for h in &hulls {
+                            for k in 0..3 {
+                                lo[k] = lo[k].min(h.mins[k]);
+                                hi[k] = hi[k].max(h.maxs[k]);
+                            }
+                        }
+                        let shape: std::sync::Arc<dyn movement::SolidShape> = std::sync::Arc::new(crate::pvphys::HullSolid(hulls));
+                        g.hull_cache.lock().unwrap().insert(idx, (key, lo, hi, shape.clone()));
+                        Some((lo, hi, shape))
+                    }
+                }
+            };
+            if let Some((lo, hi, shape)) = built {
+                let b0 = bodies[0];
+                let heavy_rest = ph.world.get_mass(b0).unwrap_or(0.0) > 350.0 && ph.world.get_velocity(b0).map(|v| v[0] * v[0] + v[1] * v[1] + v[2] * v[2] < 25.0).unwrap_or(true);
+                let moveable = ph.world.motion_type(b0) == Some(physics::MotionType::Dynamic) && ph.world.is_motion_enabled(b0) && !heavy_rest && !g.vehicles.map.contains_key(&idx);
+                return Some(movement::Solid { mins: lo, maxs: hi, brush: None, id: idx as u32, shape: Some(shape), phys: moveable });
+            }
+        }
+    }
+    let (a, b) = (vv(e, si.mins), vv(e, si.maxs));
+    if brush.is_none() && a == b {
+        return None;
+    }
+    let flat = brush.is_some() || vi(e, si.solid_type) == 2 || is_npc_class(&g.world.reg.classes[e.class].name);
+    let ang = g.get_angles(idx);
+    let (mins, maxs) = rotated_aabb(a, b, if flat && brush.is_none() { [0.0; 3] } else { ang });
+    Some(movement::Solid {
+        mins: [mins[0] + origin[0], mins[1] + origin[1], mins[2] + origin[2]],
+        maxs: [maxs[0] + origin[0], maxs[1] + origin[1], maxs[2] + origin[2]],
+        brush: brush.map(|n| (n, origin, ang)),
+        id: idx as u32,
+        shape: None,
+        phys: false,
+    })
 }

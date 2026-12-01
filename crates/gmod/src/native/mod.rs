@@ -5,6 +5,8 @@ pub mod elf;
 #[cfg(any(windows, target_os = "linux"))]
 mod imp;
 #[cfg(any(windows, target_os = "linux"))]
+pub mod glua_api;
+#[cfg(any(windows, target_os = "linux"))]
 pub mod lj;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod luabase;

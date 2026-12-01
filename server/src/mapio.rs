@@ -125,7 +125,7 @@ impl Server {
     }
 
     pub fn run_map_io(&mut self) {
-        let now = self.net_tick as f64 / self.cfg.tickrate as f64;
+        let now = self.net_tick as f64 * self.cfg.interval() as f64;
         self.game.lock().clear_base_velocity();
         let Some(rt) = &self.lua else { return };
         if let Ok(f) = gmod::ienv(&rt.lua).get::<Function>("__lemni_io_tick") {
@@ -290,7 +290,7 @@ impl Server {
         {
             let mut g = self.game.lock();
             if let Some(Some(p)) = g.players.get_mut(slot) {
-                p.mv.origin = [x, y, z];
+                p.mv.origin = [x, y, z + 1.0];
                 p.mv.velocity = [0.0; 3];
                 p.viewangles = [0.0, yaw, 0.0];
             }
@@ -309,6 +309,22 @@ impl Server {
         use sha2::Digest;
         let mut g = self.game.lock();
         let tick = g.next_stamp();
+        let mut hashes: Vec<(String, Vec<u8>)> = Vec::new();
+        for path in changed {
+            if let Some(data) = self.vfs.read(path, vfs::PathId::Game) {
+                let mut h = sha2::Sha256::new();
+                h.update(&data);
+                h.update([0u8]);
+                hashes.push((path.clone(), h.finalize().to_vec()));
+            }
+        }
+        if let Some(p) = g.lua_plain.as_mut() {
+            for (path, h) in &hashes {
+                if let Some(i) = p.find(path) {
+                    let _ = p.set_userdata(i, Some(h.clone()), tick);
+                }
+            }
+        }
         let Some(t) = g.tables.tables.get_mut(crate::game::TABLE_CLIENT_LUA_FILES) else { return };
         for path in changed {
             let Some(i) = t.find(path) else { continue };
@@ -364,11 +380,19 @@ impl Server {
                 }
             }
             let dt = dt.min(0.1);
+            let t0 = Instant::now();
             g.vehicles_pre_step(dt);
             g.players_vphys_pre(dt.max(1e-4));
+            let t1 = Instant::now();
             g.phys_step(dt);
+            let t2 = Instant::now();
             g.players_vphys_post();
             g.vehicles_post_step();
+            let t3 = Instant::now();
+            drop(g);
+            self.pdetail[13] += (t1 - t0).as_secs_f64();
+            self.pdetail[14] += (t2 - t1).as_secs_f64();
+            self.pdetail[15] += (t3 - t2).as_secs_f64();
         }
         if let Some(rt) = &self.lua {
             rt.physenv_sync(gravity, started.elapsed().as_secs_f32());

@@ -35,6 +35,7 @@ pub struct PlayerSlot {
     pub engine_bot: bool,
     pub vel_impulse: bool,
     pub last_ucmd: Option<proto::usercmd::UserCmd>,
+    pub fixangle: bool,
 }
 
 impl PlayerSlot {
@@ -57,6 +58,7 @@ impl PlayerSlot {
             pending_select: None,
             ragdoll: None,
             damage_accum: 0.0,
+            fixangle: false,
             engine_bot: false,
             vel_impulse: false,
             last_ucmd: None,
@@ -97,6 +99,13 @@ pub struct Game {
     pub vis: Option<Arc<bsp::Visibility>>,
     pub sky_cluster: i32,
     pub solid_cache: Option<(u32, Arc<Vec<movement::Solid>>)>,
+    pub solid_ent_cache: std::sync::Mutex<Vec<Option<(u32, u32, u64, Option<movement::Solid>)>>>,
+    pub pignore_cache: std::sync::Mutex<rustc_hash::FxHashMap<usize, (u32, u32, bool, physics::BodyId)>>,
+    pub touch_box_cache: Vec<Option<(u32, u32, Option<([f32; 3], [f32; 3])>)>>,
+    pub phys_meta: rustc_hash::FxHashMap<usize, (u32, u32, bool, Option<i32>, bool)>,
+    pub pflag_cache: std::sync::Mutex<Vec<Option<((u32, u32), [i32; 4])>>>,
+    pub lua_plain: Option<stringtable::StringTable>,
+    pub hull_cache: std::sync::Mutex<HashMap<usize, (u64, [f32; 3], [f32; 3], Arc<dyn movement::SolidShape>)>>,
     pub map_entities: std::collections::HashSet<usize>,
     pub sounds: soundscript::SoundScripts,
     pub sentences: crate::sentence::Sentences,
@@ -165,6 +174,13 @@ impl Game {
             vis: None,
             sky_cluster: -1,
             solid_cache: None,
+            hull_cache: Default::default(),
+            lua_plain: None,
+            pflag_cache: Default::default(),
+            phys_meta: Default::default(),
+            touch_box_cache: Vec::new(),
+            pignore_cache: Default::default(),
+            solid_ent_cache: Default::default(),
             map_entities: std::collections::HashSet::new(),
             sounds: soundscript::SoundScripts::new(),
             sentences: crate::sentence::Sentences::default(),
@@ -573,6 +589,12 @@ impl GameEngine {
             "die" | "respawn" | "ragdoll" | "fixangle" => {
                 return player_life(&mut g, idx, key, v);
             }
+            "clearragdoll" => {
+                if let Some(Some(p)) = g.players.get_mut(idx.wrapping_sub(1)) {
+                    p.ragdoll = None;
+                }
+                return g.world.set(idx, "m_hRagdoll", Value::Int(EHANDLE_INVALID as i32));
+            }
             "enginebot" => {
                 if let Some(Some(p)) = g.players.get_mut(idx.wrapping_sub(1)) {
                     p.engine_bot = matches!(v, EVal::Int(n) if n != 0);
@@ -656,6 +678,12 @@ impl GameEngine {
             (k, v) => (k, v),
         };
         let key = if key == "localangles" { "angles" } else { key };
+        if is_player && (key == "angles" || key == "prop:m_angRotation") {
+            if let EVal::Vec(a) = v {
+                g.set_player_angles(idx, a);
+                return true;
+            }
+        }
         if !is_player && key == "localorigin" {
             if let EVal::Vec(o) = v {
                 let ok = g.set_origin(idx, o);
@@ -1120,6 +1148,9 @@ impl Engine for GameEngine {
             "prop:m_angRotation" | "localangles" if !is_player => {
                 return EVal::Vec(g.get_angles(idx));
             }
+            "angles" | "prop:m_angRotation" | "localangles" if is_player => {
+                return EVal::Vec(g.get_angles(idx));
+            }
             "localorigin" if !is_player => {
                 return EVal::Vec(g.get_origin_local(idx));
             }
@@ -1132,7 +1163,7 @@ impl Engine for GameEngine {
                 let mut cur = idx;
                 for _ in 0..8 {
                     let parent = match g.world.get(cur, "moveparent") {
-                        Some(Value::Int(h)) => idx_of_handle(*h).filter(|&i| g.world.ents.get(i).map(|e| e.is_some()).unwrap_or(false)),
+                        Some(Value::Int(h)) if *h != 0 => idx_of_handle(*h).filter(|&i| g.world.ents.get(i).map(|e| e.is_some()).unwrap_or(false)),
                         _ => None,
                     };
                     let Some(pi) = parent else { break };
@@ -1821,6 +1852,14 @@ fn nw2_set(g: &mut Game, idx: usize, rest: &str, v: EVal) -> bool {
     g.world.set(idx, "m_GMOD_DataTable", Value::GmodTable(Box::new(entries)))
 }
 
+pub fn nocache_k(k: &str) -> bool {
+    static N: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    match N.get_or_init(|| std::env::var("LEMNI_NOCACHE").ok()) {
+        Some(v) => v == "1" || v.split(',').any(|x| x == k),
+        None => false,
+    }
+}
+
 pub(crate) fn idx_of_handle(h: i32) -> Option<usize> {
     let h = h as i64 & EHANDLE_INVALID;
     if h == EHANDLE_INVALID {
@@ -1838,7 +1877,7 @@ fn player_get(g: &Game, idx: usize, key: &str) -> EVal {
         "hands" => EVal::Int(pl.and_then(|p| p.hands).map(|i| i as i64).unwrap_or(-1)),
         "weapons" => EVal::Str(pl.map(|p| p.weapons.iter().map(|w| w.to_string()).collect::<Vec<_>>().join(",")).unwrap_or_default()),
         "parent" => match g.world.get(idx, "moveparent") {
-            Some(Value::Int(h)) => EVal::Int(idx_of_handle(*h).map(|i| i as i64).unwrap_or(-1)),
+            Some(Value::Int(h)) if *h != 0 => EVal::Int(idx_of_handle(*h).map(|i| i as i64).unwrap_or(-1)),
             _ => EVal::Int(-1),
         },
         k => {
@@ -1976,10 +2015,10 @@ fn player_set(g: &mut Game, idx: usize, key: &str, v: EVal) -> bool {
     }
 }
 
-fn basis(a: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3]) {
+pub(crate) fn basis(a: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3]) {
     let (sp, cp) = movement::sincos_deg(a[0]);
     let (sy, cy) = movement::sincos_deg(a[1]);
-    let (sr, cr) = movement::sincos_deg(a[2]);
+    let (sr, cr) = movement::sincos_deg_roll(a[2]);
     let f = [cp * cy, cp * sy, -sp];
     let r = [-sr * sp * cy + cr * sy, -sr * sp * sy - cr * cy, -sr * cp];
     let u = [cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp];
@@ -2111,6 +2150,7 @@ fn player_life(g: &mut Game, idx: usize, key: &str, v: EVal) -> bool {
             if let EVal::Vec(a) = v {
                 if let Some(Some(p)) = g.players.get_mut(slot) {
                     p.viewangles = a;
+                    p.fixangle = true;
                 }
                 g.world.set(idx, "m_angEyeAngles[0]", Value::Float(a[0]));
                 g.world.set(idx, "m_angEyeAngles[1]", Value::Float(a[1]));
@@ -2166,13 +2206,13 @@ pub fn player_move_prop(g: &mut Game, idx: usize, key: &str, v: Option<EVal>) ->
 }
 
 impl Game {
-    pub fn spawn_player_core(&mut self, slot: usize, t: &world::Ent, tick: i32) {
+    pub fn spawn_player_core(&mut self, slot: usize, t: &world::Ent, _tick: i32) {
         let idx = slot + 1;
         self.world.clone_entity(t, idx);
         self.classnames.insert(idx, "player".into());
         let spawn = if self.spawns.is_empty() { ([0.0, 0.0, 64.0], 0.0) } else { self.spawns[(rand::random::<u32>() as usize) % self.spawns.len()] };
         if let Some(Some(p)) = self.players.get_mut(slot) {
-            p.mv = movement::MoveState { origin: spawn.0, tick_base: tick, hulls: p.mv.hulls, ..Default::default() };
+            p.mv = movement::MoveState { origin: spawn.0, tick_base: 0, hulls: p.mv.hulls, ..Default::default() };
             p.viewangles = [0.0, spawn.1, 0.0];
             p.last_cmd = 0;
         }
@@ -2228,6 +2268,10 @@ impl Game {
         }
     }
 
+    pub fn set_player_angles(&mut self, idx: usize, a: [f32; 3]) {
+        self.ent_pos.entry(idx).or_insert([[0.0; 3]; 2])[1] = a;
+    }
+
     pub fn set_angles(&mut self, idx: usize, a: [f32; 3]) -> bool {
         if self.world.set(idx, "m_angRotation", Value::Vector(a)) {
             return true;
@@ -2246,7 +2290,7 @@ impl Game {
 
     pub fn move_parent(&self, idx: usize) -> Option<usize> {
         match self.world.get(idx, "moveparent") {
-            Some(Value::Int(h)) => idx_of_handle(*h).filter(|&p| p != idx && self.world.ents.get(p).map(|e| e.is_some()).unwrap_or(false)),
+            Some(Value::Int(h)) if *h != 0 => idx_of_handle(*h).filter(|&p| p != idx && self.world.ents.get(p).map(|e| e.is_some()).unwrap_or(false)),
             _ => None,
         }
     }

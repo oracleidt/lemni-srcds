@@ -4,7 +4,7 @@ members = ["crates/*", "tools/*", "server"]
 exclude = ["vendor/luajit-src", "vendor/mlua-sys", "vendor/mlua"]
 
 [workspace.package]
-version = "1.0.6"
+version = "1.0.9"
 edition = "2021"
 license = "PolyForm-Noncommercial-1.0.0"
 
@@ -54,6 +54,7 @@ debug = 1
 luajit-src = { path = "vendor/luajit-src" }
 mlua-sys = { path = "vendor/mlua-sys" }
 mlua = { path = "vendor/mlua" }
+rapier3d = { path = "vendor/rapier3d" }
 
 [profile.dist]
 inherits = "release"

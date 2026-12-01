@@ -52,7 +52,7 @@ fn getf(g: &Game, idx: usize, n: &str) -> f32 {
 pub fn angle_matrix(a: [f32; 3], pos: [f32; 3]) -> Mat34 {
     let (sp, cp) = movement::sincos_deg(a[0]);
     let (sy, cy) = movement::sincos_deg(a[1]);
-    let (sr, cr) = movement::sincos_deg(a[2]);
+    let (sr, cr) = movement::sincos_deg_roll(a[2]);
     [
         [cp * cy, sp * sr * cy - cr * sy, sp * cr * cy + sr * sy, pos[0]],
         [cp * sy, sp * sr * sy + cr * cy, sp * cr * sy - sr * cy, pos[1]],

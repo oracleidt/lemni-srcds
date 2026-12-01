@@ -1694,7 +1694,7 @@ fn avoid(a: &All, c: &mut Ctx, b: &mut Bot, p: &mut PathF, goal_pos: V, forward:
 fn angle_right(ang: [f32; 3]) -> V {
     let (sp, cp) = movement::sincos_deg(ang[0]);
     let (sy, cy) = movement::sincos_deg(ang[1]);
-    let (sr, cr) = movement::sincos_deg(ang[2]);
+    let (sr, cr) = movement::sincos_deg_roll(ang[2]);
     V::new(-1.0 * sr * sp * cy + -1.0 * cr * -sy, -1.0 * sr * sp * sy + -1.0 * cr * cy, -1.0 * sr * cp)
 }
 

@@ -23,6 +23,16 @@ pub struct LaunchConfig {
     pub download_workers: Option<usize>,
 }
 
+impl LaunchConfig {
+    pub fn interval(&self) -> f32 {
+        if (self.tickrate - 66.666_67).abs() < 0.001 {
+            0.015
+        } else {
+            1.0 / self.tickrate
+        }
+    }
+}
+
 impl Default for LaunchConfig {
     fn default() -> Self {
         Self {

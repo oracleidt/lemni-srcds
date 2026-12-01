@@ -273,8 +273,12 @@ impl Runtime {
 }
 
 struct CvarQueue(std::sync::Arc<parking_lot::Mutex<Vec<(String, String, String)>>>);
+pub static CVQ_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn flush_cvar_changes(lua: &Lua) {
+    if !CVQ_PENDING.swap(false, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
     let items: Vec<(String, String, String)> = match lua.app_data_ref::<CvarQueue>() {
         Some(q) => std::mem::take(&mut *q.0.lock()),
         None => return,
@@ -347,7 +351,7 @@ fn ip_string(lua: &Lua) -> String {
     let reg = ctx(lua).shared.lock().cvars.clone();
     let ip = reg.string("ip");
     let ip = ip.trim();
-    if !ip.is_empty() && ip != "localhost" && ip.parse::<std::net::Ipv4Addr>().is_ok() {
+    if !ip.is_empty() && ip != "localhost" && ip.parse::<std::net::Ipv4Addr>().is_ok_and(|a| !a.is_unspecified()) {
         return ip.to_string();
     }
     let host = reg.string("hostip");
@@ -434,6 +438,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 if g.len() < 8192 {
                     g.push((n.to_string(), o.to_string(), v.to_string()));
                 }
+                CVQ_PENDING.store(true, std::sync::atomic::Ordering::Release);
             }
         }));
         lua.set_app_data(CvarQueue(q));

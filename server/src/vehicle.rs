@@ -4,7 +4,7 @@ use physics::vehicle::{
     local_to_world, parse_vehicle_script, set_body_mass_properties, SimContext, TraceHit, VehicleController, VehicleControls, VehicleParams, VehicleSounds, VehicleType, MPH_TO_IPS,
 };
 use sendtable::Value;
-use std::collections::HashMap;
+type HashMap<K, V> = std::collections::HashMap<K, V, rustc_hash::FxBuildHasher>;
 use world::World;
 
 pub const IN_JUMP: i32 = 1 << 1;
@@ -477,7 +477,7 @@ impl Game {
                     let com = p.body.mass_center_override;
                     let com = if com != [0.0; 3] { Some(com) } else { None };
                     set_body_mass_properties(&mut ph.world, b, p.body.mass_override, com);
-                    let mut names: HashMap<String, i32> = HashMap::new();
+                    let mut names: HashMap<String, i32> = HashMap::default();
                     for a in &p.axles {
                         for n in [&a.wheel.material, &a.wheel.brake_material, &a.wheel.skid_material] {
                             names.insert(n.clone(), ph.world.surfaces().index_of(n) as i32);
@@ -530,7 +530,7 @@ impl Game {
                 lua_boost: 0.0,
                 handbrake_released: false,
                 idle_ticks: 0,
-                hits: HashMap::new(),
+                hits: HashMap::default(),
                 poses,
                 last_ctl: VehicleControls { handbrake: true, ..Default::default() },
                 wheel_base,

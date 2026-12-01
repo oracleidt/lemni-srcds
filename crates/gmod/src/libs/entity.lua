@@ -22,7 +22,7 @@ local cache = {}
 
 local function kind_for(class)
 	if class == "player" then return "Player" end
-	if class:sub(1, 7) == "weapon_" or class == "gmod_tool" or class == "gmod_camera" then return "Weapon" end
+	if (class:sub(1, 7) == "weapon_" and class ~= "weapon_striderbuster") or class == "gmod_tool" or class == "gmod_camera" then return "Weapon" end
 	if weapons and weapons.GetStored and weapons.GetStored(class) then return "Weapon" end
 	if class:sub(1, 4) == "npc_" then return "NPC" end
 	if class:sub(1, 13) == "prop_vehicle_" then return "Vehicle" end
@@ -1842,6 +1842,7 @@ function PlayerMeta:Give(class, noAmmo)
 	end
 	w:SetPos(self:GetPos())
 	w:Spawn()
+	if not w:IsWeapon() then return w end
 	if hook.Run("PlayerCanPickupWeapon", self, w) == false then w:Remove() return NULL end
 	if not E.setint(i, "give", IDX[w]) then w:Remove() return NULL end
 	if t and t.Primary then
@@ -2680,6 +2681,8 @@ function MoveMeta:__tostring() return "CMoveData" end
 __lemni_cmd_io, __lemni_cmd_io_addr = __lemni_f64buf(40)
 E.MVGEN = 0
 local IO = __lemni_cmd_io
+E.CLKW = __lemni_clkw
+__lemni_clkw = nil
 local IN_ATTACK, IN_ATTACK2, IN_RELOAD = 1, 2048, 8192
 
 local function weapon_frame(ply, idx, buttons, old)
@@ -2730,9 +2733,13 @@ function __lemni_cmd_pre(idx)
 	cf.impulse, cf.mx, cf.my, cf.wheel, cf.num, cf.tick, cf.wsel = IO[8], IO[9], IO[10], IO[11], IO[12], IO[13], IO[22]
 	cf.seed = IO[23] or -1
 	__lemni_pred_seed = cf.seed
-	local g0 = E.MVGEN
-	hook.Run("StartCommand", ply, cmd)
 	local op, oy, orr = cf.p, cf.y, cf.r
+	local g0 = E.MVGEN
+	local clkw = E.CLKW
+	local ct = clkw and clkw[0]
+	if ct then clkw[0] = IO[35] end
+	hook.Run("StartCommand", ply, cmd)
+	if ct then clkw[0] = ct end
 	local mv = MVS[idx]
 	if not mv then mv = newmv() MVS[idx] = mv end
 	local mf = MF[mv]
@@ -3090,7 +3097,7 @@ function PlayerMeta:Spawn()
 	local i = IDX[self]
 	if not i or i <= 0 then return end
 	local r = E.get(i, "ragdoll")
-	if r and r >= 0 then local rag = wrap(r) if IsValid(rag) then rag:Remove() end end
+	if r and r >= 0 then local rag = wrap(r) if IsValid(rag) then rag:Remove() end E.setint(i, "clearragdoll", 1) end
 	E.setint(i, "respawn", 1)
 	local respawn = self.__lemni_spawned
 	if respawn then self:AddFlags(FL_AIMTARGET or 131072) end
@@ -3098,8 +3105,10 @@ function PlayerMeta:Spawn()
 	self.__lemni_dmgacc = 0
 	local sp = hook.Run("PlayerSelectSpawn", self, false)
 	if IsValid(sp) then
-		self:SetPos(sp:GetPos())
+		local sp0 = sp:GetPos()
+		self:SetPos(Vector(sp0.x, sp0.y, sp0.z + 1))
 		local a = sp:GetAngles()
+		self:SetAngles(a)
 		self:SetEyeAngles(Angle(0, a.y, 0))
 	end
 	local pos = self:GetPos()

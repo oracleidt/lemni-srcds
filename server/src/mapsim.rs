@@ -60,9 +60,10 @@ pub fn rotated_box(mins: [f32; 3], maxs: [f32; 3], ang: [f32; 3]) -> ([f32; 3], 
     }
     let mut lo = [f32::MAX; 3];
     let mut hi = [f32::MIN; 3];
+    let (f, r, u) = crate::game::basis(ang);
     for i in 0..8 {
         let c = [if i & 1 == 0 { mins[0] } else { maxs[0] }, if i & 2 == 0 { mins[1] } else { maxs[1] }, if i & 4 == 0 { mins[2] } else { maxs[2] }];
-        let w = local_to_world(c, [0.0; 3], ang);
+        let w = [f[0] * c[0] - r[0] * c[1] + u[0] * c[2], f[1] * c[0] - r[1] * c[1] + u[1] * c[2], f[2] * c[0] - r[2] * c[1] + u[2] * c[2]];
         for k in 0..3 {
             lo[k] = lo[k].min(w[k]);
             hi[k] = hi[k].max(w[k]);
@@ -77,9 +78,11 @@ pub fn inverse_rotated_box(mins: [f32; 3], maxs: [f32; 3], ang: [f32; 3]) -> ([f
     }
     let mut lo = [f32::MAX; 3];
     let mut hi = [f32::MIN; 3];
+    let (f, r, u) = crate::game::basis(ang);
     for i in 0..8 {
         let c = [if i & 1 == 0 { mins[0] } else { maxs[0] }, if i & 2 == 0 { mins[1] } else { maxs[1] }, if i & 4 == 0 { mins[2] } else { maxs[2] }];
-        let w = world_to_local(c, [0.0; 3], ang);
+        let dt = |a: [f32; 3]| a[0] * c[0] + a[1] * c[1] + a[2] * c[2];
+        let w = [dt(f), -dt(r), dt(u)];
         for k in 0..3 {
             lo[k] = lo[k].min(w[k]);
             hi[k] = hi[k].max(w[k]);
@@ -309,8 +312,9 @@ impl Game {
         let hw = self.world.high_water;
         let mut triggers: Vec<(usize, [f32; 3], [f32; 3], Option<usize>, bool)> = Vec::new();
         let mut touchers: Vec<(usize, [f32; 3], [f32; 3])> = Vec::new();
-        const SN: [&str; 5] = ["m_lifeState", "movetype", "m_usSolidFlags", "m_nSolidType", "moveparent"];
-        let mut slots: Vec<Option<[usize; 5]>> = vec![None; self.world.reg.classes.len()];
+        const SN: [&str; 8] = ["m_lifeState", "movetype", "m_usSolidFlags", "m_nSolidType", "moveparent", "m_vecOrigin", "m_vecMins", "m_vecMaxs"];
+        let mut slots: Vec<Option<[usize; 8]>> = vec![None; self.world.reg.classes.len()];
+        let mut cand: Vec<(usize, [f32; 3], f32)> = Vec::new();
         for idx in 1..hw {
             let Some(e) = self.world.ents[idx].as_ref() else { continue };
             let sl = match slots.get(e.class).copied().flatten() {
@@ -328,6 +332,17 @@ impl Game {
                 Some(Value::Int(v)) => *v,
                 _ => 0,
             };
+            let gv = |k: usize| match e.values.get(sl[k]) {
+                Some(Value::Vector(v)) => *v,
+                _ => [0.0; 3],
+            };
+            let rad = |mn: [f32; 3], mx: [f32; 3]| {
+                let mut m = 0.0f32;
+                for k in 0..3 {
+                    m = m.max(mn[k].abs()).max(mx[k].abs());
+                }
+                m * 1.7321 + 1.0
+            };
             if idx <= np {
                 if self.players[idx - 1].is_none() || gi(0) != 0 {
                     continue;
@@ -336,9 +351,7 @@ impl Game {
                 if mt == MOVETYPE_OBSERVER || gi(2) & FSOLID_NOT_SOLID != 0 && mt != MOVETYPE_NOCLIP {
                     continue;
                 }
-                if let Some((mn, mx)) = self.touch_box(idx, np, false) {
-                    touchers.push((idx, mn, mx));
-                }
+                cand.push((idx, gv(5), 128.0));
                 continue;
             }
             let solid = gi(3);
@@ -374,8 +387,44 @@ impl Game {
             if mt == 7 || mt == 0 {
                 continue;
             }
-            if let Some((mn, mx)) = self.touch_box(idx, np, false) {
-                touchers.push((idx, mn, mx));
+            cand.push((idx, gv(5), rad(gv(6), gv(7))));
+        }
+        if !triggers.is_empty() {
+            let mut ulo = [f32::MAX; 3];
+            let mut uhi = [f32::MIN; 3];
+            for (_, mn, mx, _, _) in &triggers {
+                for k in 0..3 {
+                    ulo[k] = ulo[k].min(mn[k]);
+                    uhi[k] = uhi[k].max(mx[k]);
+                }
+            }
+            for (idx, o, r) in cand {
+                if (0..3).any(|k| o[k] + r < ulo[k] || o[k] - r > uhi[k]) {
+                    continue;
+                }
+                if !triggers.iter().any(|(t, mn, mx, _, _)| *t != idx && (0..3).all(|k| o[k] + r >= mn[k] && o[k] - r <= mx[k])) {
+                    continue;
+                }
+                let (ser, lc) = self.world.ents[idx].as_ref().map(|e| (e.serial, e.version)).unwrap_or((0, 0));
+                let parented = idx > np && self.world.ents[idx].as_ref().is_some_and(|e| {
+                    let def = &self.world.reg.classes[e.class];
+                    def.index.get("moveparent").and_then(|&pi| e.values.get(pi)).is_some_and(|v| matches!(v, Value::Int(h) if handle_idx(*h).is_some()))
+                });
+                let cached = if parented || crate::game::nocache_k("touch") { None } else { self.touch_box_cache.get(idx).copied().flatten().filter(|c| c.0 == ser && c.1 == lc).map(|c| c.2) };
+                let tb = match cached {
+                    Some(b) => b,
+                    None => {
+                        let b = self.touch_box(idx, np, false);
+                        if self.touch_box_cache.len() <= idx {
+                            self.touch_box_cache.resize(idx + 1, None);
+                        }
+                        self.touch_box_cache[idx] = Some((ser, lc, b));
+                        b
+                    }
+                };
+                if let Some((mn, mx)) = tb {
+                    touchers.push((idx, mn, mx));
+                }
             }
         }
         let cm = self.collision.clone();

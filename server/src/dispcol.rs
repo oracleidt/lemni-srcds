@@ -14,9 +14,18 @@ struct Tri {
     hi: [f32; 3],
 }
 
+#[derive(Clone, Copy)]
+struct TriRef {
+    lo: [f32; 3],
+    hi: [f32; 3],
+    i: u32,
+}
+
 pub struct DispCollision {
     tris: Vec<Tri>,
     cells: Vec<Vec<u32>>,
+    cell_start: Vec<u32>,
+    refs: Vec<TriRef>,
     czlo: Vec<f32>,
     czhi: Vec<f32>,
     rzlo: Vec<f32>,
@@ -176,7 +185,17 @@ impl DispCollision {
                 szhi[si] = szhi[si].max(rzhi[ri]);
             }
         }
-        Some(Self { tris, cells, czlo, czhi, rzlo, rzhi, szlo, szhi, gx0, gy0, gw, gh, lo, hi })
+        let mut cell_start = Vec::with_capacity(cells.len() + 1);
+        let mut refs = Vec::new();
+        for c in &cells {
+            cell_start.push(refs.len() as u32);
+            for &i in c {
+                let t = &tris[i as usize];
+                refs.push(TriRef { lo: t.lo, hi: t.hi, i });
+            }
+        }
+        cell_start.push(refs.len() as u32);
+        Some(Self { tris, cells, cell_start, refs, czlo, czhi, rzlo, rzhi, szlo, szhi, gx0, gy0, gw, gh, lo, hi })
     }
 
     fn candidates(&self, start: [f32; 3], end: [f32; 3], plo: [f32; 2], phi: [f32; 2], lo: [f32; 3], hi: [f32; 3], out: &mut Vec<u32>, stamp: &mut Vec<u32>, gen: u32) {
@@ -213,11 +232,15 @@ impl DispCollision {
                 if self.czhi[ci] < lo[2] || self.czlo[ci] > hi[2] {
                     continue;
                 }
-                for &i in &self.cells[ci] {
-                    let s = &mut stamp[i as usize];
+                let (a, b) = (self.cell_start[ci] as usize, self.cell_start[ci + 1] as usize);
+                for r in &self.refs[a..b] {
+                    if r.hi[0] < lo[0] || r.lo[0] > hi[0] || r.hi[1] < lo[1] || r.lo[1] > hi[1] || r.hi[2] < lo[2] || r.lo[2] > hi[2] {
+                        continue;
+                    }
+                    let s = &mut stamp[r.i as usize];
                     if *s != gen {
                         *s = gen;
-                        out.push(i);
+                        out.push(r.i);
                     }
                 }
             }

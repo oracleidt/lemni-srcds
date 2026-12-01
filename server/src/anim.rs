@@ -284,7 +284,7 @@ fn anim_tick(g: &mut Game, idx: usize, eyeyaw_raw: f64, eyepitch_raw: f64, inveh
     }
     let vel = |g: &Game, n: &str| getf(g, idx, n).unwrap_or(0.0);
     let (vx, vy, vz) = (vel(g, "m_vecVelocity[0]"), vel(g, "m_vecVelocity[1]"), vel(g, "m_vecVelocity[2]"));
-    let angles = getv(g, idx, "m_angRotation");
+    let angles = g.get_angles(idx);
     if dt != 0.0 {
         if vx == 0.0 && vy == 0.0 {
             let mut d = anorm(angles[1] - s.estyaw);
@@ -377,6 +377,9 @@ fn anim_tick(g: &mut Game, idx: usize, eyeyaw_raw: f64, eyepitch_raw: f64, inveh
     };
     let alive = geti(g, idx, "m_lifeState").unwrap_or(0) == 0;
     let render = if !parent_valid && alive { [0.0, s.curfeet, 0.0] } else { angles };
+    if !parent_valid && alive && angles[1].to_bits() != s.curfeet.to_bits() {
+        g.set_player_angles(idx, [angles[0], s.curfeet, angles[2]]);
+    }
     if let Some(e) = g.anim_ent(idx) {
         e.render = Some(render);
     }

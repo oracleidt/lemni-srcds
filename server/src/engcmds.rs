@@ -181,7 +181,7 @@ impl Server {
             }
             "path" => self.cmd_path(),
             "ping" => self.cmd_ping(),
-            "server_game_time" => crate::conln!("Server game time: {:.6}", self.net_tick as f64 / self.cfg.tickrate as f64),
+            "server_game_time" => crate::conln!("Server game time: {:.6}", self.net_tick as f64 * self.cfg.interval() as f64),
             "stringtabletotals" => self.cmd_stringtabletotals(),
             "dumpstringtables" => self.cmd_dumpstringtables(),
             "dumpstringtables_new" => self.cmd_dumpstringtables_new(toks),

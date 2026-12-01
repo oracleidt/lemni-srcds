@@ -195,7 +195,7 @@ fn len(a: [f32; 3]) -> f32 {
 
 fn normalize(a: &mut [f32; 3]) -> f32 {
     let l = len(*a);
-    let inv = 1.0f32 / (l + 1.0e-10f32);
+    let inv = 1.0f32 / (l + f32::EPSILON);
     a[0] *= inv;
     a[1] *= inv;
     a[2] *= inv;
@@ -203,8 +203,11 @@ fn normalize(a: &mut [f32; 3]) -> f32 {
 }
 
 pub fn sincos_deg(d: f32) -> (f32, f32) {
-    let r = (d * (core::f32::consts::PI / 180.0)) as f64;
-    (r.sin() as f32, r.cos() as f32)
+    mdl::svml::sincos_pair(mdl::svml::deg2rad(d))
+}
+
+pub fn sincos_deg_roll(d: f32) -> (f32, f32) {
+    mdl::svml::sincos(mdl::svml::deg2rad(d))
 }
 
 fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -214,7 +217,7 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 pub fn angle_vectors(a: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3]) {
     let (sp, cp) = sincos_deg(a[0]);
     let (sy, cy) = sincos_deg(a[1]);
-    let (sr, cr) = sincos_deg(a[2]);
+    let (sr, cr) = sincos_deg_roll(a[2]);
     let fwd = [cp * cy, cp * sy, -sp];
     let right = [-sr * sp * cy + cr * sy, -sr * sp * sy - cr * cy, -sr * cp];
     let up = [cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp];
@@ -224,7 +227,7 @@ pub fn angle_vectors(a: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3]) {
 fn rot_basis(a: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3]) {
     let (sp, cp) = sincos_deg(a[0]);
     let (sy, cy) = sincos_deg(a[1]);
-    let (sr, cr) = sincos_deg(a[2]);
+    let (sr, cr) = sincos_deg_roll(a[2]);
     let f = [cp * cy, cp * sy, -sp];
     let r = [-sr * sp * cy + cr * sy, -sr * sp * sy - cr * cy, -sr * cp];
     let u = [cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp];
@@ -827,13 +830,17 @@ impl<'a> Mover<'a> {
         }
     }
 
-    fn wish(&self, c: &Ctx) -> ([f32; 3], f32) {
+    fn wish(&self, c: &Ctx, always: bool) -> ([f32; 3], f32) {
         let mut f = c.fwd;
         let mut r = c.right;
-        f[2] = 0.0;
-        r[2] = 0.0;
-        normalize(&mut f);
-        normalize(&mut r);
+        if always || f[2] != 0.0 {
+            f[2] = 0.0;
+            normalize(&mut f);
+        }
+        if always || r[2] != 0.0 {
+            r[2] = 0.0;
+            normalize(&mut r);
+        }
         let mut wishvel = [f[0] * c.cmd.forwardmove + r[0] * c.cmd.sidemove, f[1] * c.cmd.forwardmove + r[1] * c.cmd.sidemove, 0.0];
         let mut wishdir = wishvel;
         let mut wishspeed = normalize(&mut wishdir);
@@ -848,7 +855,7 @@ impl<'a> Mover<'a> {
     }
 
     fn walk_move(&self, c: &mut Ctx) {
-        let (wishdir, wishspeed) = self.wish(c);
+        let (wishdir, wishspeed) = self.wish(c, false);
         for i in 0..3 {
             c.st.out_wish_vel[i] += wishdir[i] * wishspeed;
         }
@@ -887,7 +894,7 @@ impl<'a> Mover<'a> {
     }
 
     fn air_move(&self, c: &mut Ctx) {
-        let (wishdir, wishspeed) = self.wish(c);
+        let (wishdir, wishspeed) = self.wish(c, true);
         for i in 0..3 {
             c.st.out_wish_vel[i] += wishdir[i] * wishspeed;
         }
@@ -1157,10 +1164,14 @@ impl<'a> Mover<'a> {
         }
         let mut f = c.fwd;
         let mut r = c.right;
-        f[2] = 0.0;
-        r[2] = 0.0;
-        normalize(&mut f);
-        normalize(&mut r);
+        if f[2] != 0.0 {
+            f[2] = 0.0;
+            normalize(&mut f);
+        }
+        if r[2] != 0.0 {
+            r[2] = 0.0;
+            normalize(&mut r);
+        }
         let mut wish = [f[0] * c.cmd.forwardmove + r[0] * c.cmd.sidemove, f[1] * c.cmd.forwardmove + r[1] * c.cmd.sidemove, 0.0];
         let moving = normalize(&mut wish) > 0.0;
         let probe_dir = if moving {

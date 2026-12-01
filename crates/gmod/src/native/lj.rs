@@ -97,7 +97,14 @@ macro_rules! api_exports {
             }
         }
         pub fn api_exports() -> Vec<(&'static str, usize)> {
-            vec![$((stringify!($name), raw::$name as unsafe extern "C" fn() as usize)),*]
+            let ov = super::glua_api::overrides();
+            let mut v: Vec<(&'static str, usize)> = vec![$((stringify!($name), raw::$name as unsafe extern "C" fn() as usize)),*];
+            for e in v.iter_mut() {
+                if let Some(o) = ov.iter().find(|o| o.0 == e.0) {
+                    e.1 = o.1;
+                }
+            }
+            v
         }
     };
 }

@@ -391,7 +391,7 @@ pub fn engine_class(classname: &str) -> Option<&'static str> {
         "func_precipitation" => "CPrecipitation",
         "func_precipitation_blocker" => "CPrecipitationBlocker",
         "prop_dynamic" | "prop_dynamic_override" | "prop_dynamic_ornament" | "prop_detail" => "CDynamicProp",
-        "prop_physics" | "prop_physics_override" | "prop_physics_respawnable" | "prop_sphere" => "CPhysicsProp",
+        "prop_physics" | "prop_physics_override" | "prop_physics_respawnable" | "prop_sphere" | "weapon_striderbuster" => "CPhysicsProp",
         "prop_physics_multiplayer" => "CPhysicsPropMultiplayer",
         "phys_magnet" => "CPhysMagnet",
         "prop_door_rotating" => "CPropDoorRotating",

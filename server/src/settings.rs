@@ -46,7 +46,7 @@ impl Default for Settings {
             lua_obfuscate: 0,
             cpu_cores: Vec::new(),
             smooth_vehicles: true,
-            bot_wander: false,
+            bot_wander: true,
             superadmin_host: false,
         }
     }
@@ -94,9 +94,9 @@ show_ip = false
 ; Smoother vehicle handling than stock Source: progressive steering, eased throttle
 ; and a stability assist that keeps the car following the steering. Off = stock feel.
 smooth_vehicles = true
-; Bots added with the bot command walk around on their own, turning at walls.
-; Off = bots stand still like on a stock server.
-bot_wander = false
+; Bots added with the bot command walk around on their own and turn at walls, like on a stock server.
+; Off = they stand still.
+bot_wander = true
 ; Superadmins count as the listen server host: IsListenServerHost() returns true for them
 ; and the host only options (NPCs menu: Disable Thinking, Ignore Players, Keep Corpses...)
 ; work for them. Off = stock dedicated server behaviour (nobody is the host).

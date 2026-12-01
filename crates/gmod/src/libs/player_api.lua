@@ -872,7 +872,7 @@ do
 		if not IsValid(p) then return end
 		local d = BOTDATA[p]
 		if not d then
-			d = { backwards = false, nextturntime = 0, lastturntoright = false, nextstrafetime = 0, sidemove = 0, forward = Angle(0, 0, 0), last = Angle(0, 0, 0) }
+			d = { backwards = false, nextturntime = 0, lastturntoright = math.random(0, 1) == 0, nextstrafetime = 0, sidemove = 0, forward = Angle(0, 0, 0), last = Angle(0, 0, 0) }
 			BOTDATA[p] = d
 		end
 		local send = cvs("bot_sendcmd")
@@ -881,7 +881,7 @@ do
 			p:ConCommand(send)
 		end
 		local fwd, side, up, buttons = 0, d.sidemove, 0, 0
-		local ea = (p.LocalEyeAngles and p:InVehicle()) and p:LocalEyeAngles() or p:EyeAngles()
+		local ea = (p.LocalEyeAngles and p:InVehicle()) and p:LocalEyeAngles() or p:GetAngles()
 		local ang = Angle(0, ea.y, 0)
 		local now = CurTime()
 		local frozen = p:IsEFlagSet(EFL_BOT_FROZEN or 256)

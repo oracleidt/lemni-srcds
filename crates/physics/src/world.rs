@@ -703,6 +703,28 @@ impl PhysWorld {
         self.world.bodies.get(id.0).map(|b| (from_m(b.translation()), quat_to_angles(*b.rotation())))
     }
 
+    pub fn stats(&self) -> (usize, usize, usize, usize, usize) {
+        let awake = self.world.islands.active_bodies().count();
+        let pairs = self.world.narrow_phase.contact_pairs().count();
+        let active = self.world.narrow_phase.contact_pairs().filter(|p| p.has_any_active_contact()).count();
+        (self.world.bodies.len(), awake, pairs, active, self.world.impulse_joints.len())
+    }
+
+    pub fn pose_key(&self, id: BodyId) -> Option<u64> {
+        let b = self.world.bodies.get(id.0)?;
+        let t = b.translation();
+        let q = b.rotation();
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ (b.colliders().len() as u64);
+        for v in [t.x, t.y, t.z, q.x, q.y, q.z, q.w] {
+            h = (h ^ v.to_bits() as u64).wrapping_mul(0x0100_0000_01b3);
+        }
+        for c in b.colliders() {
+            let en = self.world.colliders.get(*c).map(|c| c.is_enabled() as u64 | ((c.is_sensor() as u64) << 1)).unwrap_or(4);
+            h = (h ^ en ^ ((c.into_raw_parts().0 as u64) << 3)).wrapping_mul(0x0100_0000_01b3);
+        }
+        Some(h)
+    }
+
     pub fn get_quat(&self, id: BodyId) -> Option<[f32; 4]> {
         self.world.bodies.get(id.0).map(|b| {
             let q = b.rotation();

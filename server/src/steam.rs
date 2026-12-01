@@ -431,6 +431,17 @@ pub fn frame(srv: &mut Server) {
     }
     let due = state().last_sync.is_none_or(|t| t.elapsed() >= Duration::from_secs(1));
     if due {
+        if LOGGED_ON.load(Ordering::Relaxed) {
+            let missing = srv.lua.as_ref().is_some_and(|rt| rt.shared.lock().ext.public_ip.is_none());
+            if missing {
+                if let Some(ip) = gs.public_ip() {
+                    info!("   Public IP is {ip}.");
+                    if let Some(rt) = &srv.lua {
+                        rt.shared.lock().ext.public_ip = Some(ip.to_string());
+                    }
+                }
+            }
+        }
         sync_info(srv, &gs, false);
         sync_users(srv, &gs, false);
         let warn_restart = {

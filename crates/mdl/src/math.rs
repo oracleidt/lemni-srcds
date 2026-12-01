@@ -242,14 +242,16 @@ pub fn matrix_quaternion_pos(m: &Mat) -> (Quat, V3) {
 }
 
 pub fn angle_matrix(angles: V3, origin: V3) -> Mat {
-    let (sy, cy) = angles[1].to_radians().sin_cos();
-    let (sp, cp) = angles[0].to_radians().sin_cos();
-    let (sr, cr) = angles[2].to_radians().sin_cos();
+    let (sy, cy) = crate::svml::sincos_pair(crate::svml::deg2rad(angles[1]));
+    let (sp, cp) = crate::svml::sincos_pair(crate::svml::deg2rad(angles[0]));
+    let (sr, cr) = crate::svml::sincos(crate::svml::deg2rad(angles[2]));
     let crcy = cr * cy;
     let crsy = cr * sy;
     let srcy = sr * cy;
     let srsy = sr * sy;
-    [[cp * cy, sp * srcy - crsy, sp * crcy + srsy, origin[0]], [cp * sy, sp * srsy + crcy, sp * crsy - srcy, origin[1]], [-sp, sr * cp, cr * cp, origin[2]]]
+    let t = sp * sr;
+    let u = sp * cr;
+    [[cp * cy, t * cy - crsy, u * cy + srsy, origin[0]], [cp * sy, t * sy + crcy, u * sy - srcy, origin[1]], [-sp, sr * cp, cr * cp, origin[2]]]
 }
 
 pub fn concat_transforms(a: &Mat, b: &Mat) -> Mat {

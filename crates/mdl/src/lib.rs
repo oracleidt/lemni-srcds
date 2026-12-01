@@ -671,3 +671,4 @@ pub mod anim;
 pub mod pose;
 pub mod math;
 pub mod studio;
+pub mod svml;

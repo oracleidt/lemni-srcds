@@ -56,6 +56,8 @@ pub struct Server {
     pub start: Instant,
     pub lua_synced: (usize, usize),
     pub lua_packs: Vec<(String, Vec<u8>)>,
+    pub nopack_ids: std::collections::HashSet<String>,
+    pub game_desc: Option<String>,
     pub perf: (f64, f64, u64),
     pub table_cache: Mutex<Vec<Option<((u64, usize), Msg)>>>,
     pub phase: [f64; 4],
@@ -238,6 +240,8 @@ impl Server {
             start: Instant::now(),
             lua_synced: (0, 0),
             lua_packs: Vec::new(),
+            nopack_ids: Default::default(),
+            game_desc: None,
             perf: (0.0, 0.0, 0),
             table_cache: Mutex::new(Vec::new()),
             phase: [0.0; 4],
@@ -276,7 +280,7 @@ impl Server {
         let visible = self.cvars.int("sv_visiblemaxplayers");
         q.info.name = self.cvars.string("hostname");
         q.info.map = self.map.clone();
-        q.info.game = self.lua_gamemode_title().unwrap_or_else(|| title_case(&gm));
+        q.info.game = self.game_desc.clone().or_else(|| self.lua_gamemode_title()).unwrap_or_else(|| title_case(&gm));
         q.info.players = self.player_count().min(255) as u8;
         q.info.max_players = if visible > 0 { visible as u8 } else { self.cfg.max_players.min(255) as u8 };
         q.info.password = !self.cvars.string("sv_password").is_empty();
@@ -366,6 +370,19 @@ impl Server {
             out.push(("map", format!("{ws}.gma")));
         }
         out
+    }
+
+    fn update_game_description(&mut self) {
+        let Some(rt) = &self.lua else { return };
+        let r = rt.hook_call("GetGameDescription", ());
+        let d = r.into_iter().next().and_then(|v| match v {
+            mlua::Value::String(s) => s.to_str().ok().map(|s| s.to_string()),
+            _ => None,
+        });
+        if d != self.game_desc {
+            self.game_desc = d;
+            self.refresh_query();
+        }
     }
 
     fn lua_gamemode_title(&self) -> Option<String> {
@@ -593,7 +610,7 @@ impl Server {
             map_md5: self.map_md5,
             player_slot: slot as u8,
             max_clients: self.cfg.max_players.min(255) as u8,
-            tick_interval: 1.0 / self.cfg.tickrate,
+            tick_interval: self.cfg.interval(),
             os: if cfg!(windows) { b'w' } else { b'l' },
             game_dir: "garrysmod".into(),
             map_name: self.map.clone(),
@@ -733,6 +750,8 @@ impl Server {
         let files: Vec<String> = extra.iter().chain(cs_files.iter().skip(self.lua_synced.1)).cloned().collect();
         let hashes = self.luasend.register_files(&self.vfs, &self.cvars, &files);
         let mut rows: Vec<(String, crate::luasend::Hash)> = files.iter().zip(hashes).filter_map(|(f, h)| h.map(|h| (f.clone(), h))).collect();
+        let plain_rows = rows.clone();
+        let mut made_plain = false;
         if self.lua_synced == (0, 0) && self.cvars.bool("sv_lua_bundle") {
             let level = self.luasend.level(&self.cvars);
             let inputs: Vec<crate::luabundle::BundleFile> = rows.iter().filter_map(|(p, h)| self.luasend.data_of(h).map(|d| crate::luabundle::BundleFile { path: p.clone(), data: d, custom: crate::luasend::is_custom(&self.vfs, p) })).collect();
@@ -764,6 +783,10 @@ impl Server {
                         info!("clientside Lua pack {name} ({:.1} KB)", data.len() as f64 / 1024.0);
                     }
                 }
+                if !b.packs.is_empty() {
+                    g.lua_plain = g.tables.tables.get(TABLE_CLIENT_LUA_FILES).cloned();
+                    made_plain = true;
+                }
                 rows = self.luasend.insert_synthetic_all(b.table, level);
                 info!("bundled {} clientside Lua files ({:.1} KB raw) into {} chunks, {} client file entries, in {:?}{}", b.bundled, raw as f64 / 1024.0, b.chunks, entries, t0.elapsed(), if cached { " (cached)" } else { "" });
             }
@@ -771,6 +794,11 @@ impl Server {
         if let Some(t) = g.tables.tables.get_mut(TABLE_CLIENT_LUA_FILES) {
             for (f, h) in &rows {
                 let _ = t.add(f, Some(h.to_vec()), tick);
+            }
+        }
+        if let Some(p) = g.lua_plain.as_mut() {
+            for (f, h) in if made_plain { &plain_rows } else { &rows } {
+                let _ = p.add(f, Some(h.to_vec()), tick);
             }
         }
         self.lua_synced = (net_strings.len(), cs_files.len());
@@ -905,7 +933,14 @@ impl Server {
                         let g = self.game.lock();
                         let mut cache = self.table_cache.lock();
                         cache.resize_with(g.tables.tables.len(), || None);
+                        let nopack = self.clients.get(slot).and_then(|c| c.as_ref()).is_some_and(|c| c.nopack);
                         for (i, t) in g.tables.tables.iter().enumerate() {
+                            if nopack && i == TABLE_CLIENT_LUA_FILES {
+                                if let Some(p) = &g.lua_plain {
+                                    out.push(p.create_message());
+                                    continue;
+                                }
+                            }
                             let fresh = matches!(&cache[i], Some((stamp, _)) if *stamp == (t.last_changed, t.len()));
                             if !fresh {
                                 cache[i] = Some(((t.last_changed, t.len()), t.create_message()));
@@ -954,7 +989,10 @@ impl Server {
                         return None;
                     }
                     let since = c.tables_tick;
-                    let msgs: Vec<Msg> = g.tables.tables.iter().filter_map(|t| t.update_message(&t.changed_since(since))).collect();
+                    let msgs: Vec<Msg> = g.tables.tables.iter().enumerate().filter_map(|(i, t)| {
+                        let t = if c.nopack && i == TABLE_CLIENT_LUA_FILES { g.lua_plain.as_ref().unwrap_or(t) } else { t };
+                        t.update_message(&t.changed_since(since))
+                    }).collect();
                     if msgs.is_empty() {
                         None
                     } else {
@@ -1168,7 +1206,7 @@ impl Server {
     }
 
     fn run_cmds(&mut self, slot: usize, cmds: Vec<proto::usercmd::UserCmd>) {
-        let ft = 1.0 / self.cfg.tickrate;
+        let ft = self.cfg.interval();
         let cc = self.cmd_cvars();
         let settings = cc.settings;
         let max_move = cc.max_move;
@@ -1194,6 +1232,7 @@ impl Server {
             _ => None,
         };
         let idx = slot as u32 + 1;
+        let is_fake = self.clients.get(slot).is_none_or(|c| c.is_none());
         let mut changed = false;
         let mut falls: Vec<f32> = Vec::new();
         let mut near: Vec<movement::Solid> = std::mem::take(&mut self.near_buf);
@@ -1266,12 +1305,12 @@ impl Server {
             }
             if let Some((rt, _, _, _)) = &lua {
                 let tb = mv.tick_base as f64;
-                rt.shared.lock().curtime = tb / self.cfg.tickrate as f64;
-                gmod::set_curtime(tb / self.cfg.tickrate as f64);
+                rt.shared.lock().curtime = tb * self.cfg.interval() as f64;
+                gmod::set_curtime(tb * self.cfg.interval() as f64);
             }
             {
                 let mut g = self.game.lock();
-                g.curtime = mv.tick_base as f64 / self.cfg.tickrate as f64;
+                g.curtime = mv.tick_base as f64 * self.cfg.interval() as f64;
                 if g.lag.cmds.len() < g.players.len() {
                     let n = g.players.len();
                     g.lag.cmds.resize(n, None);
@@ -1315,6 +1354,7 @@ impl Server {
                 io.set(32, speeds.run as f64);
                 io.set(33, speeds.slow_walk as f64);
                 io.set(34, idx as f64);
+                io.set(35, self.net_tick as f64 * self.cfg.interval() as f64);
                 let tpre = Instant::now();
                 let pre_r = pre.call::<i64>(idx);
                 self.pdetail[10] += tpre.elapsed().as_secs_f64();
@@ -1386,7 +1426,12 @@ impl Server {
                         tracing::debug!("slot {slot} weaponselect {}", c.weaponselect);
                         p.pending_select = Some(c.weaponselect);
                     }
-                    p.viewangles = eye_angles.unwrap_or(c.viewangles);
+                    if !p.fixangle {
+                        p.viewangles = eye_angles.unwrap_or(c.viewangles);
+                    }
+                    if is_fake {
+                        p.fixangle = false;
+                    }
                     let speeds = p.speeds;
                     if skip || in_vehicle_now {
                         p.mv.tick_base += 1;
@@ -1452,12 +1497,12 @@ impl Server {
             }
         }
         if let Some((rt, _, _, _)) = &lua {
-            rt.shared.lock().curtime = self.net_tick as f64 / self.cfg.tickrate as f64;
-            gmod::set_curtime(self.net_tick as f64 / self.cfg.tickrate as f64);
+            rt.shared.lock().curtime = self.net_tick as f64 * self.cfg.interval() as f64;
+            gmod::set_curtime(self.net_tick as f64 * self.cfg.interval() as f64);
             rt.set_prediction_seed(-1);
         }
         let mut g = self.game.lock();
-        g.curtime = self.net_tick as f64 / self.cfg.tickrate as f64;
+        g.curtime = self.net_tick as f64 * self.cfg.interval() as f64;
         if let Some(c) = g.lag.cmds.get_mut(slot) {
             *c = None;
         }
@@ -1557,7 +1602,7 @@ impl Server {
         }
         let mut g = self.game.lock();
         g.lag.cfg = cfg;
-        g.lag.interval = 1.0 / self.cfg.tickrate as f64;
+        g.lag.interval = self.cfg.interval() as f64;
         g.lag.clients = clients;
         g.lag.transmit = transmit;
         g.lag_frame_update();
@@ -1660,6 +1705,11 @@ impl Server {
                     self.fire_pending_created();
                     self.sync_lua_tables();
                 }
+                let has_plain = self.game.lock().lua_plain.is_some();
+                if let Some(c) = self.clients[slot].as_mut() {
+                    let key = if c.steam_id != 0 { c.steam_id.to_string() } else { c.addr.ip().to_string() };
+                    c.nopack = has_plain && self.nopack_ids.contains(&key);
+                }
                 let mut msgs = Vec::new();
                 for b in blocks {
                     msgs.extend(self.patched_block(b, slot));
@@ -1668,7 +1718,9 @@ impl Server {
                 let full = if state == SIGNON_SPAWN {
                     let mut g = self.game.lock();
                     let since = self.clients[slot].as_ref().map(|c| c.tables_tick).unwrap_or(0);
-                    for t in &g.tables.tables {
+                    let nopack = self.clients[slot].as_ref().is_some_and(|c| c.nopack);
+                    for (i, t) in g.tables.tables.iter().enumerate() {
+                        let t = if nopack && i == TABLE_CLIENT_LUA_FILES { g.lua_plain.as_ref().unwrap_or(t) } else { t };
                         if let Some(m) = t.update_message(&t.changed_since(since)) {
                             msgs.push(m);
                         }
@@ -1784,6 +1836,17 @@ impl Server {
         let Some(cmd) = toks.first().map(|s| s.to_ascii_lowercase()) else { return };
         let args_str = line.trim_start()[toks[0].len().min(line.trim_start().len())..].trim().to_string();
         match cmd.as_str() {
+            "lemni_nopack" => {
+                let has_plain = self.game.lock().lua_plain.is_some();
+                if let Some(c) = self.clients.get_mut(slot).and_then(|c| c.as_mut()) {
+                    let key = if c.steam_id != 0 { c.steam_id.to_string() } else { c.addr.ip().to_string() };
+                    if has_plain && !c.nopack && self.nopack_ids.insert(key) {
+                        info!("{} could not load the clientside Lua pack (downloads blocked by the client), reconnecting it with the standard Lua file list", c.name);
+                        c.queue_reliable(&[Msg::StringCmd("retry".to_string())]);
+                    }
+                }
+                return;
+            }
             "say" | "say_team" => {
                 let text = args_str.trim_matches('"').to_string();
                 self.player_say(slot, &text, cmd == "say_team");
@@ -2633,6 +2696,7 @@ impl Server {
         }
         let stamp_now = g.stamp;
         let tables = &g.tables;
+        let lua_plain = g.lua_plain.as_ref();
         let world = &g.world;
         let cache = &cache;
         let mut due: Vec<&mut crate::session::Client> = Vec::with_capacity(self.clients.len());
@@ -2678,7 +2742,8 @@ impl Server {
                         }
                     }
                     if stamp_now > c.table_acked {
-                        for t in &tables.tables {
+                        for (i, t) in tables.tables.iter().enumerate() {
+                            let t = if c.nopack && i == TABLE_CLIENT_LUA_FILES { lua_plain.unwrap_or(t) } else { t };
                             if let Some(m) = t.update_message(&t.changed_since(c.table_acked)) {
                                 proto::msg::encode(&m, &mut w);
                             }
@@ -2867,7 +2932,7 @@ impl Server {
             let mut sh = rt.shared.lock();
             sh.map = self.map.clone();
             sh.max_players = self.cfg.max_players;
-            sh.tick_interval = 1.0 / self.cfg.tickrate as f64;
+            sh.tick_interval = self.cfg.interval() as f64;
         }
         rt.set_engine(Box::new(crate::game::GameEngine(self.game.clone())));
         gmod::set_direct_engine(Some(Arc::new(crate::game::GameEngine(self.game.clone())) as gmod::DirectEngine));
@@ -2949,10 +3014,10 @@ impl Server {
             {
                 let mut g = self.game.lock();
                 g.tick = self.tick;
-                g.curtime = self.net_tick as f64 / self.cfg.tickrate as f64;
+                g.curtime = self.net_tick as f64 * self.cfg.interval() as f64;
                 g.world.time = g.curtime;
             }
-            self.frame_time = tick_interval.as_secs_f32();
+            self.frame_time = self.cfg.interval();
             let t0 = Instant::now();
             let mut pt = t0;
             let mut lap = |slot: usize, pd: &mut [f64; 16]| {
@@ -2963,8 +3028,8 @@ impl Server {
             let mut pd = self.pdetail;
             let pd_before = self.pdetail;
             if let Some(rt) = &self.lua {
-                let now = self.net_tick as f64 / self.cfg.tickrate as f64;
-                rt.think(now, self.frame_time as f64);
+                let now = self.net_tick as f64 * self.cfg.interval() as f64;
+                rt.think_at(now, self.frame_time as f64, self.net_tick as u64);
                 rt.hook_call("Think", ());
                 rt.run_timers(now);
                 rt.hook_call("Tick", ());
@@ -3001,6 +3066,14 @@ impl Server {
             if self.tick % 8 == 0 {
                 self.game.lock().sync_player_resource();
             }
+            let served = crate::net::INFO_SERVED.swap(0, std::sync::atomic::Ordering::Relaxed).min(16);
+            for _ in 0..served {
+                self.update_game_description();
+            }
+            let every = (2.0 / self.cfg.interval()).round().max(1.0) as u64;
+            if self.tick % every == 1 {
+                self.update_game_description();
+            }
             if self.tick % 66 == 33 && self.cvars.float("lua_autorefresh") >= 0.5 {
                 if let Some(rt) = &self.lua {
                     let changed = rt.autorefresh();
@@ -3019,7 +3092,17 @@ impl Server {
             self.sync_view_entities();
             crate::sound::flush_sound_stops(self);
             self.send_frames();
-            self.game.lock().world.tick = self.net_tick as u32 + 1;
+            {
+                let mut g = self.game.lock();
+                g.world.tick = self.net_tick as u32 + 1;
+                for (s, p) in g.players.iter_mut().enumerate() {
+                    if let Some(p) = p {
+                        if p.fixangle && self.clients.get(s).is_some_and(|c| c.is_some()) {
+                            p.fixangle = false;
+                        }
+                    }
+                }
+            }
             let t3 = Instant::now();
             self.phase[0] += (t1 - t0).as_secs_f64();
             self.phase[1] += (t2 - t1).as_secs_f64();
@@ -3069,8 +3152,10 @@ impl Server {
             if self.perf.2 >= 660 {
                 if self.cvars.float("lemni_perf") >= 1.0 {
                     let n = self.perf.2 as f64;
-                    let names = ["hooks/timers", "ent_think", "players_think", "net_events", "bot_cmds", "map_io", "physics", "phys_events", "touches", "observer/lag", "cmd_lua_pre", "cmd_move", "cmd_lua_post"];
+                    let names = ["hooks/timers", "ent_think", "players_think", "net_events", "bot_cmds", "map_io", "physics", "phys_events", "touches", "observer/lag", "cmd_lua_pre", "cmd_move", "cmd_lua_post", "phys_pre", "phys_step", "phys_post"];
                     let parts: Vec<String> = names.iter().enumerate().map(|(i, nm)| format!("{nm} {:.3}", self.pdetail[i] / n * 1000.0)).collect();
+                    let pst = self.game.lock().phys.as_ref().map(|p| p.world.stats());
+                    crate::conln!("lemni_perf: phys bodies/awake/pairs/active/joints {:?}", pst);
                     crate::conln!(
                         "lemni_perf: tick avg {:.3} ms max {:.3} ms | {} | tables/outbox {:.3} | frames {:.3}",
                         self.perf.0 / n * 1000.0,
@@ -3212,19 +3297,9 @@ fn wait_until(deadline: Instant) {
     let rem = deadline - now;
     #[cfg(windows)]
     {
-        let margin = Duration::from_micros(250);
-        if rem > margin && precise_sleep(rem - margin) {
-            while Instant::now() < deadline {
-                std::hint::spin_loop();
-            }
+        if precise_sleep(rem) {
             return;
         }
     }
-    let margin = if cfg!(windows) { Duration::from_micros(1500) } else { Duration::from_micros(300) };
-    if rem > margin {
-        std::thread::sleep(rem - margin);
-    }
-    while Instant::now() < deadline {
-        std::thread::yield_now();
-    }
+    std::thread::sleep(rem);
 }

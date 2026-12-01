@@ -54,6 +54,11 @@ local function index()
 		end
 	end
 end
+local function report(e)
+	local f = ErrorNoHaltWithStack or ErrorNoHalt
+	if f then f(tostring(e) .. "\n") end
+	return e
+end
 function B.load()
 	local fresh = false
 	for _, pk in ipairs(B.pack) do
@@ -67,9 +72,9 @@ function B.load()
 			local fn = text and compile(text, "lemni_luapack", false)
 			if type(fn) == "function" then
 				local ok, e = pcall(fn)
-				if not ok then report("Lemni Lua pack failed: " .. tostring(e)) end
+				if not ok then report("Lemni Lua pack failed: " .. tostring(e)) B.packfail = true end
 			else
-				report("Lemni Lua pack " .. pk .. " could not be loaded" .. (type(fn) == "string" and (": " .. fn) or ""))
+				B.packfail = true
 			end
 		end
 	end
@@ -80,12 +85,11 @@ function B.load()
 			fresh = true
 		end
 	end
+	if B.packfail and not B.askedfallback then
+		B.askedfallback = true
+		if RunConsoleCommand then RunConsoleCommand("lemni_nopack") end
+	end
 	if fresh or not idx then index() end
-end
-local function report(e)
-	local f = ErrorNoHaltWithStack or ErrorNoHalt
-	if f then f(tostring(e) .. "\n") end
-	return e
 end
 local function prefixes()
 	local p = { "lua/", "gamemodes/" }
@@ -487,7 +491,10 @@ function B.run(p, v, ...)
 		B.load()
 		s = B.src[p]
 	end
-	if s == nil then err("missing bundled Lua file " .. p) end
+	if s == nil then
+		if B.packfail then return end
+		err("missing bundled Lua file " .. p)
+	end
 	local f = compile(s, p, false)
 	if type(f) == "string" then err(f, 0) end
 	local d = #S
@@ -515,6 +522,10 @@ function B.run(p, v, ...)
 	return rethrow(d, pcall(f, ...))
 end
 B.wrapread()
+if #B.pack > 0 then
+	B.load()
+	if B.packfail then return end
+end
 "##;
 
 pub fn engine_entry(path: &str) -> bool {

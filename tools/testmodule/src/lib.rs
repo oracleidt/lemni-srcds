@@ -127,6 +127,8 @@ extern "C-unwind" {
     fn luaL_ref(L: *mut LuaState, t: c_int) -> c_int;
     fn luaL_unref(L: *mut LuaState, t: c_int, r: c_int);
     fn luaL_newmetatable_type(L: *mut LuaState, name: *const c_char, ty: c_int) -> c_int;
+    fn luaL_loadstring(L: *mut LuaState, s: *const c_char) -> c_int;
+    fn luaL_loadbufferx(L: *mut LuaState, buf: *const c_char, sz: usize, name: *const c_char, mode: *const c_char) -> c_int;
 }
 
 #[link(name = "lua_shared", kind = "raw-dylib")]
@@ -354,6 +356,22 @@ lua_function!(make_counter, |l, _s| {
     v!(l, CreateTable);
     v!(l, PushCClosure, counter_body, 1);
     1
+});
+
+lua_function!(glua_load, |_l, s| {
+    let base = lua_gettop(s);
+    let mut len = 0usize;
+    let p = luaL_checklstring(s, 1, &mut len);
+    let rc = luaL_loadstring(s, p);
+    let msg = if rc != 0 { lua_tolstring(s, -1, std::ptr::null_mut()) } else { std::ptr::null() };
+    let res = if rc == 0 { if lua_pcall(s, 0, 1, 0) == 0 { lua_tolstring(s, -1, std::ptr::null_mut()) } else { lua_tolstring(s, -1, std::ptr::null_mut()) } } else { std::ptr::null() };
+    let rc2 = luaL_loadbufferx(s, p, len, c"=gluatest".as_ptr(), std::ptr::null());
+    lua_settop(s, base);
+    lua_pushinteger(s, rc as isize);
+    if msg.is_null() { lua_pushstring(s, c"".as_ptr()) } else { lua_pushstring(s, msg) }
+    if res.is_null() { lua_pushstring(s, c"".as_ptr()) } else { lua_pushstring(s, res) }
+    lua_pushinteger(s, rc2 as isize);
+    4
 });
 
 lua_function!(shared_api, |_l, s| {
@@ -640,6 +658,7 @@ pub unsafe extern "C-unwind" fn gmod13_open(L: *mut LuaState) -> c_int {
     set_fn(l, c"strlen", str_len);
     set_fn(l, c"counter", make_counter);
     set_fn(l, c"shared", shared_api);
+    set_fn(l, c"gluaload", glua_load);
     set_fn(l, c"sharedmeta", shared_meta);
     set_fn(l, c"sharedpcall", shared_pcall);
     set_fn(l, c"luabase_ok", luabase_ok);

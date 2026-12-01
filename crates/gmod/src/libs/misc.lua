@@ -11,9 +11,30 @@ if AngleMeta and not rawget(AngleMeta, "Random") then
 	end
 end
 
+do
+	local I = __lemni_int
+	local E = I and I.E
+	local VM = metas.Vector
+	if E and E.ffifn and E.ffifn.vecrotate and __lemni_cfunc and __lemni_ffinew and VM then
+		local vr = __lemni_cfunc(E.ffifn.vecrotate, "void(*)(float*)")
+		local RB = __lemni_ffinew("float[6]")
+		function VM:Rotate(ang)
+			RB[0], RB[1], RB[2], RB[3], RB[4], RB[5] = self.x, self.y, self.z, ang.p, ang.y, ang.r
+			vr(RB)
+			self.x, self.y, self.z = RB[0], RB[1], RB[2]
+		end
+	end
+end
 local deferred = {}
+local defer_mark
+do
+	local I = __lemni_int
+	local E = I and I.E
+	if E and E.ffifn and E.ffifn.defermark and __lemni_cfunc then defer_mark = __lemni_cfunc(E.ffifn.defermark, "void(*)(void)") end
+end
 function __lemni_defer(fn, ...)
 	deferred[#deferred + 1] = { fn, select("#", ...), ... }
+	if defer_mark then defer_mark() end
 end
 function __lemni_run_deferred()
 	if #deferred == 0 then return end
@@ -817,7 +838,6 @@ do
 	if E and cf and E.ffifn and E.ffifn.systime then
 		local st = cf(E.ffifn.systime, "double(*)(void)")
 		SysTime = function() return st() end
-		RealTime = function() return st() end
 		VGUIFrameTime = function() return st() end
 	end
 	if E and cf and E.ffifn and E.ffifn.gsubplain and __lemni_u8buf and __lemni_ffistring and __lemni_f64buf then
