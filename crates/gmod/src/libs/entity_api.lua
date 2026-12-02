@@ -927,12 +927,24 @@ local function ragdoll_bone(e, m, b)
 	end
 	return nil
 end
+local function pa_m34(px, py, pz, ap, ay, ar)
+	local pr, yr, rr = ap * DEG2RAD, ay * DEG2RAD, ar * DEG2RAD
+	local sp, cp, sy, cy, sr, cr = msin(pr), mcos(pr), msin(yr), mcos(yr), msin(rr), mcos(rr)
+	return { cp * cy, sr * sp * cy - cr * sy, cr * sp * cy + sr * sy, px, cp * sy, sr * sp * sy + cr * cy, cr * sp * sy - sr * cy, py, -sp, sr * cp, cr * cp, pz }
+end
 local function bone_world(e, b)
 	local m = emdl(e)
 	if not m or not m.bones[b + 1] then return nil end
 	if CLASSES[e] == "prop_ragdoll" then
 		local w = ragdoll_bone(e, m, b)
 		if w then return w end
+	elseif e:IsEffectActive(EF_BONEMERGE or 1) and IsValid(e:GetParent()) then
+		local i = IDX[e]
+		local x, y, z = E.get(i, "bone:pos:" .. b)
+		if x then
+			local ap, ay, ar = E.get(i, "bone:ang:" .. b)
+			return pa_m34(x, y, z, ap, ay, ar)
+		end
 	end
 	local bp = flat_bone(pose_flat(e), b)
 	if not bp then return nil end

@@ -407,6 +407,15 @@ fn load_hdr(vfs: &vfs::Vfs, path: &str) -> Option<Arc<Hdr>> {
 }
 
 impl ModelCache {
+    pub fn len(&self) -> usize {
+        self.studios.len().max(self.hdrs.len())
+    }
+
+    pub fn retain_used(&mut self, used: &std::collections::HashSet<String>) {
+        self.studios.retain(|k, _| used.contains(k));
+        self.hdrs.retain(|k, _| used.contains(k));
+    }
+
     fn hdr(&mut self, vfs: &vfs::Vfs, path: &str) -> Option<Arc<Hdr>> {
         let key = norm(path);
         if let Some(h) = self.hdrs.get(&key) {
@@ -435,12 +444,18 @@ impl ModelCache {
 impl HdrSource for Src<'_> {
     fn hdr(&mut self, path: &str) -> Option<Arc<Hdr>> {
         let key = norm(path);
-        if let Some(h) = self.cache.get(&key) {
-            return h.clone();
+        let h = match self.cache.get(&key) {
+            Some(h) => h.clone(),
+            None => {
+                let h = load_hdr(self.vfs, &key);
+                self.cache.insert(key.clone(), h.clone());
+                h
+            }
+        };
+        if h.is_some() || key == "models/error.mdl" {
+            return h;
         }
-        let h = load_hdr(self.vfs, &key);
-        self.cache.insert(key, h.clone());
-        h
+        self.hdr("models/error.mdl")
     }
 }
 
@@ -979,7 +994,46 @@ impl Game {
             scale: self.anim_model_scale(idx),
             mask: BONE_USED_BY_HITBOX | BONE_USED_BY_ATTACHMENT,
         };
-        mdl::studio::setup_bones(st, &inp)
+        let mut out = mdl::studio::setup_bones(st, &inp);
+        if let Some(p) = self.bone_merge_parent(idx) {
+            if let (Some(pst), Some(pb)) = (self.studio_for(p), self.setup_bones(p)) {
+                let own = out.clone();
+                let n = out.len();
+                let mut merged = vec![false; n];
+                for i in 0..n {
+                    let Some(bone) = st.root().bones.get(i) else { continue };
+                    let j = pst.find_bone(&bone.name);
+                    if j >= 0 {
+                        if let Some(m) = pb.get(j as usize) {
+                            out[i] = *m;
+                            merged[i] = true;
+                        }
+                    }
+                }
+                for i in 0..n {
+                    if merged[i] {
+                        continue;
+                    }
+                    let par = st.bone_parent.get(i).copied().unwrap_or(-1);
+                    if par >= 0 && (par as usize) < i {
+                        let rel = mdl::math::concat_transforms(&mdl::math::matrix_invert(&own[par as usize]), &own[i]);
+                        out[i] = mdl::math::concat_transforms(&out[par as usize], &rel);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub fn bone_merge_parent(&self, idx: usize) -> Option<usize> {
+        let fx = match self.world.get(idx, "m_fEffects") {
+            Some(Value::Int(f)) => *f,
+            _ => return None,
+        };
+        if fx & crate::weapons::EF_BONEMERGE == 0 {
+            return None;
+        }
+        crate::vehicle::parent_of(&self.world, idx).filter(|&p| p != idx)
     }
 
     pub fn anim_add_layered_sequence(&mut self, idx: usize, seq: i32, priority: i32) -> i32 {

@@ -173,6 +173,10 @@ impl Server {
         };
         match cmd {
             "stats" => self.cmd_stats(),
+            "lemni_purge" => self.cmd_lemni_purge(),
+            "lemni_profile" => self.cmd_lemni_profile(&rest),
+            "lemni_stringtables" => self.cmd_lemni_stringtables(&rest),
+            "check_backdoors" => crate::backdoor::start(self.cfg.game_dir.clone(), crate::workshop::steam_cache_dir(self)),
             "version" => self.cmd_version(),
             "net_status" => self.cmd_net_status(),
             "net_start" => {
@@ -891,6 +895,95 @@ impl Server {
         }
         out.push_str("}\n");
         let _ = std::fs::write(self.cfg.game_dir.join("cfg").join("server.vdf"), out);
+    }
+}
+
+impl Server {
+    pub fn cmd_lemni_profile(&mut self, arg: &str) {
+        let Some(rt) = self.lua.as_ref() else {
+            crate::conln!("lemni_profile: Lua is not running.");
+            return;
+        };
+        let f: mlua::Result<mlua::Function> = match rt.lua.named_registry_value::<mlua::Function>("lemni_profile_fn") {
+            Ok(f) => Ok(f),
+            Err(_) => rt.lua.load(include_str!("profile.lua")).set_name("=lemni_profile").call::<mlua::Function>(()).inspect(|f| {
+                let _ = rt.lua.set_named_registry_value("lemni_profile_fn", f.clone());
+            }),
+        };
+        let r = f.and_then(|f| f.call::<(String, bool)>(arg.trim().to_string()));
+        match r {
+            Ok((text, save)) => {
+                for l in text.lines() {
+                    crate::conln!("{}", l);
+                }
+                if save {
+                    let path = self.cfg.game_dir.join("data").join("lemni_profile.txt");
+                    let _ = std::fs::create_dir_all(self.cfg.game_dir.join("data"));
+                    if std::fs::write(&path, text.as_bytes()).is_ok() {
+                        crate::conln!("lemni_profile: report written to garrysmod/data/lemni_profile.txt");
+                    }
+                }
+            }
+            Err(e) => crate::conln!("lemni_profile: {}", e),
+        }
+    }
+
+    pub fn cmd_lemni_stringtables(&mut self, arg: &str) {
+        let g = self.game.lock();
+        let mut it = arg.split_whitespace();
+        let name = it.next();
+        let filter = it.next().map(|f| f.to_ascii_lowercase());
+        match name {
+            None => {
+                crate::conln!("{:<28} {:>7} {:>7} {:>6} {:>10}", "table", "used", "max", "%", "bytes");
+                for t in &g.tables.tables {
+                    let max = 1usize << t.max_entries_log2;
+                    let bytes: usize = t.entries.iter().map(|e| e.string.len() + 1 + e.userdata.as_ref().map(|u| u.len()).unwrap_or(0)).sum();
+                    let pct = t.len() as f64 / max as f64 * 100.0;
+                    let warn = if pct >= 90.0 && !matches!(t.name.as_str(), "lightstyles" | "GameRulesCreation" | "server_query_info") { "  <- almost full" } else { "" };
+                    crate::conln!("{:<28} {:>7} {:>7} {:>5.1}% {:>10}{}", t.name, t.len(), max, pct, bytes, warn);
+                }
+                crate::conln!("lemni_stringtables <table> [filter] lists the entries of one table (for example: lemni_stringtables modelprecache weapons).");
+            }
+            Some(n) => {
+                let Some(t) = g.tables.tables.iter().find(|t| t.name.eq_ignore_ascii_case(n)) else {
+                    crate::conln!("lemni_stringtables: no table named {}", n);
+                    return;
+                };
+                let mut shown = 0usize;
+                for (i, e) in t.entries.iter().enumerate() {
+                    if filter.as_ref().is_some_and(|f| !e.string.to_ascii_lowercase().contains(f.as_str())) {
+                        continue;
+                    }
+                    let ud = e.userdata.as_ref().map(|u| format!(" ({} bytes of data)", u.len())).unwrap_or_default();
+                    crate::conln!("{:>5} {}{}", i, e.string, ud);
+                    shown += 1;
+                }
+                crate::conln!("{}: {} of {} entries shown, max {}", t.name, shown, t.len(), 1usize << t.max_entries_log2);
+            }
+        }
+    }
+
+    pub fn cmd_lemni_purge(&mut self) {
+        let t0 = std::time::Instant::now();
+        let mem0 = process_memory();
+        let lua0 = self.lua.as_ref().map(|rt| rt.lua.used_memory()).unwrap_or(0);
+        if let Some(rt) = &self.lua {
+            let _ = rt.lua.gc_collect();
+            let _ = rt.lua.gc_collect();
+        }
+        let lua1 = self.lua.as_ref().map(|rt| rt.lua.used_memory()).unwrap_or(0);
+        let st = self.game.lock().purge();
+        self.table_cache.lock().clear();
+        crate::server::trim_memory();
+        let mem1 = process_memory();
+        let mb = |b: u64| b as f64 / 1048576.0;
+        crate::conln!("Lemni purge done in {:.0} ms:", t0.elapsed().as_secs_f64() * 1000.0);
+        crate::conln!("  Lua memory        {:.1} MB -> {:.1} MB", mb(lua0 as u64), mb(lua1 as u64));
+        crate::conln!("  cached models     {} -> {}", st.models.0, st.models.1);
+        crate::conln!("  physics shapes    {} -> {}", st.shapes.0, st.shapes.1);
+        crate::conln!("  stale entity data {} removed entities cleaned", st.stale);
+        crate::conln!("  process memory    {:.1} MB -> {:.1} MB", mb(mem0), mb(mem1));
     }
 }
 

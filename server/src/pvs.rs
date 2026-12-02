@@ -25,6 +25,10 @@ pub struct Transmit {
     pub prevent: rustc_hash::FxHashMap<usize, Vec<usize>>,
     pub eyes: Vec<[f32; 3]>,
     pub spec: Vec<u16>,
+    pub stream_dist2: f32,
+    pub stream_box: Vec<Option<([f32; 3], [f32; 3])>>,
+    pub esp_np: usize,
+    pub esp_hidden: Vec<bool>,
 }
 
 fn handle_idx(h: i32) -> Option<usize> {
@@ -91,6 +95,17 @@ fn always_class(name: &str) -> bool {
 }
 
 impl Game {
+    fn entity_world_box(&self, idx: usize, np: usize) -> ([f32; 3], [f32; 3]) {
+        let getv = |n: &str| match self.world.get(idx, n) {
+            Some(Value::Vector(v)) => *v,
+            _ => [0.0; 3],
+        };
+        let o = crate::vehicle::abs_origin(&self.world, idx);
+        let (a, b) = if idx >= 1 && idx <= np { ([-16.0, -16.0, 0.0], [16.0, 16.0, 72.0]) } else { (getv("m_vecMins"), getv("m_vecMaxs")) };
+        let r = a.iter().chain(b.iter()).fold(0.0f32, |m, v| m.max(v.abs())) * 1.7321;
+        ([o[0] - r, o[1] - r, o[2] - r], [o[0] + r, o[1] + r, o[2] + r])
+    }
+
     fn entity_clusters(&self, idx: usize, cm: &bsp::CollisionModel, np: usize) -> Vec<i32> {
         let getv = |n: &str| match self.world.get(idx, n) {
             Some(Value::Vector(v)) => *v,
@@ -280,7 +295,32 @@ impl Game {
                 }
             }
         }
-        Transmit { mode, owner, root, clusters, vis: self.vis.clone(), collision, sky_cluster: self.sky_cluster, eyes, spec, prevent: self.prevent_transmit.clone() }
+        let mut stream_box: Vec<Option<([f32; 3], [f32; 3])>> = Vec::new();
+        let sd = self.stream_distance;
+        if sd > 0.0 {
+            stream_box = vec![None; hw];
+            let mut player_root = vec![false; hw];
+            for p in 1..=np.min(hw.saturating_sub(1)) {
+                player_root[root[p] as usize] = true;
+            }
+            for idx in (np + 1)..hw {
+                if mode[idx] != TRANSMIT_PVS || root[idx] as usize != idx || player_root[idx] {
+                    continue;
+                }
+                let Some(e) = self.world.ents[idx].as_ref() else { continue };
+                let def = &self.world.reg.classes[e.class];
+                let mi = match def.index.get("m_nModelIndex").map(|&pi| &e.values[pi]) {
+                    Some(Value::Int(v)) => *v,
+                    _ => 0,
+                };
+                if mi > 0 && self.tables.tables.get(TABLE_MODELPRECACHE).and_then(|t| t.get(mi as usize)).is_some_and(|m| m.string.starts_with('*')) {
+                    continue;
+                }
+                stream_box[idx] = Some(self.entity_world_box(idx, np));
+            }
+        }
+        let (esp_np, esp_hidden) = if self.anti_esp { self.esp_visibility(np, &eyes, &spec) } else { (0, Vec::new()) };
+        Transmit { mode, owner, root, clusters, vis: self.vis.clone(), collision, sky_cluster: self.sky_cluster, eyes, spec, prevent: self.prevent_transmit.clone(), stream_dist2: sd * sd, stream_box, esp_np, esp_hidden }
     }
 }
 
@@ -344,8 +384,24 @@ impl Transmit {
                 if r == viewer {
                     return true;
                 }
+                if self.esp_np > 0 && r >= 1 && r < self.esp_np && viewer < self.esp_np && self.esp_hidden.get(viewer * self.esp_np + r).copied().unwrap_or(false) {
+                    return false;
+                }
                 if r != idx && self.mode.get(r).is_some_and(|&rm| rm != TRANSMIT_PVS) {
                     return self.visible(r, viewer, row);
+                }
+                if self.stream_dist2 > 0.0 {
+                    if let Some(Some((lo, hi))) = self.stream_box.get(r) {
+                        let eye = self.eyes.get(viewer).copied().unwrap_or([0.0; 3]);
+                        let mut d2 = 0.0f32;
+                        for k in 0..3 {
+                            let c = eye[k].clamp(lo[k], hi[k]);
+                            d2 += (eye[k] - c) * (eye[k] - c);
+                        }
+                        if d2 > self.stream_dist2 {
+                            return false;
+                        }
+                    }
                 }
                 let Some(row) = row else { return true };
                 let cl = &self.clusters[r];

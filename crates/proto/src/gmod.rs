@@ -95,9 +95,9 @@ pub fn lzma_decompress(data: &[u8], max: usize) -> Result<Vec<u8>> {
     if size as usize > max {
         return Err(ProtoError::Malformed("lzma output too large"));
     }
-    let mut rd = lzma_rust2::LzmaReader::new_mem_limit(data, u32::MAX, None).map_err(|_| ProtoError::Malformed("lzma props"))?;
-    let mut out = Vec::with_capacity(size as usize);
-    rd.read_to_end(&mut out).map_err(|_| ProtoError::Malformed("lzma stream"))?;
+    let rd = lzma_rust2::LzmaReader::new_mem_limit(data, 96 * 1024, None).map_err(|_| ProtoError::Malformed("lzma props"))?;
+    let mut out = Vec::with_capacity((size as usize).min(1 << 20));
+    rd.take(max as u64 + 1).read_to_end(&mut out).map_err(|_| ProtoError::Malformed("lzma stream"))?;
     if out.len() as u64 != size {
         return Err(ProtoError::Malformed("lzma size mismatch"));
     }

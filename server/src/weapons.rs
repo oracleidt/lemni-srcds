@@ -204,6 +204,11 @@ impl Game {
                 self.world.set(w, "m_iClip2", Value::Int(ew.clip2 + 1));
             }
         }
+        for k in ["m_iPrimaryAmmoType", "m_iSecondaryAmmoType"] {
+            if geti(self, w, k) == 0 {
+                self.world.set(w, k, Value::Int(-1));
+            }
+        }
         self.world.set(w, "m_vecOrigin", Value::Vector([0.0; 3]));
         self.world.set(w, "m_angRotation", Value::Vector([0.0; 3]));
         let wh = self.handle(w) as i32;

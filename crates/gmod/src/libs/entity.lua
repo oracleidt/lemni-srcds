@@ -1369,11 +1369,24 @@ function __lemni_ent_think(now)
 	local sn = (E.sweep_n or 0) + 1
 	if sn >= 66 then
 		sn = 0
+		local hd = GetConVarNumber("lemni_entity_hibernation") or 0
+		if hd > 0 then
+			local d = math.max(GetConVarNumber("lemni_entity_hibernation_distance") or 4000, 256)
+			E.hib_d2 = d * d
+			E.hib_iv = math.max(GetConVarNumber("lemni_entity_hibernation_interval") or 1, 0.1)
+		else
+			E.hib_d2 = nil
+		end
 		for e in pairs(TABLES) do if not valid(e) then TABLES[e] = nil end end
 		for e in pairs(STATE) do if not valid(e) then STATE[e] = nil end end
 		for i, e in pairs(cache) do if not valid(e) then cache[i] = nil E.CSER[i] = nil end end
 	end
 	E.sweep_n = sn
+	local hib_d2, hib_iv, hp = E.hib_d2, E.hib_iv, nil
+	if hib_d2 then
+		hp = {}
+		for _, p in ipairs(player.GetHumans()) do hp[#hp + 1] = p:GetPos() end
+	end
 	for idx, e in pairs(SCRIPTED) do
 		local isw = THINK_WEP[e]
 		if isw == nil and valid(e) then
@@ -1391,11 +1404,20 @@ function __lemni_ent_think(now)
 				local t = TABLES[e]
 				local f = t and rawget(t, "Think")
 				if type(f) == "function" then
+					local far = false
+					if hp and not IsValid(e:GetParent()) then
+						far = true
+						local o = e:GetPos()
+						for i = 1, #hp do
+							if o:DistToSqr(hp[i]) <= hib_d2 then far = false break end
+						end
+					end
 					local ok, r = pcall(f, e)
 					if not ok then ErrorNoHalt(tostring(r) .. "\n") end
 					if not (ok and r == true and THINK_NEXT[idx]) then
 						THINK_NEXT[idx] = (ok and r == true) and now or now + 0.2
 					end
+					if far and THINK_NEXT[idx] < now + hib_iv then THINK_NEXT[idx] = now + hib_iv end
 				else
 					THINK_NEXT[idx] = now + 1
 				end
@@ -1560,7 +1582,7 @@ local function ammo_num(v)
 end
 
 game = game or {}
-function game.AddAmmoType(t)
+local function ammo_register(t)
 	if not istable(t) or not t.name then return end
 	local key = string.lower(t.name)
 	if AMMO_BY_NAME[key] then return end
@@ -1568,6 +1590,16 @@ function game.AddAmmoType(t)
 	if id > 255 then return end
 	AMMO[id] = { name = t.name, maxcarry = t.maxcarry or -2, dmgtype = tonumber(t.dmgtype) or 2, tracer = tonumber(t.tracer) or 0, plydmg = t.plydmg or 0, npcdmg = t.npcdmg or 0, force = tonumber(t.force) or 1000, flags = tonumber(t.flags) or 0, minsplash = tonumber(t.minsplash) or 4, maxsplash = tonumber(t.maxsplash) or 8 }
 	AMMO_BY_NAME[key] = id
+end
+game.AddAmmoType = ammo_register
+function __lemni_build_ammo()
+	local build = game.BuildAmmoTypes
+	if type(build) ~= "function" then return end
+	local ok, list = pcall(build)
+	if not ok or type(list) ~= "table" then return end
+	for _, t in ipairs(list) do
+		if istable(t) and isstring(t.name) then ammo_register(t) end
+	end
 end
 function game.GetAmmoID(name)
 	if type(name) == "number" then return name end
@@ -2703,6 +2735,8 @@ local function weapon_frame(ply, idx, buttons, old)
 		return
 	end
 	local t = TABLES[w]
+	call_ent(w, "Think")
+	if not IsValid(w) or ply:GetActiveWeapon() ~= w then return end
 	local now = CurTime()
 	local pressed = bit.band(buttons, bit.bnot(old))
 	if bit.band(pressed, IN_RELOAD) ~= 0 then call_ent(w, "Reload") end
@@ -2718,7 +2752,6 @@ local function weapon_frame(ply, idx, buttons, old)
 			call_ent(w, "SecondaryAttack")
 		end
 	end
-	call_ent(w, "Think")
 	if rawget(t, "Tick") then call_ent(w, "Tick") end
 end
 
@@ -2764,6 +2797,15 @@ function __lemni_cmd_pre(idx)
 	IO[20] = base or 0
 	mf.dirty = false
 	hook.Run("SetupMove", ply, mv, cmd)
+	if bit.band(cf.buttons, IN_JUMP) ~= 0 and bit.band(old, IN_JUMP) == 0 and (GetConVarNumber("anti_bhop") or 0) > 0 and ply:OnGround() then
+		local v = mv:GetVelocity()
+		local mx = mv:GetMaxClientSpeed()
+		local l = v:Length2D()
+		if mx > 0 and l > mx then
+			v.x, v.y = v.x * mx / l, v.y * mx / l
+			mv:SetVelocity(v)
+		end
+	end
 	local pressed = bit.band(cf.buttons, bit.bnot(old))
 	local released = bit.band(old, bit.bnot(cf.buttons))
 	if pressed ~= 0 or released ~= 0 then

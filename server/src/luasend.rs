@@ -19,15 +19,30 @@ const RESCUE_THRESHOLD: usize = 48 * 1024;
 pub fn register_cvars(r: &cvar::Registry) {
     r.register(
         "sv_lua_obfuscate",
-        "0",
+        "3",
         0,
-        "Obfuscate clientside Lua from addons/ folders and non-stock gamemodes before sending: 0 off, 1 strip comments and whitespace (line numbers kept), 2 also rename locals. Applies to files registered after the change.",
+        "Obfuscate clientside Lua from addons/ folders and non-stock gamemodes before sending: 0 off, 1 strip comments and whitespace (line numbers kept), 2 also rename locals, 3 also encrypt every string and field name per file, encode numbers, pack each file on one line and compile it under a scrambled name (files that cannot be transformed safely fall back to level 2). Applies to files registered after the change.",
     );
     r.register("sv_lua_obfuscate_seed", "0", 0, "Seed for sv_lua_obfuscate 2 local names. 0 = new names every process start (clients re-download after a restart), other values keep names and client caches stable.");
     r.register_bounded("sv_lua_compress_level", "9", 0, "LZMA level used for clientside Lua sent to clients (stock server uses 5).", Some(0.0), Some(9.0));
     r.register_bounded("sv_lua_send_fragments", "0", 0, "Reliable fragments per packet while a client downloads clientside Lua. 0 keeps the netchannel default.", Some(0.0), Some(31.0));
     r.register("lemni_bot_wander", "0", 0, "Bots walk around on their own (lemni.ini gameplay bot_wander).");
     r.register("lemni_superadmin_host", "0", 0, "Superadmins count as the listen server host (lemni.ini gameplay superadmin_host).");
+    r.register_command("lemni_purge", 0, "Free cached data that is no longer used (removed entities, unused models and physics shapes, Lua garbage, allocator pages) without restarting.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
+    r.register_command("lemni_profile", 0, "Lua profiler: lemni_profile on | off | report | reset. Times hooks, timers, entity thinks and net receivers per addon; off prints the report and saves data/lemni_profile.txt.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
+    r.register_command("lemni_stringtables", 0, "Show string table usage (precache limits). lemni_stringtables <table> [filter] lists entries.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
+    r.register("lemni_trim_memory", "1", 0, "Give unused memory back to the system every 30 seconds.");
+    r.register("lemni_lua_gc_pause", "200", 0, "Lua garbage collector pause in percent (50-1000). Lower = less memory, more CPU. Applied live.");
+    r.register("lemni_auto_purge", "0", 0, "Run lemni_purge automatically every N minutes (0 = off, lemni.ini performance auto_purge_minutes).");
+    r.register("lemni_entity_streaming", "0", 0, "Stop sending entities to a player when they are farther than lemni_entity_streaming_distance (lemni.ini performance entity_streaming).");
+    r.register("lemni_entity_streaming_distance", "6000", 0, "Distance in units beyond which entities are not sent to a player when lemni_entity_streaming is 1.");
+    r.register("anti_decompress_crash", "1", 0, "Protect util.Decompress against decompression bombs (the decompress crash): output is limited to 64 MB unless the caller passes a larger maximum, the LZMA dictionary memory is limited and nothing is allocated from the size the data claims. 0 = stock behaviour.");
+    r.register("anti_esp", "0", 0, "Do not send other players to a client unless they are actually visible from its eyes (line of sight through world brushes and terrain, with movement prediction and a short grace period). Players in plain view are sent at any distance; players behind walls are not, so wallhacks cannot show them.");
+    r.register("anti_bhop", "0", 0, "Bunny hopping does not build speed: when a player jumps from the ground, horizontal speed is capped to their current maximum speed (predicted on the client too).");
+    r.register("lemni_entity_hibernation", "0", 0, "Scripted entities farther than lemni_entity_hibernation_distance from every player run their Lua Think only every lemni_entity_hibernation_interval seconds (entities keep their state, physics is not affected).");
+    r.register("lemni_entity_hibernation_distance", "4000", 0, "Distance in units from the nearest player beyond which lemni_entity_hibernation slows entity Think.");
+    r.register("lemni_entity_hibernation_interval", "1", 0, "Seconds between Think calls of hibernated entities.");
+    r.register_command("check_backdoors", 0, "Scan addons, workshop content, gamemodes and Lua for known backdoor patterns and write a report to data/lemni_backdoor_report.txt.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
     r.register("sv_lua_bundle", "1", 0, "Pack clientside Lua into a few shared-dictionary bundles (much smaller first join download, per-file caching kept). Applies at map start.");
 }
 
@@ -129,8 +144,8 @@ impl LuaSend {
     }
 
     fn settings(&self, cvars: &cvar::Registry) -> (u8, u64, u32) {
-        let mode = cvars.int("sv_lua_obfuscate").clamp(0, 2) as u8;
-        let seed = cvars.string("sv_lua_obfuscate_seed").trim().parse::<u64>().ok().filter(|s| *s != 0).unwrap_or(self.seed);
+        let mode = cvars.int("sv_lua_obfuscate").clamp(0, 3) as u8;
+        let seed = cvars.string("sv_lua_obfuscate_seed").trim().parse::<u64>().ok().filter(|s| *s != 0).unwrap_or(0x6c65_6d6e_695f_6f62);
         let level = cvars.int("sv_lua_compress_level").clamp(0, 9) as u32;
         (mode, seed, level)
     }
@@ -270,6 +285,7 @@ fn prepare(path: &str, raw: &[u8], mode: u8, seed: u64, level: u32) -> (Vec<u8>,
     let text = std::str::from_utf8(raw).ok();
     let mut candidates: Vec<(Option<glua::minify::Level>, bool)> = Vec::new();
     match mode {
+        3 => candidates.extend([(Some(glua::minify::Level::Strong), true), (Some(glua::minify::Level::Rename), true), (Some(glua::minify::Level::Strip), true)]),
         2 => candidates.extend([(Some(glua::minify::Level::Rename), true), (Some(glua::minify::Level::Strip), true)]),
         1 => candidates.push((Some(glua::minify::Level::Strip), true)),
         _ => {}
@@ -282,9 +298,9 @@ fn prepare(path: &str, raw: &[u8], mode: u8, seed: u64, level: u32) -> (Vec<u8>,
     for (lvl, obf) in candidates {
         let data = match (lvl, text) {
             (None, _) => with_nul(raw.to_vec()),
-            (Some(l), Some(t)) => match glua::minify::obfuscate_checked(t, l, path_seed(seed, path)) {
-                Some(s) => with_nul(s.into_bytes()),
-                None => continue,
+            (Some(l), Some(t)) => match if l == glua::minify::Level::Strong { glua::minify::obfuscate_strong(t, path_seed(seed, path)) } else { glua::minify::obfuscate_checked(t, l, path_seed(seed, path)) } {
+                Some(s) if s.trim().len() >= 8 || (!s.trim().is_empty() && s.trim().len() >= t.trim().len()) => with_nul(s.into_bytes()),
+                _ => continue,
             },
             (Some(_), None) => continue,
         };

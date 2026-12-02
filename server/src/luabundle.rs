@@ -10,6 +10,34 @@ __LEMNI_BUNDLE = B
 B.src = B.src or {}
 B.ver = B.ver or {}
 B.loaded = B.loaded or {}
+B.cn = B.cn or {}
+B.rn = B.rn or {}
+if not B.ogi then
+	local ogi, gsub1, sub1 = debug.getinfo, string.sub, string.sub
+	B.ogi = ogi
+	debug.getinfo = function(a, b, c)
+		local i
+		if type(a) == "number" then
+			i = ogi(a >= 0 and a + 1 or a, b)
+		elseif a == nil then
+			i = ogi(2, b)
+		elseif c ~= nil or (type(a) == "thread") then
+			i = ogi(a, b, c)
+		else
+			i = ogi(a, b)
+		end
+		if i and i.source then
+			local s = i.source
+			local at = sub1(s, 1, 1) == "@"
+			local p = B.rn[at and sub1(s, 2) or s]
+			if p then
+				i.source = at and ("@" .. p) or p
+				i.short_src = p
+			end
+		end
+		return i
+	end
+end
 B.chunks = {CHUNKS}
 B.pack = {PACK}
 B.ent = {ENTRIES}
@@ -107,6 +135,7 @@ local function current()
 		if not i then break end
 		local src = i.source or ""
 		if sub(src, 1, 1) == "@" then src = sub(src, 2) end
+		src = B.rn[src] or src
 		if find(src, "^lua/") or find(src, "^gamemodes/") then return lower(src) end
 	end
 end
@@ -156,7 +185,7 @@ local function after(d, ok, ...)
 	if ok then return ... end
 end
 local function exec(k)
-	local f = compile(B.src[k], k, false)
+	local f = compile(B.src[k], B.cn[k] or k, false)
 	if type(f) == "string" then
 		report(f)
 		return
@@ -210,7 +239,7 @@ function CompileFile(name, ...)
 	if type(name) ~= "string" then return ocomp(name, ...) end
 	local k = resolve(name)
 	if not k then return ocomp(name, ...) end
-	local f = compile(B.src[k], k, false)
+	local f = compile(B.src[k], B.cn[k] or k, false)
 	if type(f) == "string" then
 		report(f)
 		return
@@ -495,7 +524,7 @@ function B.run(p, v, ...)
 		if B.packfail then return end
 		err("missing bundled Lua file " .. p)
 	end
-	local f = compile(s, p, false)
+	local f = compile(s, B.cn[p] or p, false)
 	if type(f) == "string" then err(f, 0) end
 	local d = #S
 	S[d + 1] = p
@@ -547,6 +576,15 @@ pub struct BundleFile {
     pub path: String,
     pub data: Vec<u8>,
     pub custom: bool,
+    pub scramble: Option<String>,
+}
+
+pub fn scrambled_name(salt: u64, path: &str) -> String {
+    let mut h = sha2::Sha256::new();
+    h.update(salt.to_le_bytes());
+    h.update(path.to_ascii_lowercase().as_bytes());
+    let d = h.finalize();
+    format!("lemni/{}", d.iter().take(8).map(|b| format!("{b:02x}")).collect::<String>())
 }
 
 pub struct Bundle {
@@ -571,10 +609,14 @@ fn long_bracket(s: &str) -> usize {
     }
 }
 
-fn entry_text(path: &str, ver: &str, src: &str) -> String {
+fn entry_text(path: &str, ver: &str, src: &str, scramble: Option<&str>) -> String {
     let n = long_bracket(src);
     let eq = "=".repeat(n);
-    format!("S[\"{}\"]=[{eq}[\n{}]{eq}]\nV[\"{}\"]=\"{}\"\n", lua_escape(path), src, lua_escape(path), ver)
+    let mut t = format!("S[\"{}\"]=[{eq}[\n{}]{eq}]\nV[\"{}\"]=\"{}\"\n", lua_escape(path), src, lua_escape(path), ver);
+    if let Some(c) = scramble {
+        t.push_str(&format!("N[\"{}\"]=\"{}\" R[\"{}\"]=\"{}\"\n", lua_escape(path), lua_escape(c), lua_escape(c), lua_escape(&path.to_ascii_lowercase())));
+    }
+    t
 }
 
 fn lua_escape(s: &str) -> String {
@@ -590,7 +632,7 @@ pub fn build(files: &[BundleFile], level: u32, pack_dir: Option<&str>) -> Option
     let use_pack = pack_dir.is_some();
     let host = files.iter().find(|f| f.path.eq_ignore_ascii_case(LOADER_HOST))?;
     let limit = gmod::STOCK_MAX_BLOB - 1024;
-    let header = "local S, V = __LEMNI_BUNDLE.src, __LEMNI_BUNDLE.ver\n";
+    let header = "local S, V, N, R = __LEMNI_BUNDLE.src, __LEMNI_BUNDLE.ver, __LEMNI_BUNDLE.cn, __LEMNI_BUNDLE.rn\n";
     use rayon::prelude::*;
     let checked: Vec<Option<Option<(String, String, String)>>> = files
         .par_iter()
@@ -601,7 +643,7 @@ pub fn build(files: &[BundleFile], level: u32, pack_dir: Option<&str>) -> Option
             let raw = f.data.strip_suffix(&[0u8]).unwrap_or(&f.data);
             let Ok(src) = std::str::from_utf8(raw) else { return Some(None) };
             let ver = hex8(&sha2::Sha256::digest(raw));
-            let text = entry_text(&f.path, &ver, src);
+            let text = entry_text(&f.path, &ver, src, f.scramble.as_deref());
             if !use_pack && fits(&format!("{header}{text}"), level)? > limit {
                 return Some(None);
             }

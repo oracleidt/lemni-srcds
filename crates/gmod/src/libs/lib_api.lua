@@ -945,6 +945,17 @@ function __lemni_post_boot()
 				if tobool(new) then for _, ply in ipairs(player.GetHumans()) do send_host(ply) end end
 			end, "lemni_superadmin_host")
 		end
+		local BHOP_ON = [[hook.Add("SetupMove","lemni_antibhop",function(p,m) if m:KeyPressed(2) and p:OnGround() then local v=m:GetVelocity() local x=m:GetMaxClientSpeed() local l=v:Length2D() if x>0 and l>x then v.x=v.x*x/l v.y=v.y*x/l m:SetVelocity(v) end end end)]]
+		local BHOP_OFF = [[hook.Remove("SetupMove","lemni_antibhop")]]
+		__lemni_ihook_add("PlayerInitialSpawn", function(ply)
+			if IsValid(ply) and not ply:IsBot() and (GetConVarNumber("anti_bhop") or 0) > 0 then ply:SendLua(BHOP_ON) end
+		end)
+		if cvars and cvars.AddChangeCallback then
+			cvars.AddChangeCallback("anti_bhop", function(_, _, new)
+				local on = tobool(new)
+				for _, ply in ipairs(player.GetHumans()) do ply:SendLua(on and BHOP_ON or BHOP_OFF) end
+			end, "lemni_anti_bhop")
+		end
 		__lemni_ihook_add("PlayerSpawn", function(ply)
 			if __lemni_fire_event and IsValid(ply) then __lemni_fire_event("player_spawn", { userid = ply:UserID() }) end
 		end)

@@ -5,6 +5,7 @@ function __lemni_timer_ffibind(cf)
 	c_create = cf(addr_create, "double(*)(const char*, size_t, double, double)")
 	c_remove = cf(addr_remove, "double(*)(const char*, size_t)")
 end
+function __lemni_timer_tables() return fns, ids end
 local type = type
 timer.Simple = function(...)
 	local delay, f = ...

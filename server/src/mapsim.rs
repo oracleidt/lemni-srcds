@@ -633,6 +633,7 @@ impl Game {
             return [o[0], o[1], o[2] + getf(self, idx, "m_vecViewOffset[2]")];
         }
         let vz = getf(self, idx, "m_vecViewOffset[2]");
+        let o = crate::vehicle::abs_origin(&self.world, idx);
         [o[0], o[1], o[2] + if vz > 0.0 { vz } else { 64.0 }]
     }
 

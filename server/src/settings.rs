@@ -23,6 +23,15 @@ pub struct Settings {
     pub smooth_vehicles: bool,
     pub bot_wander: bool,
     pub superadmin_host: bool,
+    pub entity_streaming: bool,
+    pub entity_streaming_distance: i32,
+    pub auto_purge_minutes: i32,
+    pub entity_hibernation: bool,
+    pub entity_hibernation_distance: i32,
+    pub entity_hibernation_interval: f32,
+    pub anti_decompress_crash: bool,
+    pub anti_esp: bool,
+    pub anti_bhop: bool,
 }
 
 impl Default for Settings {
@@ -43,11 +52,20 @@ impl Default for Settings {
             perf_report: false,
             trim_memory: true,
             lua_gc_pause: 200,
-            lua_obfuscate: 0,
+            lua_obfuscate: 3,
             cpu_cores: Vec::new(),
             smooth_vehicles: true,
             bot_wander: true,
             superadmin_host: false,
+            entity_streaming: false,
+            entity_streaming_distance: 6000,
+            auto_purge_minutes: 0,
+            entity_hibernation: false,
+            entity_hibernation_distance: 4000,
+            entity_hibernation_interval: 1.0,
+            anti_decompress_crash: true,
+            anti_esp: false,
+            anti_bhop: false,
         }
     }
 }
@@ -103,12 +121,23 @@ bot_wander = true
 superadmin_host = false
 
 [performance]
-; Print a frame time breakdown every 10 seconds (same as lemni_perf 1).
+; Print a frame time breakdown every 10 seconds (console variable lemni_perf).
 perf_report = false
-; Give unused memory back to the system every 30 seconds.
+; Give unused memory back to the system every 30 seconds (lemni_trim_memory).
 trim_memory = true
-; Lua garbage collector pause in percent. Lower = less memory, more CPU.
+; Lua garbage collector pause in percent, 50 to 1000. Lower uses less memory and more CPU (lemni_lua_gc_pause).
 lua_gc_pause = 200
+; Free unused cached data every N minutes, like the lemni_purge command. 0 = off (lemni_auto_purge).
+auto_purge_minutes = 0
+; Do not send entities that are farther than entity_streaming_distance from a player.
+; Players, their vehicles and map brushes are always sent (lemni_entity_streaming).
+entity_streaming = false
+entity_streaming_distance = 6000
+; Scripted entities farther than entity_hibernation_distance from every player run their
+; Lua Think only every entity_hibernation_interval seconds (lemni_entity_hibernation).
+entity_hibernation = false
+entity_hibernation_distance = 4000
+entity_hibernation_interval = 1
 ; CPU cores reserved for this server, empty = let the system decide.
 ; The first core is dedicated to the main game thread, the others are used by
 ; the network and helper threads. Examples: 2   or   2,3   or   4-7
@@ -116,8 +145,17 @@ lua_gc_pause = 200
 cpu_cores =
 
 [security]
-; Clientside Lua obfuscation: 0 off, 1 strip comments and whitespace, 2 also rename locals.
-lua_obfuscate = 0
+; Clientside Lua obfuscation (sv_lua_obfuscate): 0 off, 1 strip comments and whitespace,
+; 2 also rename locals, 3 also encrypt strings and field names, encode numbers and
+; scramble file names so Lua dumpers such as glua-steal get unreadable files.
+lua_obfuscate = 3
+; Protect util.Decompress against decompression bombs (the decompress crash).
+anti_decompress_crash = true
+; Only send other players to a client when they are actually visible from its eyes,
+; so wallhacks and ESP cannot show players behind walls and props.
+anti_esp = false
+; Bunny hopping does not build speed: horizontal speed is capped when jumping from the ground.
+anti_bhop = false
 ";
 
 pub fn parse_cores(v: &str) -> Vec<usize> {
@@ -198,11 +236,20 @@ impl Settings {
             ("performance", "perf_report") => self.perf_report = b.unwrap_or(self.perf_report),
             ("performance", "trim_memory") => self.trim_memory = b.unwrap_or(self.trim_memory),
             ("performance", "cpu_cores") => self.cpu_cores = parse_cores(val),
+            ("performance", "entity_streaming") => self.entity_streaming = b.unwrap_or(self.entity_streaming),
+            ("performance", "entity_streaming_distance") => self.entity_streaming_distance = n.map(|v| v.clamp(256, 100000) as i32).unwrap_or(self.entity_streaming_distance),
+            ("performance", "auto_purge_minutes") => self.auto_purge_minutes = n.map(|v| v.clamp(0, 10080) as i32).unwrap_or(self.auto_purge_minutes),
             ("performance", "lua_gc_pause") => self.lua_gc_pause = n.map(|v| if v == 150 { 200 } else { v.clamp(50, 1000) as i32 }).unwrap_or(self.lua_gc_pause),
             ("gameplay", "smooth_vehicles") => self.smooth_vehicles = b.unwrap_or(self.smooth_vehicles),
             ("gameplay", "bot_wander") => self.bot_wander = b.unwrap_or(self.bot_wander),
             ("gameplay", "superadmin_host") => self.superadmin_host = b.unwrap_or(self.superadmin_host),
-            ("security", "lua_obfuscate") => self.lua_obfuscate = n.map(|v| v.clamp(0, 2) as i32).unwrap_or(self.lua_obfuscate),
+            ("performance", "entity_hibernation") => self.entity_hibernation = b.unwrap_or(self.entity_hibernation),
+            ("performance", "entity_hibernation_distance") => self.entity_hibernation_distance = n.map(|v| v.clamp(256, 100000) as i32).unwrap_or(self.entity_hibernation_distance),
+            ("performance", "entity_hibernation_interval") => self.entity_hibernation_interval = val.trim().parse::<f32>().ok().map(|v| v.clamp(0.1, 60.0)).unwrap_or(self.entity_hibernation_interval),
+            ("security", "anti_decompress_crash") => self.anti_decompress_crash = b.unwrap_or(self.anti_decompress_crash),
+            ("security", "anti_esp") => self.anti_esp = b.unwrap_or(self.anti_esp),
+            ("security", "anti_bhop") => self.anti_bhop = b.unwrap_or(self.anti_bhop),
+            ("security", "lua_obfuscate") => self.lua_obfuscate = n.map(|v| v.clamp(0, 3) as i32).unwrap_or(self.lua_obfuscate),
             _ => {}
         }
     }
@@ -233,6 +280,7 @@ impl Settings {
         let path = dir.join("lemni.ini");
         match std::fs::read_to_string(&path) {
             Ok(text) => {
+                let text = upgrade_old(&text);
                 if let Some(merged) = merge_missing(&text) {
                     let _ = std::fs::write(&path, merged);
                 }
@@ -244,6 +292,23 @@ impl Settings {
             }
         }
     }
+}
+
+fn upgrade_old(text: &str) -> String {
+    if text.to_ascii_lowercase().contains("anti_decompress_crash") {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let t = line.trim();
+        let is_old = t.split_once('=').is_some_and(|(k, v)| k.trim().eq_ignore_ascii_case("lua_obfuscate") && v.trim() == "0");
+        if is_old {
+            out.push_str(&line.replacen('0', "3", 1));
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
 }
 
 fn ini_key(line: &str) -> Option<String> {

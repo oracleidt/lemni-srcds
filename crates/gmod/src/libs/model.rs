@@ -15,6 +15,10 @@ fn load(lua: &Lua, path: &str) -> Option<mdl::Model> {
     for (i, s) in m.sequences.iter().enumerate() {
         names.entry(s.label.to_ascii_lowercase()).or_insert(i);
     }
+    let mut anim_names: HashMap<String, i32> = HashMap::new();
+    for (i, a) in m.anims.iter().enumerate() {
+        anim_names.entry(a.name.to_ascii_lowercase()).or_insert(i as i32);
+    }
     let mut poses: HashSet<String> = m.pose_params.iter().map(|s| s.name.to_ascii_lowercase()).collect();
     let mut seen = HashSet::new();
     seen.insert(p);
@@ -27,11 +31,27 @@ fn load(lua: &Lua, path: &str) -> Option<mdl::Model> {
         let d = vfs.read(&ip, vfs::PathId::Game).or_else(|| if seen.insert("models/error.mdl".to_string()) { vfs.read("models/error.mdl", vfs::PathId::Game) } else { None });
         if let Some(d) = d {
             if let Some(im) = mdl::parse(&d) {
-                let off = m.anims.len() as i32;
-                m.anims.extend(im.anims.into_iter());
+                let mut map = Vec::with_capacity(im.anims.len());
+                let mut added = Vec::new();
+                for a in im.anims.into_iter() {
+                    let lname = a.name.to_ascii_lowercase();
+                    let k = match anim_names.get(&lname) {
+                        Some(&k) => k,
+                        None => {
+                            let k = m.anims.len() as i32;
+                            added.push((lname, k));
+                            m.anims.push(a);
+                            k
+                        }
+                    };
+                    map.push(k);
+                }
+                for (n, k) in added {
+                    anim_names.entry(n).or_insert(k);
+                }
                 for mut s in im.sequences.into_iter() {
                     for a in s.anims.iter_mut() {
-                        *a += off;
+                        *a = map.get((*a).max(0) as usize).copied().unwrap_or(0);
                     }
                     match names.get(&s.label.to_ascii_lowercase()) {
                         None => {

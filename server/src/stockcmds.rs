@@ -56,6 +56,35 @@ impl Server {
         false
     }
 
+    pub fn guard_ini<F: FnOnce(&mut Self)>(&mut self, f: F) {
+        const INI_CVARS: &[&str] = &[
+            "sv_lua_bundle",
+            "sv_lua_send_fragments",
+            "sv_lua_obfuscate",
+            "lemni_bot_wander",
+            "lemni_superadmin_host",
+            "lemni_perf",
+            "lemni_trim_memory",
+            "lemni_lua_gc_pause",
+            "lemni_auto_purge",
+            "lemni_entity_streaming",
+            "lemni_entity_streaming_distance",
+            "lemni_entity_hibernation",
+            "lemni_entity_hibernation_distance",
+            "lemni_entity_hibernation_interval",
+            "anti_decompress_crash",
+            "anti_esp",
+            "anti_bhop",
+        ];
+        let saved: Vec<(&str, String)> = INI_CVARS.iter().map(|k| (*k, self.cvars.string(k))).collect();
+        f(self);
+        for (k, v) in saved {
+            if self.cvars.string(k) != v {
+                self.cvars.set(k, &v);
+            }
+        }
+    }
+
     pub fn exec_file(&mut self, name: &str) {
         let mut file = name.trim().trim_matches('"').replace('\\', "/");
         if file.contains("..") || file.starts_with('/') || file.contains(':') {

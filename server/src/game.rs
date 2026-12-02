@@ -98,6 +98,9 @@ pub struct Game {
     pub cluster_cache: crate::pvs::ClusterCache,
     pub vis: Option<Arc<bsp::Visibility>>,
     pub sky_cluster: i32,
+    pub stream_distance: f32,
+    pub anti_esp: bool,
+    pub esp_cache: crate::esp::EspCache,
     pub solid_cache: Option<(u32, Arc<Vec<movement::Solid>>)>,
     pub solid_ent_cache: std::sync::Mutex<Vec<Option<(u32, u32, u64, Option<movement::Solid>)>>>,
     pub pignore_cache: std::sync::Mutex<rustc_hash::FxHashMap<usize, (u32, u32, bool, physics::BodyId)>>,
@@ -173,6 +176,9 @@ impl Game {
             cluster_cache: Default::default(),
             vis: None,
             sky_cluster: -1,
+            stream_distance: 0.0,
+            anti_esp: false,
+            esp_cache: Default::default(),
             solid_cache: None,
             hull_cache: Default::default(),
             lua_plain: None,
@@ -1353,6 +1359,7 @@ impl Engine for GameEngine {
         }
         g.ent_fields.remove(&idx);
         g.ent_pos.remove(&idx);
+        g.forget_entity_caches(idx);
     }
 
     fn player_indices(&self) -> Vec<u32> {
@@ -1850,6 +1857,94 @@ fn nw2_set(g: &mut Game, idx: usize, rest: &str, v: EVal) -> bool {
         }
     }
     g.world.set(idx, "m_GMOD_DataTable", Value::GmodTable(Box::new(entries)))
+}
+
+#[derive(Default, Debug)]
+pub struct PurgeStats {
+    pub models: (usize, usize),
+    pub shapes: (usize, usize),
+    pub stale: usize,
+}
+
+impl Game {
+    pub fn forget_entity_caches(&mut self, idx: usize) {
+        self.brush_solidity.remove(&idx);
+        self.brush_faces.remove(&idx);
+        self.phys_meta.remove(&idx);
+        self.hull_cache.lock().unwrap().remove(&idx);
+        self.pignore_cache.lock().unwrap().remove(&idx);
+        if let Some(e) = self.solid_ent_cache.lock().unwrap().get_mut(idx) {
+            *e = None;
+        }
+        if let Some(e) = self.pflag_cache.lock().unwrap().get_mut(idx) {
+            *e = None;
+        }
+        if let Some(e) = self.touch_box_cache.get_mut(idx) {
+            *e = None;
+        }
+        if let Some(e) = self.cluster_cache.entries.get_mut(idx) {
+            *e = None;
+        }
+        self.anim.bone_cache.lock().remove(&idx);
+    }
+
+    pub fn purge(&mut self) -> PurgeStats {
+        let mut st = PurgeStats::default();
+        let live = |g: &Game, i: usize| g.world.ents.get(i).is_some_and(|e| e.is_some());
+        let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for i in 0..self.world.ents.len() {
+            if !live(self, i) {
+                continue;
+            }
+            if let Some(m) = self.model_name(i) {
+                used.insert(m.to_ascii_lowercase().replace('\\', "/"));
+            }
+        }
+        let stale: Vec<usize> = self
+            .brush_solidity
+            .keys()
+            .chain(self.brush_faces.keys())
+            .chain(self.phys_meta.keys())
+            .chain(self.anim.ents.keys())
+            .chain(self.anim.pstate.keys())
+            .chain(self.classnames.keys())
+            .chain(self.ent_fields.keys())
+            .chain(self.ent_pos.keys())
+            .chain(self.loop_sounds.keys())
+            .copied()
+            .filter(|&i| !live(self, i))
+            .collect::<std::collections::BTreeSet<usize>>()
+            .into_iter()
+            .collect();
+        st.stale = stale.len();
+        for i in stale {
+            self.forget_entity_caches(i);
+            self.anim.ents.remove(&i);
+            self.anim.pstate.remove(&i);
+            self.classnames.remove(&i);
+            self.ent_fields.remove(&i);
+            self.ent_pos.remove(&i);
+            self.loop_sounds.remove(&i);
+        }
+        self.hull_cache.lock().unwrap().retain(|i, _| self.world.ents.get(*i).is_some_and(|e| e.is_some()));
+        self.pignore_cache.lock().unwrap().retain(|i, _| self.world.ents.get(*i).is_some_and(|e| e.is_some()));
+        self.anim.bone_cache.lock().retain(|i, _| self.world.ents.get(*i).is_some_and(|e| e.is_some()));
+        self.solid_ent_cache.lock().unwrap().shrink_to_fit();
+        self.solid_cache = None;
+        {
+            let mut mc = self.anim.models.lock();
+            let before = mc.len();
+            mc.retain_used(&used);
+            st.models = (before, mc.len());
+        }
+        self.anim.by_mi.lock().clear();
+        if let Some(p) = self.phys.as_mut() {
+            let before = p.shapes.len();
+            p.shapes.retain(|k, _| used.contains(k));
+            st.shapes = (before, p.shapes.len());
+        }
+        st
+    }
 }
 
 pub fn nocache_k(k: &str) -> bool {

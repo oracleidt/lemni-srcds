@@ -96,6 +96,13 @@ pub fn parent_of(w: &World, idx: usize) -> Option<usize> {
     Some(p)
 }
 
+fn veh_world(g: &Game, idx: usize) -> ([f32; 3], [f32; 3]) {
+    if parent_of(&g.world, idx).is_none() {
+        return (getv(&g.world, idx, "m_vecOrigin"), getv(&g.world, idx, "m_angRotation"));
+    }
+    (abs_origin(&g.world, idx), g.abs_angles(idx))
+}
+
 pub fn abs_origin(w: &World, idx: usize) -> [f32; 3] {
     if let Some((o, None)) = w.origin_and_parent(idx) {
         return o;
@@ -834,8 +841,7 @@ impl Game {
             if !self.vehicle_alive(idx, v.serial) {
                 continue;
             }
-            let pos = getv(&self.world, idx, "m_vecOrigin");
-            let ang = getv(&self.world, idx, "m_angRotation");
+            let (pos, ang) = veh_world(self, idx);
             if let Some(d) = v.driver {
                 let alive = d >= 1 && d <= np && self.players[d - 1].is_some() && self.world.ents.get(d).map(|e| e.is_some()).unwrap_or(false);
                 if !alive {
@@ -953,8 +959,7 @@ pub fn veh_get(g: &Game, idx: usize, key: &str) -> Option<EVal> {
     }
     let v = v?;
     let c = v.ctrl.as_ref();
-    let pos = getv(&g.world, idx, "m_vecOrigin");
-    let ang = getv(&g.world, idx, "m_angRotation");
+    let (pos, ang) = veh_world(g, idx);
     if let Some(n) = key.strip_prefix("veh_wheel:") {
         let i: usize = n.parse().ok()?;
         let c = c?;

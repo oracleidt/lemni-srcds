@@ -57,7 +57,10 @@ pub struct Server {
     pub lua_synced: (usize, usize),
     pub lua_packs: Vec<(String, Vec<u8>)>,
     pub nopack_ids: std::collections::HashSet<String>,
+    pub scramble_salt: u64,
+    pub scramble_names: HashMap<String, String>,
     pub game_desc: Option<String>,
+    pub gc_pause_applied: i32,
     pub perf: (f64, f64, u64),
     pub table_cache: Mutex<Vec<Option<((u64, usize), Msg)>>>,
     pub phase: [f64; 4],
@@ -241,7 +244,10 @@ impl Server {
             lua_synced: (0, 0),
             lua_packs: Vec::new(),
             nopack_ids: Default::default(),
+            scramble_salt: rand::random::<u64>(),
+            scramble_names: HashMap::new(),
             game_desc: None,
+            gc_pause_applied: 0,
             perf: (0.0, 0.0, 0),
             table_cache: Mutex::new(Vec::new()),
             phase: [0.0; 4],
@@ -754,7 +760,12 @@ impl Server {
         let mut made_plain = false;
         if self.lua_synced == (0, 0) && self.cvars.bool("sv_lua_bundle") {
             let level = self.luasend.level(&self.cvars);
-            let inputs: Vec<crate::luabundle::BundleFile> = rows.iter().filter_map(|(p, h)| self.luasend.data_of(h).map(|d| crate::luabundle::BundleFile { path: p.clone(), data: d, custom: crate::luasend::is_custom(&self.vfs, p) })).collect();
+            let inputs: Vec<crate::luabundle::BundleFile> = rows.iter().filter_map(|(p, h)| self.luasend.data_of(h).map(|d| { let custom = crate::luasend::is_custom(&self.vfs, p); let scramble = (custom && self.cvars.int("sv_lua_obfuscate") >= 3).then(|| crate::luabundle::scrambled_name(self.scramble_salt, p)); crate::luabundle::BundleFile { path: p.clone(), data: d, custom, scramble } })).collect();
+            for f in &inputs {
+                if let Some(n) = &f.scramble {
+                    self.scramble_names.insert(n.clone(), f.path.clone());
+                }
+            }
             let t0 = Instant::now();
             let pack_dir = (self.cvars.bool("sv_allowdownload") && self.cvars.string("sv_downloadurl").trim().is_empty()).then(|| self.pack_dir());
             let key = crate::luabundle::input_key(&inputs, level, pack_dir.as_deref());
@@ -1390,6 +1401,8 @@ impl Server {
                 let enabled = !matches!(g.world.get(slot + 1, "m_bSprintEnabled"), Some(sendtable::Value::Int(0)));
                 let sprint = enabled && c.buttons & movement::IN_SPEED != 0 && mv.flags & movement::FL_DUCKING == 0 && !mv.dead;
                 g.world.set(slot + 1, "m_fIsSprinting", sendtable::Value::Int(sprint as i32));
+                let walking = c.buttons & movement::IN_WALK != 0 && !sprint && c.buttons & movement::IN_DUCK == 0;
+                g.world.set(slot + 1, "m_fIsWalking", sendtable::Value::Int(walking as i32));
             }
             let in_vehicle_now = self.game.lock().vehicle_cmd(slot + 1, c.buttons);
             if in_vehicle_now {
@@ -1802,7 +1815,27 @@ impl Server {
                     2 => {
                         let mut r = b.reader();
                         let _ = r.read_u8();
-                        let err = r.read_cstr(4096).unwrap_or_default();
+                        let mut err = r.read_cstr(4096).unwrap_or_default();
+                        if !self.scramble_names.is_empty() && err.contains("lemni/") {
+                            let mut out = String::with_capacity(err.len());
+                            let mut rest = err.as_str();
+                            while let Some(i) = rest.find("lemni/") {
+                                out.push_str(&rest[..i]);
+                                let cand = rest.get(i..i + 22).unwrap_or("");
+                                match self.scramble_names.get(cand) {
+                                    Some(p) => {
+                                        out.push_str(p);
+                                        rest = &rest[i + 22..];
+                                    }
+                                    None => {
+                                        out.push_str("lemni/");
+                                        rest = &rest[i + 6..];
+                                    }
+                                }
+                            }
+                            out.push_str(rest);
+                            err = out;
+                        }
                         let name = self.clients[slot].as_ref().map(|c| c.name.clone()).unwrap_or_default();
                         info!("[client lua error] {name}: {}", err.trim_end());
                     }
@@ -3070,6 +3103,22 @@ impl Server {
             for _ in 0..served {
                 self.update_game_description();
             }
+            if self.tick % 66 == 11 {
+                let gp = self.cvars.int("lemni_lua_gc_pause").clamp(50, 1000);
+                if gp != self.gc_pause_applied {
+                    self.gc_pause_applied = gp;
+                    if let Some(rt) = &self.lua {
+                        let _ = rt.lua.load(format!("collectgarbage('setpause', {gp})")).exec();
+                    }
+                }
+            }
+            let ap = self.cvars.float("lemni_auto_purge");
+            if ap > 0.0 {
+                let period = ((ap as f64 * 60.0) / self.cfg.interval() as f64).round().max(1.0) as u64;
+                if self.tick % period == period / 2 {
+                    self.cmd_lemni_purge();
+                }
+            }
             let every = (2.0 / self.cfg.interval()).round().max(1.0) as u64;
             if self.tick % every == 1 {
                 self.update_game_description();
@@ -3091,6 +3140,15 @@ impl Server {
             let t2 = Instant::now();
             self.sync_view_entities();
             crate::sound::flush_sound_stops(self);
+            {
+                let sd = if self.cvars.bool("lemni_entity_streaming") { self.cvars.float("lemni_entity_streaming_distance").max(256.0) } else { 0.0 };
+                gmod::DECOMPRESS_PROTECT.store(self.cvars.bool("anti_decompress_crash"), std::sync::atomic::Ordering::Relaxed);
+                let esp = self.cvars.bool("anti_esp");
+                let mut gl = self.game.lock();
+                gl.stream_distance = sd;
+                gl.anti_esp = esp;
+                drop(gl);
+            }
             self.send_frames();
             {
                 let mut g = self.game.lock();
@@ -3112,7 +3170,7 @@ impl Server {
                 self.drop_timed_out();
             }
             let trim_at = Instant::now();
-            let trimmed = self.tick % 1980 == 990 && crate::settings::get().trim_memory;
+            let trimmed = self.tick % 1980 == 990 && self.cvars.bool("lemni_trim_memory");
             if trimmed {
                 trim_memory();
             }

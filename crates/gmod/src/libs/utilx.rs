@@ -83,6 +83,10 @@ pub fn compress(data: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+const DECOMPRESS_DEFAULT_MAX: u64 = 64 << 20;
+const DECOMPRESS_MEM_KB: u32 = 96 * 1024;
+pub static DECOMPRESS_PROTECT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 pub fn decompress(data: &[u8], max: Option<u64>) -> Option<Vec<u8>> {
     if data.len() < 13 {
         return None;
@@ -91,17 +95,14 @@ pub fn decompress(data: &[u8], max: Option<u64>) -> Option<Vec<u8>> {
     if size == u64::MAX {
         return None;
     }
-    if let Some(m) = max {
-        if size > m {
-            return None;
-        }
-    }
-    if size > 1 << 31 {
+    let protect = DECOMPRESS_PROTECT.load(std::sync::atomic::Ordering::Relaxed);
+    let limit = if protect { max.unwrap_or(DECOMPRESS_DEFAULT_MAX).min(1 << 31) } else { max.unwrap_or(1 << 31).min(1 << 31) };
+    if size > limit {
         return None;
     }
-    let mut r = lzma_rust2::LzmaReader::new_mem_limit(data, u32::MAX, None).ok()?;
-    let mut out = Vec::with_capacity(size as usize);
-    r.read_to_end(&mut out).ok()?;
+    let r = lzma_rust2::LzmaReader::new_mem_limit(data, if protect { DECOMPRESS_MEM_KB } else { u32::MAX }, None).ok()?;
+    let mut out = Vec::with_capacity(if protect { (size as usize).min(1 << 20) } else { size as usize });
+    r.take(limit + 1).read_to_end(&mut out).ok()?;
     if out.len() as u64 != size {
         return None;
     }

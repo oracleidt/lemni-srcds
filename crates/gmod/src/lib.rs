@@ -3,6 +3,7 @@ mod ffiapi;
 pub use ffiapi::{set_direct_engine, set_in_world, set_point_contents, userinfo_changed, DirectEngine, InWorldFn, PointContentsFn};
 mod fswatch;
 pub use libs::game::{CleanupRequest, EventValue, ExtState, PhysEnv, PhysPerformance, PhysSim};
+pub use libs::utilx::DECOMPRESS_PROTECT;
 pub mod kv;
 mod libs;
 pub mod native;

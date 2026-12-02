@@ -47,6 +47,8 @@ mod query;
 mod server;
 mod steam;
 mod workshop;
+mod backdoor;
+mod esp;
 
 use anyhow::{Context, Result};
 use parking_lot::RwLock;
@@ -162,8 +164,19 @@ fn main() -> Result<()> {
     cvars.set("sv_lua_bundle", if lemni.fast_join { "1" } else { "0" });
     cvars.set("lemni_bot_wander", if lemni.bot_wander { "1" } else { "0" });
     cvars.set("lemni_superadmin_host", if lemni.superadmin_host { "1" } else { "0" });
+    cvars.set("lemni_entity_streaming", if lemni.entity_streaming { "1" } else { "0" });
+    cvars.set("lemni_entity_streaming_distance", &lemni.entity_streaming_distance.to_string());
+    cvars.set("lemni_auto_purge", &lemni.auto_purge_minutes.to_string());
+    cvars.set("lemni_trim_memory", if lemni.trim_memory { "1" } else { "0" });
+    cvars.set("lemni_lua_gc_pause", &lemni.lua_gc_pause.to_string());
     cvars.set("sv_lua_send_fragments", if lemni.fast_join { "16" } else { "0" });
     cvars.set("sv_lua_obfuscate", &lemni.lua_obfuscate.to_string());
+    cvars.set("lemni_entity_hibernation", if lemni.entity_hibernation { "1" } else { "0" });
+    cvars.set("lemni_entity_hibernation_distance", &lemni.entity_hibernation_distance.to_string());
+    cvars.set("lemni_entity_hibernation_interval", &lemni.entity_hibernation_interval.to_string());
+    cvars.set("anti_decompress_crash", if lemni.anti_decompress_crash { "1" } else { "0" });
+    cvars.set("anti_esp", if lemni.anti_esp { "1" } else { "0" });
+    cvars.set("anti_bhop", if lemni.anti_bhop { "1" } else { "0" });
     if lemni.perf_report {
         cvars.set("lemni_perf", "1");
     }
@@ -228,7 +241,7 @@ fn main() -> Result<()> {
     let server_cfg = srv.cfg.game_dir.join("cfg").join("server.cfg");
     if let Ok(text) = std::fs::read_to_string(&server_cfg) {
         tracing::info!("executing {}", server_cfg.display());
-        srv.exec(&text);
+        srv.guard_ini(|s| s.exec(&text));
     }
     let is_level_cmd = |c: &String| {
         let first = cvar::tokenize(c).first().map(|s| s.to_ascii_lowercase()).unwrap_or_default();
@@ -248,7 +261,7 @@ fn main() -> Result<()> {
     }
     srv.boot_lua();
     if let Ok(text) = std::fs::read_to_string(&server_cfg) {
-        srv.exec(&text);
+        srv.guard_ini(|s| s.exec(&text));
     }
     srv.refresh_query();
     updater::spawn_background(lemni);

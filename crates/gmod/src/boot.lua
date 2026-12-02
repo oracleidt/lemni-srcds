@@ -171,6 +171,7 @@ hook.Call("PreGamemodeLoaded", GAMEMODE)
 hook.Call("OnGamemodeLoaded", GAMEMODE)
 hook.Call("PostGamemodeLoaded", GAMEMODE)
 hook.Call("Initialize", GAMEMODE)
+if __lemni_build_ammo then __lemni_build_ammo() end
 if __lemni_post_boot then __lemni_post_boot() end
 
 function __lemni_autorefresh(full, rooted)

@@ -246,7 +246,7 @@ impl Server {
         self.load_fixture_tables();
         self.change_level(map);
         self.boot_lua();
-        self.exec_file("server.cfg");
+        self.guard_ini(|s| s.exec_file("server.cfg"));
         for slot in 0..self.clients.len() {
             self.update_userinfo(slot);
         }

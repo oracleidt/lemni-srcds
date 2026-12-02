@@ -131,16 +131,27 @@ Les options liées à une variable console ne changent que sa valeur par défaut
 
 | Option | Défaut | Description |
 | --- | --- | --- |
-| `perf_report` | `false` | Affiche le détail du temps par frame toutes les 10 secondes (comme `lemni_perf 1`). |
-| `trim_memory` | `true` | Rend la mémoire inutilisée au système toutes les 30 secondes. |
-| `lua_gc_pause` | `200` | Pause du ramasse-miettes Lua en pourcentage (50 à 1000). Plus bas utilise moins de mémoire et plus de CPU. |
+| `perf_report` | `false` | Affiche le détail du temps par frame toutes les 10 secondes (`lemni_perf`). |
+| `trim_memory` | `true` | Rend la mémoire inutilisée au système toutes les 30 secondes (`lemni_trim_memory`). |
+| `lua_gc_pause` | `200` | Pause du ramasse miettes Lua en pourcentage, de 50 à 1000. Plus bas utilise moins de mémoire et plus de CPU (`lemni_lua_gc_pause`). |
+| `auto_purge_minutes` | `0` | Libère les données en cache inutilisées toutes les N minutes comme `lemni_purge`. `0` = désactivé (`lemni_auto_purge`). |
+| `entity_streaming` | `false` | N'envoie pas les entités plus loin que `entity_streaming_distance` d'un joueur (`lemni_entity_streaming`). |
+| `entity_streaming_distance` | `6000` | Distance utilisée par `entity_streaming`. |
+| `entity_hibernation` | `false` | Les entités scriptées lointaines exécutent leur Think Lua moins souvent (`lemni_entity_hibernation`). |
+| `entity_hibernation_distance` | `4000` | Distance au joueur le plus proche utilisée par `entity_hibernation`. |
+| `entity_hibernation_interval` | `1` | Secondes entre deux Think d'une entité en hibernation. |
 | `cpu_cores` | vide | Cœurs CPU réservés à ce serveur. Vide laisse le système décider. Voir [Plusieurs serveurs sur une même machine](#plusieurs-serveurs-sur-une-même-machine). |
 
 ### [security]
 
 | Option | Défaut | Description |
 | --- | --- | --- |
-| `lua_obfuscate` | `0` | Obfuscation du Lua côté client. `0` désactivé, `1` retire les commentaires et les espaces, `2` renomme aussi les variables locales. |
+| `lua_obfuscate` | `3` | Niveau d'obfuscation du Lua clientside (`sv_lua_obfuscate`), voir [Réglages de sécurité](#réglages-de-sécurité). |
+| `anti_decompress_crash` | `true` | Protège `util.Decompress` contre les bombes de décompression (`anti_decompress_crash`). |
+| `anti_esp` | `false` | N'envoie les autres joueurs à un client que s'ils sont visibles depuis ses yeux (`anti_esp`). |
+| `anti_bhop` | `false` | Le bunny hop ne fait pas gagner de vitesse (`anti_bhop`). |
+
+`lemni.ini` est la configuration principale de Lemni SRCDS : chaque option ci dessus y est lue au démarrage et passe avant `cfg/server.cfg`. Chaque option a aussi une variable console, donc on peut la changer en direct dans la console ou en rcon ; un changement en direct reste jusqu'au prochain redémarrage, puis la valeur de `lemni.ini` revient. Les nouvelles options sont ajoutées automatiquement à votre `lemni.ini` avec leur valeur par défaut lors des mises à jour, vos valeurs ne sont jamais modifiées.
 
 ### Exemple
 
@@ -170,10 +181,19 @@ superadmin_host = false
 perf_report = false
 trim_memory = true
 lua_gc_pause = 200
+auto_purge_minutes = 0
+entity_streaming = false
+entity_streaming_distance = 6000
+entity_hibernation = false
+entity_hibernation_distance = 4000
+entity_hibernation_interval = 1
 cpu_cores =
 
 [security]
-lua_obfuscate = 0
+lua_obfuscate = 3
+anti_decompress_crash = true
+anti_esp = false
+anti_bhop = false
 ```
 
 ## Connexion rapide
@@ -253,11 +273,78 @@ Chaque version est signée. Avant d'installer une mise à jour, le serveur véri
 
 ## Commandes console
 
+Toutes les commandes et options Lemni ci dessous marchent dans la console du serveur, en rcon et dans `cfg/server.cfg`. Chaque option a aussi une clé dans `lemni.ini`, c'est là qu'elle se configure ; la variable console la change en direct jusqu'au prochain redémarrage. Les options qui changent le comportement du serveur sont désactivées par défaut.
+
+### Outils
+
 | Commande | Description |
 | --- | --- |
-| `lemni_perf 1` | Affiche le détail du temps par frame, par sous-système, toutes les 10 secondes. `0` le désactive. |
+| `check_backdoors` | Analyse tout le serveur à la recherche de backdoors et affiche ce qu'il trouve. Voir [Détection de backdoors](#détection-de-backdoors). |
+| `lemni_profile on` | Démarre le profileur Lua. Il mesure chaque hook, timer, Think d'entité et réception net, et regroupe le temps par addon. |
+| `lemni_profile off` | Arrête le profileur, affiche le rapport et l'enregistre dans `garrysmod/data/lemni_profile.txt`. |
+| `lemni_profile report` | Affiche et enregistre le rapport sans arrêter. |
+| `lemni_profile reset` | Remet les compteurs à zéro et continue. |
+| `lemni_purge` | Libère la mémoire qui ne sert plus sans redémarrer : déchets Lua, données des entités supprimées, modèles et formes physiques que plus rien n'utilise. Affiche ce qui a été libéré. |
+| `lemni_stringtables` | Montre le remplissage de chaque string table (précache des modèles, sons et décals, network strings, téléchargements) avec un avertissement quand une table est presque pleine. |
+| `lemni_stringtables <table> [filtre]` | Liste les entrées d'une table, par exemple `lemni_stringtables modelprecache weapons`. |
+
+### Réglages de performance
+
+| Variable | Défaut | Description |
+| --- | --- | --- |
+| `lemni_perf` | `0` | `1` affiche le détail du temps par frame, par sous-système, toutes les 10 secondes. |
+| `lemni_trim_memory` | `1` | Rend la mémoire inutilisée au système toutes les 30 secondes. |
+| `lemni_lua_gc_pause` | `200` | Pause du ramasse miettes Lua en pourcentage (50 à 1000). Plus bas utilise moins de mémoire et plus de CPU. Appliqué en direct. |
+| `lemni_auto_purge` | `0` | Lance `lemni_purge` toutes les N minutes. `0` le désactive. |
+| `lemni_entity_streaming` | `0` | `1` arrête d'envoyer les entités plus loin que `lemni_entity_streaming_distance` d'un joueur. Les joueurs, leurs véhicules et les brushes de la map sont toujours envoyés. Les entités lointaines deviennent dormantes côté client, exactement comme les entités hors du PVS. |
+| `lemni_entity_streaming_distance` | `6000` | Distance en unités utilisée par `lemni_entity_streaming` (minimum 256). |
+| `lemni_entity_hibernation` | `0` | `1` ralentit les entités scriptées loin de tous les joueurs : leur Think Lua ne tourne que toutes les `lemni_entity_hibernation_interval` secondes. Elles gardent leur état et la physique n'est pas touchée. Sans joueur sur le serveur, toutes les entités scriptées sont loin. |
+| `lemni_entity_hibernation_distance` | `4000` | Distance en unités au joueur le plus proche utilisée par `lemni_entity_hibernation`. |
+| `lemni_entity_hibernation_interval` | `1` | Secondes entre deux Think d'une entité en hibernation. |
+| `net_reliable_pipeline` | `8` | Morceaux fiables en vol par flux (1 = comportement stock). Accélère la connexion et les gros téléchargements. |
+| `net_reliable_burst` | `8` | Paquets fiables en plus par tick quand un client a des données en attente (0 = comportement stock). |
+
+### Réglages de sécurité
+
+| Variable | Défaut | Description |
+| --- | --- | --- |
+| `sv_lua_obfuscate` | `3` | Obfusque le Lua clientside et shared des addons et des gamemodes custom avant l'envoi. `3` : variables locales renommées, chaque chaîne, nom de champ et clé de table déplacé dans une table de chaînes chiffrée par fichier, nombres encodés, chaque fichier sur une seule ligne et compilé sous un nom brouillé, donc les dumpers comme glua-steal enregistrent des fichiers illisibles sans arborescence (les erreurs Lua des clients restent affichées avec les vrais noms de fichiers sur le serveur). `2` : variables locales renommées. `1` : commentaires et espaces retirés. `0` : désactivé. Les fichiers qui ne peuvent pas être transformés sans risque utilisent le niveau en dessous. Un client doit toujours recevoir le code qu'il exécute : ça rend le code dumpé illisible, pas impossible à dumper. |
+| `anti_decompress_crash` | `1` | Protège `util.Decompress` contre les bombes de décompression (le "decompress crash" où un client envoie un petit net message compressé qui se décompresse en plusieurs gigaoctets et fait crasher le serveur). La sortie est limitée à 64 Mo sauf si l'addon demande plus, la mémoire du décodeur est limitée et rien n'est alloué d'après la taille annoncée par les données. `0` = comportement stock. |
+| `anti_esp` | `0` | `1` n'envoie un autre joueur à un client que si ce joueur est vraiment visible depuis ses yeux. La visibilité est testée en Rust contre les brushes de la map, le terrain, les portes fermées et les props opaques posés par n'importe qui (vitres, grillages et props transparents ne cachent personne). Si une partie du joueur dépasse, même une main, un pied ou l'arme qu'il tient, il est visible, à n'importe quelle distance. Les mouvements sont anticipés pour que les joueurs n'apparaissent pas en retard au coin d'un mur. Les wallhacks et ESP n'ont rien à afficher pour les joueurs derrière les murs. |
+| `anti_bhop` | `0` | `1` empêche le bunny hop de faire gagner de la vitesse : quand un joueur saute depuis le sol, sa vitesse horizontale est limitée à sa vitesse maximale actuelle. La même règle tourne côté client, donc le mouvement reste fluide. La vitesse donnée par les addons (glissades, dash) n'est pas touchée. |
+
+### Réglages de jeu
+
+| Variable | Défaut | Description |
+| --- | --- | --- |
+| `lemni_bot_wander` | `1` | Les bots se promènent seuls comme les bots stock (lemni.ini `bot_wander`). |
+| `lemni_superadmin_host` | `0` | Les superadmins comptent comme l'hôte du listen server (lemni.ini `superadmin_host`). |
 
 Toutes les commandes et variables console de srcds sont disponibles comme d'habitude.
+
+### Détection de backdoors
+
+`check_backdoors` tourne en arrière plan (le serveur continue normalement) et cherche partout où du code peut se cacher :
+
+- chaque dossier d'addon et chaque `.gma` de `garrysmod/addons`
+- les addons workshop téléchargés (`garrysmod/cache/workshop` et le cache workshop de Steam)
+- `garrysmod/lua`, `garrysmod/gamemodes`, `garrysmod/data`, `garrysmod/cfg`
+- tous les fichiers de contenu : modèles, matériaux, sons, maps, particules et ressources, en vrac ou dans des `.gma`
+
+Il cherche :
+
+- du code téléchargé depuis internet puis exécuté (`http.Fetch` ou `HTTP` avec `RunString` ou `CompileString`)
+- du code reçu des joueurs puis exécuté (`net.Read*` avec `RunString` ou `CompileString`)
+- du code décodé, décompressé ou lu depuis un fichier puis exécuté
+- les net messages de backdoors connues et les panels de backdoors connus
+- l'accès à `rcon_password` ou à `cfg/server.cfg`
+- des SteamID écrits en dur qui reçoivent superadmin
+- du code obfusqué : chaînes échappées, longues suites `string.char(...)` et accès `_G[...]` encodés, décodés pour montrer ce qu'ils cachent
+- du Lua caché dans des fichiers de contenu (un `.vtf`, `.mdl`, `.txt` etc. qui contient du Lua qui exécute des chaînes) et des fichiers `.lua` cachés dans les dossiers de contenu
+- des commandes console venant du réseau, des changements de `sv_allowcslua`, des webhooks Discord et des sites de paste
+- les modules binaires de `lua/bin`, listés pour que vous vérifiiez que chacun est de confiance
+
+La console affiche un résumé et le rapport complet est enregistré dans `garrysmod/data/lemni_backdoor_report.txt`. Les résultats sont classés en high (très probablement malveillant), medium (suspect, à relire) et low (information). Un résultat est une correspondance de motif, pas une preuve : ouvrez le fichier et lisez le code avant de supprimer quoi que ce soit. Les correspondances dans les commentaires Lua sont ignorées.
 
 ## Plusieurs serveurs sur une même machine
 
