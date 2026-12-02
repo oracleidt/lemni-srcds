@@ -1,4 +1,5 @@
 mod banner;
+mod bdlex;
 mod crashlog;
 mod config;
 mod matsys;
@@ -177,6 +178,7 @@ fn main() -> Result<()> {
     cvars.set("anti_decompress_crash", if lemni.anti_decompress_crash { "1" } else { "0" });
     cvars.set("anti_esp", if lemni.anti_esp { "1" } else { "0" });
     cvars.set("anti_bhop", if lemni.anti_bhop { "1" } else { "0" });
+    cvars.set("backdoor_guard", &lemni.backdoor_guard.to_string());
     if lemni.perf_report {
         cvars.set("lemni_perf", "1");
     }

@@ -56,6 +56,7 @@ pub struct VehicleEnt {
     pub max_throttle: f32,
     pub max_reverse_throttle: f32,
     pub has_brake_pedal: bool,
+    pub snd_throttle: bool,
 }
 
 #[derive(Default)]
@@ -536,6 +537,7 @@ impl Game {
                 lua_handbrake: None,
                 lua_boost: 0.0,
                 handbrake_released: false,
+                snd_throttle: false,
                 idle_ticks: 0,
                 hits: HashMap::default(),
                 poses,
@@ -688,12 +690,15 @@ impl Game {
         }
         if buttons & IN_JUMP != 0 && has_pedal {
             c.handbrake = true;
+            throttle_on = false;
         }
         if engine_disabled {
             c.throttle = 0.0;
             c.handbrake = true;
+            throttle_on = false;
         }
         c.has_brake_pedal = has_pedal;
+        v.snd_throttle = throttle_on;
         true
     }
 
@@ -977,6 +982,10 @@ pub fn veh_get(g: &Game, idx: usize, key: &str) -> Option<EVal> {
         "veh_drivable" => EVal::Bool(c.is_some()),
         "veh_speed" => EVal::Float(c.map(|c| c.op.speed.abs() / MPH_TO_IPS).unwrap_or(0.0) as f64),
         "veh_hlspeed" => EVal::Float(c.map(|c| c.op.speed.abs()).unwrap_or(0.0) as f64),
+        "veh_speedsigned" => EVal::Float(c.map(|c| c.op.speed).unwrap_or(0.0) as f64),
+        "veh_sndthrottle" => EVal::Bool(v.snd_throttle),
+        "veh_ctlthrottle" => EVal::Float(v.controls.throttle as f64),
+        "veh_maxspeedmph" => EVal::Float(c.map(|c| c.params.engine.max_speed / MPH_TO_IPS).unwrap_or(0.0) as f64),
         "veh_rpm" => EVal::Float(c.map(|c| c.op.engine_rpm).unwrap_or(0.0) as f64),
         "veh_gear" => EVal::Int(c.map(|c| c.op.gear as i64).unwrap_or(0)),
         "veh_throttle" => EVal::Float(c.map(|_| v.last_ctl.throttle).unwrap_or(0.0) as f64),

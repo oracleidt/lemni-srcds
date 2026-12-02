@@ -120,6 +120,10 @@ local function stop_patches(d)
 	if not d or not d.patches then return end
 	for _, p in pairs(d.patches) do if p:IsPlaying() then p:Stop() end end
 	d.patches = {}
+	if d.loopfade then d.loopfade:Stop() d.loopfade = nil end
+	if d.loop then d.loop:Stop() d.loop, d.loopname = nil, nil end
+	if d.skidname and IsValid(d.ent) then d.ent:StopSound(d.skidname) end
+	d.skidname, d.lastskid = nil, false
 	d.cur_state = nil
 end
 
@@ -159,19 +163,7 @@ local function engine_stop_sound(veh, d)
 	if snd_ok(name) then veh:EmitSound(name) end
 end
 
-local function set_engine_state(veh, d, name)
-	if d.cur_state == name then return end
-	local st = d.sounds.states[name]
-	if not st or not snd_ok(st.sound) then return end
-	if d.patches.engine then d.patches.engine:Stop() end
-	local p = CreateSound(veh, st.sound)
-	p:Play()
-	d.patches.engine = p
-	d.cur_state = name
-	d.state_until = CurTime() + (st.min_time or 0)
-end
-
-local function sound_think(veh, d)
+local function airboat_sound_think(veh, d)
 	local i = eidx(veh)
 	if not i or not d then return end
 	local started = E.get(i, "veh_engine") == true
@@ -197,7 +189,7 @@ local function sound_think(veh, d)
 	local throttle = E.get(i, "veh_throttle") or 0
 	if (d.state_until or 0) > now and not (d.cur_state == "SS_START_IDLE" and math.abs(throttle) > 0.01) then return end
 	local cls = CLASSES[veh]
-	local maxs = (E.get(i, "veh_maxspeed") or 1) * 17.6
+	local maxs = E.get(i, "veh_maxspeed") or 1
 	local frac = maxs > 0 and speed / maxs or 0
 	if cls == "prop_vehicle_airboat" then
 		if not d.patches.idle then
@@ -229,44 +221,254 @@ local function sound_think(veh, d)
 			d.patches.water:Stop()
 			d.patches.water = nil
 		end
+	end
+end
+
+local function vs_state(d, st) local x = d.sounds.states[st] return x and x.sound end
+local function vs_min_time(d, st) local x = d.sounds.states[st] return x and x.min_time or 0 end
+
+local function vs_stop_loop(d, fade)
+	fade = fade or 0.25
+	if d.loopfade then d.loopfade:Stop() d.loopfade = nil end
+	if d.loop then
+		d.loopfade = d.loop
+		d.loop, d.loopname = nil, nil
+		if fade > 0 then d.loopfade:FadeOut(fade) else d.loopfade:Stop() d.loopfade = nil end
+	end
+end
+
+local function vs_play_loop(veh, d, name)
+	local new = snd_ok(name) and name or nil
+	if d.loop and new and d.loopname == new then
+		local keep = d.loop
+		d.loop, d.loopname = nil, nil
+		keep:ChangeVolume(1, 0)
+		vs_stop_loop(d)
+		d.loop, d.loopname = keep, new
 		return
 	end
-	if E.get(i, "veh_boosting") == true and d.sounds.states.SS_TURBO then
-		set_engine_state(veh, d, "SS_TURBO")
-		return
+	vs_stop_loop(d)
+	if new then
+		local ptch = CreateSound(veh, new)
+		ptch:PlayEx(1, 100)
+		d.loop, d.loopname = ptch, new
 	end
-	local gear = 0
-	for gi, g in ipairs(d.sounds.gears) do
-		gear = gi - 1
-		if frac <= g.max_speed then break end
+end
+
+local function vs_play_once(veh, name)
+	if snd_ok(name) then veh:EmitSound(name) end
+end
+
+local function vs_crash(veh, d, speed)
+	local last = d.lastspeed or 0
+	local delta = 0
+	if math.abs(last) > math.abs(speed) then delta = math.abs(last - speed) end
+	local abslast = math.abs(last)
+	local list = d.sounds.crash
+	for _, c in ipairs(list) do
+		local gl = c.gear_limit or 0
+		if gl > 0 and (d.gear or 0) <= gl and delta > c.min_change and abslast > c.min_speed then
+			vs_play_once(veh, c.sound)
+			return true
+		end
 	end
-	local name
-	if throttle < -0.01 then
-		name = "SS_REVERSE"
-	elseif math.abs(throttle) > 0.01 then
-		if speed < 10 then name = "SS_GEAR_0"
-		elseif d.cur_state == "SS_GEAR_" .. gear or d.cur_state == "SS_GEAR_" .. gear .. "_RESUME" then name = d.cur_state
-		elseif d.last_gear == gear then name = "SS_GEAR_" .. gear .. "_RESUME"
-		else name = "SS_GEAR_" .. gear end
-		d.last_gear = gear
-	elseif speed > 10 then
-		name = frac > 0.6 and "SS_SLOWDOWN_HIGHSPEED" or "SS_SLOWDOWN"
-		if d.cur_state == "SS_SLOWDOWN_HIGHSPEED" or d.cur_state == "SS_SLOWDOWN" then name = d.cur_state end
-	else
-		name = "SS_IDLE"
+	for k = #list, 1, -1 do
+		local c = list[k]
+		if delta > c.min_change and abslast > c.min_speed then
+			vs_play_once(veh, c.sound)
+			return true
+		end
 	end
-	if not d.sounds.states[name] then name = "SS_IDLE" end
-	set_engine_state(veh, d, name)
-	local skid = d.sounds.kv.skid_normalfriction
+	return false
+end
+
+local function vs_check_crash(veh, d, p)
+	if p.water then return false end
+	local crashed = vs_crash(veh, d, p.speed)
+	d.lastspeed = p.speed
+	return crashed
+end
+
+local function vs_gear_state(p, gear)
+	if gear == 0 then return p.reverse and "SS_REVERSE" or "SS_GEAR_0" end
+	if gear >= 4 then return "SS_GEAR_4" end
+	return "SS_GEAR_" .. gear
+end
+
+local function vs_gear_mid(p, gear)
+	if gear == 0 then return p.reverse and "SS_REVERSE" or "SS_GEAR_0_RESUME" end
+	if gear >= 4 then return "SS_GEAR_4_RESUME" end
+	return "SS_GEAR_" .. gear .. "_RESUME"
+end
+
+local VS_DRIVING = { SS_REVERSE = true, SS_GEAR_0 = true, SS_GEAR_1 = true, SS_GEAR_2 = true, SS_GEAR_3 = true, SS_GEAR_4 = true, SS_SLOWDOWN = true, SS_SLOWDOWN_HIGHSPEED = true, SS_GEAR_0_RESUME = true, SS_GEAR_1_RESUME = true, SS_GEAR_2_RESUME = true, SS_GEAR_3_RESUME = true, SS_GEAR_4_RESUME = true }
+
+local function vs_choose(veh, d, p)
+	local st = d.ss or "SS_NONE"
+	local mintime = (CurTime() - (d.ss_t or 0)) > vs_min_time(d, st)
+	local gear = d.gear or 0
+	if p.exit then
+		if st == "SS_NONE" or st == "SS_SHUTDOWN" or st == "SS_SHUTDOWN_WATER" then return st end
+		return "SS_SHUTDOWN"
+	end
+	if st == "SS_START_WATER" or st == "SS_SHUTDOWN_WATER" then
+		if not p.water then return "SS_START_IDLE" end
+	elseif st == "SS_TURBO" then
+		if p.water then return "SS_SHUTDOWN_WATER" end
+		if vs_check_crash(veh, d, p) then return "SS_IDLE" end
+	elseif st == "SS_IDLE" then
+		if p.water then return "SS_SHUTDOWN_WATER" end
+	elseif VS_DRIVING[st] then
+		if p.water then return "SS_SHUTDOWN_WATER" end
+		if p.turbo then return "SS_TURBO" end
+		if vs_check_crash(veh, d, p) then return "SS_IDLE" end
+	end
+	if st == "SS_START_IDLE" then
+		if mintime or p.throttle then return "SS_IDLE" end
+	elseif st == "SS_IDLE" then
+		if mintime and p.throttle then
+			if p.turbo then return "SS_TURBO" end
+			return p.reverse and "SS_REVERSE" or "SS_GEAR_0"
+		end
+	elseif st == "SS_GEAR_0" or st == "SS_GEAR_0_RESUME" then
+		if (mintime and not p.throttle) or p.reverse then return "SS_IDLE" end
+		if gear > 0 then return "SS_GEAR_1" end
+	elseif st == "SS_GEAR_1" or st == "SS_GEAR_1_RESUME" then
+		if mintime and not p.throttle then return "SS_SLOWDOWN" end
+		if gear ~= 1 then return vs_gear_state(p, gear) end
+	elseif st == "SS_GEAR_2" or st == "SS_GEAR_2_RESUME" then
+		if mintime then
+			if not p.throttle then return "SS_SLOWDOWN" end
+			if gear ~= 2 then return vs_gear_state(p, gear) end
+		end
+	elseif st == "SS_GEAR_3" or st == "SS_GEAR_3_RESUME" then
+		if mintime then
+			if not p.throttle then return "SS_SLOWDOWN" end
+			if gear ~= 3 then return vs_gear_state(p, gear) end
+		end
+	elseif st == "SS_GEAR_4" or st == "SS_GEAR_4_RESUME" then
+		if mintime and not p.throttle then return "SS_SLOWDOWN" end
+		if gear ~= 4 then return vs_gear_mid(p, gear) end
+	elseif st == "SS_REVERSE" then
+		if mintime and not p.reverse then return "SS_SLOWDOWN" end
+	elseif st == "SS_SLOWDOWN" or st == "SS_SLOWDOWN_HIGHSPEED" then
+		if p.throttle then return vs_gear_mid(p, gear) end
+		if gear == 0 then return "SS_IDLE" end
+	elseif st == "SS_NONE" then
+		return p.water and "SS_START_WATER" or "SS_START_IDLE"
+	elseif st == "SS_TURBO" then
+		if mintime and not p.turbo then return vs_gear_mid(p, gear) end
+	end
+	return st
+end
+
+local function vs_on_new_state(veh, d)
+	local st = d.ss
+	if st == "SS_SHUTDOWN" or st == "SS_SHUTDOWN_WATER" or st == "SS_START_WATER" then
+		vs_stop_loop(d)
+		vs_play_once(veh, vs_state(d, st))
+	elseif st == "SS_IDLE" then
+		d.lastspeed = -1
+		vs_play_loop(veh, d, vs_state(d, st))
+	elseif st == "SS_SLOWDOWN" or st == "SS_SLOWDOWN_HIGHSPEED" then
+		if (d.gear or 0) < 2 then vs_play_loop(veh, d, vs_state(d, "SS_SLOWDOWN")) else vs_play_loop(veh, d, vs_state(d, "SS_SLOWDOWN_HIGHSPEED")) end
+	elseif st ~= "SS_NONE" then
+		vs_play_loop(veh, d, vs_state(d, st))
+	end
+	d.ss_t = CurTime()
+end
+
+local function vs_state_update(veh, d, p)
+	local new = vs_choose(veh, d, p)
+	if new ~= (d.ss or "SS_NONE") then
+		d.ss = new
+		vs_on_new_state(veh, d)
+	end
+end
+
+local function vs_params(i, d)
+	local speed = E.get(i, "veh_speedsigned") or 0
+	local maxmph = E.get(i, "veh_maxspeedmph") or 0
+	local mph = math.floor(math.abs(speed) / 17.6)
+	return {
+		frac = maxmph > 0 and math.Clamp(mph / maxmph, 0, 1) or 0,
+		speed = speed,
+		throttle = E.get(i, "veh_sndthrottle") == true,
+		reverse = (E.get(i, "veh_ctlthrottle") or 0) < 0,
+		turbo = E.get(i, "veh_boosting") == true,
+		water = E.get(i, "veh_inwater") == true,
+		exit = false,
+	}
+end
+
+local function vs_sound_start(veh, d)
+	d.ss, d.spd, d.gear, d.lastspeed = "SS_NONE", 0, 0, 0
+	vs_state_update(veh, d, { frac = 0, speed = 0, throttle = false, reverse = false, turbo = false, water = E.get(eidx(veh), "veh_inwater") == true, exit = false })
+end
+
+local function vs_sound_shutdown(veh, d)
+	if d.skidname and IsValid(veh) then veh:StopSound(d.skidname) end
+	d.skidname, d.lastskid = nil, false
+	if d.loopfade then d.loopfade:Stop() d.loopfade = nil end
+	if d.loop then d.loop:Stop() d.loop, d.loopname = nil, nil end
+end
+
+local function vs_skid(veh, d, i, started)
 	local op = E.get(i, "veh_opparams") or ""
-	local sk = tonumber(string.match(op, "skidSpeed=([%d%.%-e]+)")) or 0
-	if snd_ok(skid) and sk > 100 and not d.patches.skid then
-		d.patches.skid = CreateSound(veh, skid)
-		d.patches.skid:Play()
-	elseif sk <= 60 and d.patches.skid then
-		d.patches.skid:Stop()
-		d.patches.skid = nil
+	local skid = tonumber(string.match(op, "skidSpeed=([%d%.%-e]+)")) or 0
+	local speed = E.get(i, "veh_speedsigned") or 0
+	local thr = d.lastskid and 10 or (speed * 0.15)
+	if thr < 10 then thr = math.Remap(math.Clamp(math.abs(speed), 0, 10 / 0.15), 0, 10 / 0.15, 80, 10) end
+	if skid > thr and started then
+		if not d.lastskid then
+			d.lastskid = true
+			local name = d.sounds.kv.skid_normalfriction
+			if snd_ok(name) then
+				veh:EmitSound(name, 75, 100, 1, CHAN_VOICE)
+				d.skidname = name
+			end
+		end
+	elseif d.lastskid then
+		d.lastskid = false
+		if d.skidname then veh:StopSound(d.skidname) d.skidname = nil end
 	end
+end
+
+local function sound_think(veh, d)
+	if CLASSES[veh] == "prop_vehicle_airboat" then return airboat_sound_think(veh, d) end
+	local i = eidx(veh)
+	if not i or not d then return end
+	local started = E.get(i, "veh_engine") == true
+	if started ~= (d.was_started == true) then
+		d.was_started = started
+		if started then
+			vs_sound_start(veh, d)
+		else
+			local p = vs_params(i, d)
+			p.exit = true
+			vs_state_update(veh, d, p)
+			vs_sound_shutdown(veh, d)
+		end
+	end
+	vs_skid(veh, d, i, started)
+	if not started then return end
+	local drv = veh.GetDriver and veh:GetDriver()
+	if not IsValid(drv) then return end
+	local p = vs_params(i, d)
+	local cur = p.frac
+	local gears = d.sounds.gears
+	if #gears > 0 and cur > (d.spd or 0) then
+		if not p.throttle then cur = d.spd or 0 end
+		local g = gears[(d.gear or 0) + 1] or gears[1]
+		cur = math.Approach(d.spd or 0, cur, engine.TickInterval() * (g.approach or 1))
+	end
+	d.spd = math.Clamp(cur, 0, 1)
+	for k = #gears, 1, -1 do
+		local minspeed = k > 1 and (gears[k - 1].max_speed or 0) or 0
+		if d.spd > minspeed then d.gear = k - 1 break end
+	end
+	if p.reverse then d.gear = 0 end
+	vs_state_update(veh, d, p)
 end
 
 local function seat_pos(veh)

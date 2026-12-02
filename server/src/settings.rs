@@ -32,6 +32,7 @@ pub struct Settings {
     pub anti_decompress_crash: bool,
     pub anti_esp: bool,
     pub anti_bhop: bool,
+    pub backdoor_guard: i32,
 }
 
 impl Default for Settings {
@@ -66,6 +67,7 @@ impl Default for Settings {
             anti_decompress_crash: true,
             anti_esp: false,
             anti_bhop: false,
+            backdoor_guard: 1,
         }
     }
 }
@@ -156,6 +158,11 @@ anti_decompress_crash = true
 anti_esp = false
 ; Bunny hopping does not build speed: horizontal speed is capped when jumping from the ground.
 anti_bhop = false
+; Runtime backdoor guard: watches strings that arrive from net messages and HTTP
+; bodies and reports when RunString, CompileString, RunStringEx or a console command
+; is given one of them (remote code execution). 0 off, 1 log to the console and
+; data/lemni_backdoor_guard.txt, 2 log and block the call.
+backdoor_guard = 1
 ";
 
 pub fn parse_cores(v: &str) -> Vec<usize> {
@@ -249,6 +256,7 @@ impl Settings {
             ("security", "anti_decompress_crash") => self.anti_decompress_crash = b.unwrap_or(self.anti_decompress_crash),
             ("security", "anti_esp") => self.anti_esp = b.unwrap_or(self.anti_esp),
             ("security", "anti_bhop") => self.anti_bhop = b.unwrap_or(self.anti_bhop),
+            ("security", "backdoor_guard") => self.backdoor_guard = n.map(|v| v.clamp(0, 2) as i32).unwrap_or(self.backdoor_guard),
             ("security", "lua_obfuscate") => self.lua_obfuscate = n.map(|v| v.clamp(0, 3) as i32).unwrap_or(self.lua_obfuscate),
             _ => {}
         }

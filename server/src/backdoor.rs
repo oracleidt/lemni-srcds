@@ -133,6 +133,12 @@ fn run(game: &Path, steam_cache: &Path) -> Scan {
             walk(&mut jobs, &mut seen, &p, d, &format!("{d}/"), 0);
         }
     }
+    for f in ["sv.db", "cl.db"] {
+        let p = game.join(f);
+        if p.is_file() && p.metadata().map(|m| m.len()).unwrap_or(0) <= MAX_FILE && seen.insert(p.clone()) {
+            jobs.push(Job::File(p, f.to_string(), f.to_string()));
+        }
+    }
     for p in [game.join("cache").join("workshop"), steam_cache.to_path_buf()] {
         if p.is_dir() {
             walk_gmas(&mut jobs, &mut seen, &p, 0);
@@ -220,7 +226,7 @@ fn walk(jobs: &mut Vec<Job>, seen: &mut HashSet<PathBuf>, dir: &Path, label: &st
             if e.metadata().map(|m| m.len()).unwrap_or(0) > MAX_FILE {
                 continue;
             }
-            if rel == "data/" && l == "lemni_backdoor_report.txt" {
+            if rel == "data/" && (l == "lemni_backdoor_report.txt" || l == "lemni_backdoor_guard.txt") {
                 continue;
             }
             jobs.push(Job::File(p, format!("{label}/{name}"), format!("{rel}{name}").to_ascii_lowercase()));
@@ -364,9 +370,14 @@ fn ident_start(d: &[u8], at: usize) -> bool {
 }
 
 fn scan_lua(s: &mut Scan, loc: &str, d: &[u8]) {
+    scan_lua_d(s, loc, d, 0);
+}
+
+fn scan_lua_d(s: &mut Scan, loc: &str, d: &[u8], depth: u32) {
     let lines = LineIdx::new(d);
+    let lx = crate::bdlex::lex(d);
     let push = |s: &mut Scan, sev: u8, rule: &str, at: usize| {
-        if in_comment(d, at) || s.out.iter().any(|f| f.loc == loc && f.rule == rule) {
+        if lx.in_comment(at) || s.out.iter().any(|f| f.loc == loc && f.rule == rule) {
             return;
         }
         s.out.push(Finding { sev, rule: rule.into(), loc: loc.into(), line: lines.line(at), snip: lines.snip(d, at) });
@@ -375,29 +386,38 @@ fn scan_lua(s: &mut Scan, loc: &str, d: &[u8]) {
     exec.extend(find_all(d, b"CompileString"));
     exec.retain(|&a| ident_start(d, a));
     exec.sort_unstable();
-    for &at in &exec {
-        let w = window(d, at, 800);
-        if has(w, b"http.Fetch") || has(w, b"http.Post") || has(w, b"HTTP(") || has(w, b"HTTP (") {
-            push(s, HIGH, "Runs code downloaded from the internet (http + RunString/CompileString)", at);
-        } else if has(w, b"net.Read") {
-            push(s, HIGH, "Runs code received from the network (net.Read* + RunString/CompileString)", at);
-        } else if has(w, b"util.Base64Decode") || has(w, b"util.Decompress") {
-            push(s, MEDIUM, "Runs decoded or decompressed code (Base64Decode/Decompress + RunString/CompileString)", at);
-        } else if has(w, b"file.Read") {
-            push(s, MEDIUM, "Runs code read from a file (file.Read + RunString/CompileString)", at);
-        } else if has(w, b"string.char") || has(w, b"string.reverse") || has(w, b"\\x") {
-            push(s, MEDIUM, "Runs a constructed string (string.char/reverse/escapes + RunString/CompileString)", at);
-        }
-    }
+    let has_exec = !exec.is_empty() || has(d, b"_G[");
+    let mut cx = crate::bdlex::Ctx::new(d, &lx);
+    cx.run(HIDDEN_WORDS, KNOWN_NETS, KNOWN_HOSTS, EXFIL_HOSTS, has_exec);
+    let mut payloads = std::mem::take(&mut cx.payloads);
+    let hits = std::mem::take(&mut cx.hits);
+    drop(cx);
     let lname = loc.to_ascii_lowercase();
     let client_only = lname.contains("/client/") || lname.rsplit(['/', ' ']).next().is_some_and(|f| f.starts_with("cl_"));
+    for h in hits {
+        if client_only && h.rule.starts_with("Runs a console command") {
+            continue;
+        }
+        push(s, h.sev, &h.rule, h.at);
+    }
+    let flagged = |s: &Scan, pre: &str| s.out.iter().any(|f| f.loc == loc && f.rule.starts_with(pre));
+    if !flagged(s, "Runs code") {
+        for &at in &exec {
+            let w = window(d, at, 400);
+            if has(w, b"http.Fetch") || has(w, b"http.Post") || has(w, b"HTTP(") || has(w, b"HTTP (") {
+                push(s, MEDIUM, "RunString/CompileString next to HTTP code (review where the string comes from)", at);
+            } else if has(w, b"net.Read") {
+                push(s, MEDIUM, "RunString/CompileString next to net.Read* (review where the string comes from)", at);
+            }
+        }
+    }
     let mut cons = if client_only { Vec::new() } else { find_all(d, b"RunConsoleCommand") };
     if !client_only {
         cons.extend(find_all(d, b"game.ConsoleCommand"));
     }
     for &at in &cons {
         let w = window(d, at, 300);
-        if has(w, b"net.Read") || has(w, b"http.Fetch") {
+        if (has(w, b"net.Read") || has(w, b"http.Fetch")) && !flagged(s, "Runs a console command") {
             push(s, MEDIUM, "Runs console commands taken from the network or the internet", at);
         }
         if has(w, b"sv_allowcslua") {
@@ -411,25 +431,6 @@ fn scan_lua(s: &mut Scan, loc: &str, d: &[u8]) {
         if has(d, b"file.Read") || has(d, b"file.Open") {
             push(s, HIGH, "Reads cfg/server.cfg (server passwords)", at);
         }
-    }
-    let mut i = 0usize;
-    while i < d.len() {
-        let q = d[i];
-        if q == b'"' || q == b'\'' {
-            let st = i + 1;
-            let mut j = st;
-            while j < d.len() && j < st + 48 && d[j] != q && d[j] != b'\n' && d[j] != b'\\' {
-                j += 1;
-            }
-            if j < d.len() && d[j] == q && j > st {
-                if let Some(n) = KNOWN_NETS.iter().find(|n| n.as_bytes() == &d[st..j]) {
-                    push(s, HIGH, &format!("Known backdoor net message \"{n}\""), i);
-                }
-                i = j + 1;
-                continue;
-            }
-        }
-        i += 1;
     }
     for h in KNOWN_HOSTS {
         if let Some(at) = first(d, h.as_bytes()) {
@@ -454,7 +455,7 @@ fn scan_lua(s: &mut Scan, loc: &str, d: &[u8]) {
     for at in find_all(d, b"_G[") {
         let rest = &d[at + 3..(at + 40).min(d.len())];
         let t: Vec<u8> = rest.iter().copied().skip_while(|c| c.is_ascii_whitespace()).collect();
-        if t.starts_with(b"\"\\") || t.starts_with(b"'\\") || t.starts_with(b"string.char") || t.starts_with(b"string.reverse") || t.starts_with(b"(") {
+        if (t.starts_with(b"\"\\") || t.starts_with(b"'\\") || t.starts_with(b"string.char") || t.starts_with(b"string.reverse") || t.starts_with(b"(")) && !flagged(s, "Global \"") {
             push(s, MEDIUM, "Global looked up through an encoded name (_G[...])", at);
         }
     }
@@ -499,17 +500,14 @@ fn scan_lua(s: &mut Scan, loc: &str, d: &[u8]) {
             push(s, MEDIUM, "Long string.char(...) sequence (obfuscated code)", at);
         }
     }
-}
-
-fn in_comment(d: &[u8], at: usize) -> bool {
-    let ls = memchr::memrchr(b'\n', &d[..at]).map(|p| p + 1).unwrap_or(0);
-    if memchr::memmem::find(&d[ls..at], b"--").is_some() {
-        return true;
-    }
-    let lo = at.saturating_sub(1 << 16);
-    match memchr::memmem::rfind(&d[lo..at], b"--[[") {
-        Some(o) => memchr::memmem::find(&d[lo + o + 4..at], b"]]").is_none(),
-        None => false,
+    if depth < 2 {
+        payloads.sort();
+        payloads.dedup_by(|a, b| a.1 == b.1);
+        for (label, p) in payloads.into_iter().take(16) {
+            if p.len() > 8 && p.as_slice() != d {
+                scan_lua_d(s, &format!("{loc} [{label}]"), &p, depth + 1);
+            }
+        }
     }
 }
 

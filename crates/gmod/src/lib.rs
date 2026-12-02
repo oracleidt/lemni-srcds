@@ -3,7 +3,7 @@ mod ffiapi;
 pub use ffiapi::{set_direct_engine, set_in_world, set_point_contents, userinfo_changed, DirectEngine, InWorldFn, PointContentsFn};
 mod fswatch;
 pub use libs::game::{CleanupRequest, EventValue, ExtState, PhysEnv, PhysPerformance, PhysSim};
-pub use libs::utilx::DECOMPRESS_PROTECT;
+pub use libs::utilx::{decompress, DECOMPRESS_PROTECT};
 pub mod kv;
 mod libs;
 pub mod native;
@@ -593,6 +593,7 @@ impl Runtime {
         }
         crate::iload(&lua, include_str!("libs/apiparity.lua"), "=lemni_apiparity").exec()?;
         crate::iload(&lua, "package.loaded.ffi = nil; ffi = nil; package.preload.ffi = nil; if __lemni_cvar_bind then __lemni_cvar_bind(__lemni_u32ptr) end __lemni_cvar_bind = nil; if __lemni_net_ffibind then __lemni_net_ffibind(__lemni_cfunc, __lemni_sendbuf) end __lemni_net_ffibind = nil; if __lemni_timer_ffibind then __lemni_timer_ffibind(__lemni_cfunc) end __lemni_timer_ffibind = nil; __lemni_u32ptr = nil; __lemni_f32ptr = nil; __lemni_i32ptr = nil; __lemni_f64ptr = nil; __lemni_f64buf = nil; __lemni_cfunc = nil; __lemni_cfbuf = nil; __lemni_entbuf = nil; __lemni_entbufs = nil; __lemni_egetbuf = nil; __lemni_egetsp = nil; __lemni_sendbuf = nil; __lemni_ffistring = nil; __lemni_u8buf = nil; __lemni_ffinew = nil", "=lemni_ffi").exec()?;
+        crate::iload(&lua, include_str!("libs/guard.lua"), "=lemni_guard").exec()?;
         Ok(())
     }
 

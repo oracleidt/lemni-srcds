@@ -150,6 +150,7 @@ Les options liées à une variable console ne changent que sa valeur par défaut
 | `anti_decompress_crash` | `true` | Protège `util.Decompress` contre les bombes de décompression (`anti_decompress_crash`). |
 | `anti_esp` | `false` | N'envoie les autres joueurs à un client que s'ils sont visibles depuis ses yeux (`anti_esp`). |
 | `anti_bhop` | `false` | Le bunny hop ne fait pas gagner de vitesse (`anti_bhop`). |
+| `backdoor_guard` | `1` | Garde anti backdoor en temps réel : `0` désactivée, `1` journal, `2` journal et blocage (`backdoor_guard`), voir [Garde anti backdoor en temps réel](#garde-anti-backdoor-en-temps-réel). |
 
 `lemni.ini` est la configuration principale de Lemni SRCDS : chaque option ci dessus y est lue au démarrage et passe avant `cfg/server.cfg`. Chaque option a aussi une variable console, donc on peut la changer en direct dans la console ou en rcon ; un changement en direct reste jusqu'au prochain redémarrage, puis la valeur de `lemni.ini` revient. Les nouvelles options sont ajoutées automatiquement à votre `lemni.ini` avec leur valeur par défaut lors des mises à jour, vos valeurs ne sont jamais modifiées.
 
@@ -194,6 +195,7 @@ lua_obfuscate = 3
 anti_decompress_crash = true
 anti_esp = false
 anti_bhop = false
+backdoor_guard = 1
 ```
 
 ## Connexion rapide
@@ -312,6 +314,7 @@ Toutes les commandes et options Lemni ci dessous marchent dans la console du ser
 | `anti_decompress_crash` | `1` | Protège `util.Decompress` contre les bombes de décompression (le "decompress crash" où un client envoie un petit net message compressé qui se décompresse en plusieurs gigaoctets et fait crasher le serveur). La sortie est limitée à 64 Mo sauf si l'addon demande plus, la mémoire du décodeur est limitée et rien n'est alloué d'après la taille annoncée par les données. `0` = comportement stock. |
 | `anti_esp` | `0` | `1` n'envoie un autre joueur à un client que si ce joueur est vraiment visible depuis ses yeux. La visibilité est testée en Rust contre les brushes de la map, le terrain, les portes fermées et les props opaques posés par n'importe qui (vitres, grillages et props transparents ne cachent personne). Si une partie du joueur dépasse, même une main, un pied ou l'arme qu'il tient, il est visible, à n'importe quelle distance. Les mouvements sont anticipés pour que les joueurs n'apparaissent pas en retard au coin d'un mur. Les wallhacks et ESP n'ont rien à afficher pour les joueurs derrière les murs. |
 | `anti_bhop` | `0` | `1` empêche le bunny hop de faire gagner de la vitesse : quand un joueur saute depuis le sol, sa vitesse horizontale est limitée à sa vitesse maximale actuelle. La même règle tourne côté client, donc le mouvement reste fluide. La vitesse donnée par les addons (glissades, dash) n'est pas touchée. |
+| `backdoor_guard` | `1` | Surveille les chaînes qui arrivent par net message et par réponse HTTP. Quand l'une d'elles atteint `RunString`, `CompileString`, `RunStringEx`, `RunConsoleCommand` ou `game.ConsoleCommand`, `1` affiche un avertissement avec la source (nom du net message et joueur qui l'a envoyé, ou l'URL) et le fichier et la ligne de l'appel, et l'ajoute à `garrysmod/data/lemni_backdoor_guard.txt`. `2` fait la même chose et bloque l'appel. `0` = désactivée. |
 
 ### Réglages de jeu
 
@@ -343,8 +346,24 @@ Il cherche :
 - du Lua caché dans des fichiers de contenu (un `.vtf`, `.mdl`, `.txt` etc. qui contient du Lua qui exécute des chaînes) et des fichiers `.lua` cachés dans les dossiers de contenu
 - des commandes console venant du réseau, des changements de `sv_allowcslua`, des webhooks Discord et des sites de paste
 - les modules binaires de `lua/bin`, listés pour que vous vérifiiez que chacun est de confiance
+- les noms et le code construits à l'exécution pour échapper aux scanners : `"Run" .. "String"`, `string.char`, `string.reverse`, `("..."):reverse()`, `string.format`, `table.concat`, chaînes échappées, tables de nombres et contenus `util.Base64Decode` / `util.Decompress` sont évalués, et le code décodé est analysé à nouveau comme du Lua
+- les globales atteintes via `_G[...]`, `getfenv()[...]` ou `rawget(_G, ...)` avec un nom construit
+- le flux de données dans chaque fichier : les valeurs de `net.Read*`, des callbacks `http.Fetch` / `http.Post` / `HTTP` (y compris les fonctions callback nommées), de `sql.Query` et de `file.Read` sont suivies à travers les variables, les alias (`local R = RunString`), les valeurs de retour des fonctions, `pcall` et `xpcall` jusqu'à `RunString`, `CompileString`, `RunStringEx` ou une commande console
+- `garrysmod/sv.db` et `garrysmod/cl.db`, où certaines backdoors stockent leur code
 
 La console affiche un résumé et le rapport complet est enregistré dans `garrysmod/data/lemni_backdoor_report.txt`. Les résultats sont classés en high (très probablement malveillant), medium (suspect, à relire) et low (information). Un résultat est une correspondance de motif, pas une preuve : ouvrez le fichier et lisez le code avant de supprimer quoi que ce soit. Les correspondances dans les commentaires Lua sont ignorées.
+
+Le Lua est lu avec un vrai tokenizer Lua et GLua, donc les commentaires (`--`, `--[[ ]]`, `//`, `/* */`) et les chaînes sont distingués exactement : du code placé après une chaîne `"--"` ou dans de faux marqueurs de commentaire est quand même analysé.
+
+### Garde anti backdoor en temps réel
+
+Un scanner ne voit que le code présent sur le disque. Beaucoup de backdoors téléchargent leur vrai code au démarrage du serveur (une première étape récupère une deuxième étape depuis un panel). `backdoor_guard` (`backdoor_guard = 1` dans `lemni.ini`, activé par défaut) surveille cela en temps réel : chaque chaîne qui vient d'un net message (`net.ReadString`, `net.ReadData`, aussi après `util.Decompress` ou `util.Base64Decode`) ou d'une réponse HTTP (`http.Fetch`, `http.Post`, `HTTP`) est mémorisée. Quand une telle chaîne, ou du code qui la contient, atteint `RunString`, `CompileString`, `RunStringEx`, `RunConsoleCommand` ou `game.ConsoleCommand`, le serveur affiche :
+
+```
+[backdoor_guard] detected RunString with code from HTTP https://example.com/stage2.php at addons/someaddon/lua/autorun/server/init.lua:12: <premiers caractères du code>
+```
+
+Pour les net messages il affiche le nom du message et le joueur qui l'a envoyé. Chaque avertissement est aussi ajouté à `garrysmod/data/lemni_backdoor_guard.txt`. Avec `backdoor_guard 2` l'appel est en plus bloqué (`RunString` et `CompileString` font comme si le code ne compilait pas, les commandes console ne sont pas exécutées). Certains addons payants chargent leur code par HTTP volontairement (loaders DRM) : vérifiez le journal avant de passer à `2`. La garde ne coûte rien de mesurable et peut être changée en direct.
 
 ## Plusieurs serveurs sur une même machine
 

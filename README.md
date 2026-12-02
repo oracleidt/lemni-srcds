@@ -150,6 +150,7 @@ Options that map to a console variable only change its default value, so `server
 | `anti_decompress_crash` | `true` | Protect `util.Decompress` against decompression bombs (`anti_decompress_crash`). |
 | `anti_esp` | `false` | Only send other players to a client when they are visible from its eyes (`anti_esp`). |
 | `anti_bhop` | `false` | Bunny hopping does not build speed (`anti_bhop`). |
+| `backdoor_guard` | `1` | Runtime backdoor guard: `0` off, `1` log, `2` log and block (`backdoor_guard`), see [Runtime backdoor guard](#runtime-backdoor-guard). |
 
 `lemni.ini` is the main configuration of Lemni SRCDS: every option above is read from it at startup and it wins over `cfg/server.cfg`. Each option also has a console variable, so you can change it live in the console or over rcon; a live change stays until the next restart, then the value from `lemni.ini` is used again. New options are added to your `lemni.ini` automatically with their default value when you update, your values are never changed.
 
@@ -194,6 +195,7 @@ lua_obfuscate = 3
 anti_decompress_crash = true
 anti_esp = false
 anti_bhop = false
+backdoor_guard = 1
 ```
 
 ## Fast join
@@ -312,6 +314,7 @@ Every Lemni command and setting below works in the server console, over rcon and
 | `anti_decompress_crash` | `1` | Protects `util.Decompress` against decompression bombs (the "decompress crash" where a client sends a tiny compressed net message that expands to gigabytes and crashes the server). Output is limited to 64 MB unless the addon asks for more, the decoder memory is limited and nothing is allocated from the size the data claims. `0` = stock behaviour. |
 | `anti_esp` | `0` | `1` sends another player to a client only when that player is actually visible from the client's eyes. Visibility is tested in Rust against world brushes, terrain, closed doors and opaque props anyone placed (glass, fences and translucent props do not hide anyone). If any part of the player shows, even a hand, a foot or the weapon they hold, they are visible, at any distance. Movement is predicted so players do not pop in late when they come around a corner. Wallhacks and ESP cheats get nothing to draw for players behind walls. |
 | `anti_bhop` | `0` | `1` stops bunny hopping from building speed: when a player jumps from the ground, their horizontal speed is capped to their current maximum speed. The same rule runs on the client, so movement stays smooth. Speed given by addons (slides, dashes) is not affected. |
+| `backdoor_guard` | `1` | Watches strings that arrive from net messages and HTTP bodies. When one of them reaches `RunString`, `CompileString`, `RunStringEx`, `RunConsoleCommand` or `game.ConsoleCommand`, `1` prints a warning with the source (net message name and the player who sent it, or the URL) and the file and line of the call, and appends it to `garrysmod/data/lemni_backdoor_guard.txt`. `2` does the same and blocks the call. `0` = off. |
 
 ### Gameplay settings
 
@@ -343,8 +346,24 @@ It looks for:
 - Lua hidden in content files (a `.vtf`, `.mdl`, `.txt` and so on that contains Lua that runs strings) and `.lua` files hidden in content folders
 - console commands taken from the network, `sv_allowcslua` changes, Discord webhooks and paste sites
 - binary modules in `lua/bin`, listed so you can check that you trust each one
+- names and code built at runtime to hide from scanners: `"Run" .. "String"`, `string.char`, `string.reverse`, `("..."):reverse()`, `string.format`, `table.concat`, escaped strings, number tables and `util.Base64Decode` / `util.Decompress` payloads are evaluated, and decoded payloads are scanned again as Lua
+- globals reached through `_G[...]`, `getfenv()[...]` or `rawget(_G, ...)` with a built name
+- data flow inside each file: values from `net.Read*`, `http.Fetch` / `http.Post` / `HTTP` callbacks (also named callback functions), `sql.Query` and `file.Read` followed through variables, aliases (`local R = RunString`), function return values, `pcall` and `xpcall` until they reach `RunString`, `CompileString`, `RunStringEx` or a console command
+- `garrysmod/sv.db` and `garrysmod/cl.db`, where some backdoors store their code
 
 The console shows a summary and the full report is saved to `garrysmod/data/lemni_backdoor_report.txt`. Findings are sorted as high (very likely malicious), medium (suspicious, review the code) and low (information). A finding is a pattern match, not proof: open the file and read the code before you delete anything. Matches inside Lua comments are ignored.
+
+Lua is read with a real Lua and GLua tokenizer, so comments (`--`, `--[[ ]]`, `//`, `/* */`) and strings are told apart exactly: code placed after a `"--"` string or inside fake comment markers is still scanned.
+
+### Runtime backdoor guard
+
+A scanner only sees code that is on disk. Many backdoors download their real code when the server starts (a first stage fetches a second stage from a panel). `backdoor_guard` (`backdoor_guard = 1` in `lemni.ini`, on by default) watches this at runtime: every string that comes from a net message (`net.ReadString`, `net.ReadData`, also after `util.Decompress` or `util.Base64Decode`) or from an HTTP body (`http.Fetch`, `http.Post`, `HTTP`) is remembered. When such a string, or code containing it, reaches `RunString`, `CompileString`, `RunStringEx`, `RunConsoleCommand` or `game.ConsoleCommand`, the server prints:
+
+```
+[backdoor_guard] detected RunString with code from HTTP https://example.com/stage2.php at addons/someaddon/lua/autorun/server/init.lua:12: <first characters of the code>
+```
+
+For net messages it shows the message name and the player who sent it. Each warning is also appended to `garrysmod/data/lemni_backdoor_guard.txt`. With `backdoor_guard 2` the call is blocked as well (`RunString` and `CompileString` act as if the code failed to compile, console commands are not run). Some paid addons load their code over HTTP on purpose (DRM loaders): check the log for those before you switch to `2`. The guard costs nothing measurable and can be changed live.
 
 ## Running several servers on one machine
 

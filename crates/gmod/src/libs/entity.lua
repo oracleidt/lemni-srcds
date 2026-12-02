@@ -3611,12 +3611,80 @@ local function sp_emit(d, flags)
 	local i = IDX[e] or 0
 	E.sound({ name = d.name, entity = i, level = d.level, pitch = d.pitch, volume = d.volume, channel = 0, flags = flags or 0, dsp = d.dsp, targets = targets_of(d.filter) })
 end
-function SPMeta:Play() local d = SP[self] if not d then return end d.playing = true sp_emit(d, 0) end
-function SPMeta:PlayEx(vol, pitch) local d = SP[self] if not d then return end d.volume = tonumber(vol) or d.volume d.pitch = tonumber(pitch) or d.pitch self:Play() end
-function SPMeta:Stop() local d = SP[self] if not d or not d.playing then return end d.playing = false sp_emit(d, 4) end
-function SPMeta:FadeOut(t) self:Stop() end
-function SPMeta:ChangeVolume(v, dt) local d = SP[self] if not d then return end d.volume = math.Clamp(tonumber(v) or 1, 0, 1) if d.playing then sp_emit(d, 1) end end
-function SPMeta:ChangePitch(p, dt) local d = SP[self] if not d then return end d.pitch = math.Clamp(tonumber(p) or 100, 0, 255) if d.playing then sp_emit(d, 2) end end
+do
+local SP_RAMP = {}
+local function sp_clear(d) d.vr, d.pr, d.shut = nil, nil, nil end
+function SPMeta:Play() local d = SP[self] if not d then return end sp_clear(d) d.playing = true d.sv, d.sp = d.volume, math.floor(d.pitch + 0.5) sp_emit(d, 0) end
+function SPMeta:PlayEx(vol, pitch) local d = SP[self] if not d then return end d.volume = math.Clamp(tonumber(vol) or d.volume, 0, 1) d.pitch = math.Clamp(tonumber(pitch) or d.pitch, 0, 255) self:Play() end
+function SPMeta:Stop() local d = SP[self] if not d then return end sp_clear(d) SP_RAMP[self] = nil if not d.playing then return end d.playing = false sp_emit(d, 4) end
+local function sp_ramp(self, d, key, target, dt)
+	dt = tonumber(dt) or 0
+	if dt <= 0 or not d.playing then
+		d[key] = target
+		if key == "volume" then d.vt, d.vr = nil, nil else d.pt, d.pr = nil, nil end
+		return true
+	end
+	local rate = math.abs(target - d[key]) / dt
+	if key == "volume" then d.vt, d.vr = target, rate else d.pt, d.pr = target, rate end
+	SP_RAMP[self] = true
+	return false
+end
+local function sp_flush(d)
+	if not d.playing then return end
+	local f = 0
+	local pi = math.floor(d.pitch + 0.5)
+	if math.abs(d.volume - (d.sv or -1)) >= 0.004 or (d.volume == 0 and d.sv ~= 0) then f = f + 1 d.sv = d.volume end
+	if pi ~= d.sp then f = f + 2 d.sp = pi end
+	if f ~= 0 then sp_emit(d, f) end
+end
+function SPMeta:FadeOut(t)
+	local d = SP[self]
+	if not d or not d.playing then return end
+	t = tonumber(t) or 0
+	if t <= 0 then return self:Stop() end
+	sp_ramp(self, d, "volume", 0, t)
+	d.shut = CurTime() + t
+	SP_RAMP[self] = true
+end
+function SPMeta:ChangeVolume(v, dt) local d = SP[self] if not d then return end if sp_ramp(self, d, "volume", math.Clamp(tonumber(v) or 1, 0, 1), dt) then sp_flush(d) end end
+function SPMeta:ChangePitch(p, dt) local d = SP[self] if not d then return end if sp_ramp(self, d, "pitch", math.Clamp(tonumber(p) or 100, 0, 255), dt) then sp_flush(d) end end
+local sp_last
+local function sp_think(now)
+	local dt = sp_last and (now - sp_last) or 0
+	sp_last = now
+	if next(SP_RAMP) == nil then return end
+	if dt < 0 then dt = 0 end
+	for p in pairs(SP_RAMP) do
+		local d = SP[p]
+		if not d or not d.playing then
+			SP_RAMP[p] = nil
+		else
+			if d.vr then
+				d.volume = math.Approach(d.volume, d.vt, d.vr * dt)
+				if d.volume == d.vt then d.vt, d.vr = nil, nil end
+			end
+			if d.pr then
+				d.pitch = math.Approach(d.pitch, d.pt, d.pr * dt)
+				if d.pitch == d.pt then d.pt, d.pr = nil, nil end
+			end
+			if d.shut and now >= d.shut then
+				SP_RAMP[p] = nil
+				d.shut, d.vr, d.pr = nil, nil, nil
+				d.playing = false
+				sp_emit(d, 4)
+			else
+				sp_flush(d)
+				if not d.vr and not d.pr and not d.shut then SP_RAMP[p] = nil end
+			end
+		end
+	end
+end
+local sp_base_think = __lemni_ent_think
+function __lemni_ent_think(now, ...)
+	sp_think(now)
+	return sp_base_think(now, ...)
+end
+end
 function SPMeta:IsPlaying() local d = SP[self] return d ~= nil and d.playing end
 function SPMeta:GetVolume() local d = SP[self] return d and d.volume or 0 end
 function SPMeta:GetPitch() local d = SP[self] return d and d.pitch or 0 end

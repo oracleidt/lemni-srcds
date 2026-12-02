@@ -75,6 +75,7 @@ impl Server {
             "anti_decompress_crash",
             "anti_esp",
             "anti_bhop",
+            "backdoor_guard",
         ];
         let saved: Vec<(&str, String)> = INI_CVARS.iter().map(|k| (*k, self.cvars.string(k))).collect();
         f(self);
