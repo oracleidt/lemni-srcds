@@ -59,7 +59,8 @@ impl DirIndex {
         }
         let first = n.split('/').next().unwrap_or("");
         if first == "addons" || first == "download" || first == "cache" {
-            return None;
+            let path = self.root.join(&n);
+            return std::fs::metadata(&path).ok().map(|md| (path, md));
         }
         let (path, cacheable) = match self.files.get(&n) {
             Some(f) => (f.0.clone(), false),
@@ -151,10 +152,19 @@ impl DirIndex {
     }
 
     pub fn list(&self, dir: &str, files: &mut BTreeSet<String>, dirs: &mut BTreeSet<String>) {
-        if frozen_path(dir) {
+        let first = dir.split('/').next().unwrap_or("");
+        let unindexed = first == "addons" || first == "download" || first == "cache";
+        if frozen_path(dir) && !unindexed {
             if let Some((f, d)) = self.children().get(dir) {
                 files.extend(f.iter().cloned());
                 dirs.extend(d.iter().cloned());
+            }
+            if dir.is_empty() {
+                for x in ["addons", "download", "cache"] {
+                    if self.root.join(x).is_dir() {
+                        dirs.insert(x.to_string());
+                    }
+                }
             }
             return;
         }

@@ -57,8 +57,7 @@ pub struct Server {
     pub lua_synced: (usize, usize),
     pub lua_packs: Vec<(String, Vec<u8>)>,
     pub nopack_ids: std::collections::HashSet<String>,
-    pub scramble_salt: u64,
-    pub scramble_names: HashMap<String, String>,
+    pub clrefresh: crate::clrefresh::ClientRefresh,
     pub game_desc: Option<String>,
     pub gc_pause_applied: i32,
     pub perf: (f64, f64, u64),
@@ -99,7 +98,10 @@ pub fn register_core_cvars(r: &Registry, cfg: &LaunchConfig) {
     let rep = flags::REPLICATED;
     r.register("hostname", "Garry's Mod", 0, "Hostname for server.");
     r.register("sv_password", "", n | flags::PROTECTED | flags::DONTRECORD, "Server password for entry into multiplayer games");
-    r.register("sv_lan", if cfg.lan { "1" } else { "0" }, 0, "Server is a lan server. ( no authentication, no non-class C addresses ) Use 'hide_server' cvar to hide the server from the server browser.");
+    r.register("sv_lan", "0", 0, "Server is a lan server. ( no authentication, no non-class C addresses ) Use 'hide_server' cvar to hide the server from the server browser.");
+    if cfg.lan {
+        r.set("sv_lan", "1");
+    }
     r.register("sv_region", "-1", 0, "The region of the world to report this server in.");
     r.register("sv_gravity", "600", n | rep, "World gravity.");
     r.register("sv_cheats", "0", n | rep, "Allow cheats on server");
@@ -176,7 +178,7 @@ pub fn register_core_cvars(r: &Registry, cfg: &LaunchConfig) {
     r.register("sv_max_usercmd_move_magnitude", "10000", 0, "Maximum move magnitude that can be requested by client.");
     r.register("sbox_noclip", "1", n | rep, "");
     r.register("sv_voiceenable", "1", n, "");
-    r.register("lua_autorefresh", "1", 0, "Reload Lua files when they change on disk.");
+    r.register_command("lua_refresh_file", 0, "Manually refresh a serverside Lua script, as if it was auto refreshed by editing it.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
     r.register("lemni_perf", "0", 0, "Print a per-subsystem frame time breakdown every 10 seconds.");
     r.register("sv_rcon_maxfailures", "10", 0, "Max number of times a user can fail rcon authentication before being banned");
     r.register("sv_rcon_minfailures", "5", 0, "Number of times a user can fail rcon authentication in sv_rcon_minfailuretime before being banned");
@@ -250,8 +252,7 @@ impl Server {
             lua_synced: (0, 0),
             lua_packs: Vec::new(),
             nopack_ids: Default::default(),
-            scramble_salt: rand::random::<u64>(),
-            scramble_names: HashMap::new(),
+            clrefresh: crate::clrefresh::ClientRefresh::start(),
             game_desc: None,
             gc_pause_applied: 0,
             perf: (0.0, 0.0, 0),
@@ -773,12 +774,7 @@ impl Server {
         let mut made_plain = false;
         if self.lua_synced == (0, 0) && self.cvars.bool("sv_lua_bundle") {
             let level = self.luasend.level(&self.cvars);
-            let inputs: Vec<crate::luabundle::BundleFile> = rows.iter().filter_map(|(p, h)| self.luasend.data_of(h).map(|d| { let custom = crate::luasend::is_custom(&self.vfs, p); let scramble = (custom && self.cvars.int("sv_lua_obfuscate") >= 3).then(|| crate::luabundle::scrambled_name(self.scramble_salt, p)); crate::luabundle::BundleFile { path: p.clone(), data: d, custom, scramble } })).collect();
-            for f in &inputs {
-                if let Some(n) = &f.scramble {
-                    self.scramble_names.insert(n.clone(), f.path.clone());
-                }
-            }
+            let inputs: Vec<crate::luabundle::BundleFile> = rows.iter().filter_map(|(p, h)| self.luasend.data_of(h).map(|d| { let custom = crate::luasend::is_custom(&self.vfs, p); crate::luabundle::BundleFile { path: p.clone(), data: d, custom } })).collect();
             let t0 = Instant::now();
             let pack_dir = (self.cvars.bool("sv_allowdownload") && self.cvars.string("sv_downloadurl").trim().is_empty()).then(|| self.pack_dir());
             let key = crate::luabundle::input_key(&inputs, level, pack_dir.as_deref());
@@ -1831,27 +1827,7 @@ impl Server {
                         let end = (b.bits / 8).min(b.data.len()).min(4097);
                         let body = b.data.get(1..end).unwrap_or(&[]);
                         let body = &body[..body.iter().position(|&c| c == 0).unwrap_or(body.len())];
-                        let mut err = String::from_utf8_lossy(body).trim().to_string();
-                        if !self.scramble_names.is_empty() && err.contains("lemni/") {
-                            let mut out = String::with_capacity(err.len());
-                            let mut rest = err.as_str();
-                            while let Some(i) = rest.find("lemni/") {
-                                out.push_str(&rest[..i]);
-                                let cand = rest.get(i..i + 22).unwrap_or("");
-                                match self.scramble_names.get(cand) {
-                                    Some(p) => {
-                                        out.push_str(p);
-                                        rest = &rest[i + 22..];
-                                    }
-                                    None => {
-                                        out.push_str("lemni/");
-                                        rest = &rest[i + 6..];
-                                    }
-                                }
-                            }
-                            out.push_str(rest);
-                            err = out;
-                        }
+                        let err = String::from_utf8_lossy(body).trim().to_string();
                         let name = self.clients[slot].as_ref().map(|c| c.name.clone()).unwrap_or_default();
                         info!("[client lua error] {name}: {}", err.trim_end());
                     }
@@ -2277,6 +2253,10 @@ impl Server {
                         rt.run_chunk("lua_run", &code);
                     }
                 }
+                "lua_refresh_file" => match toks.get(1) {
+                    Some(p) => self.refresh_file_command(p),
+                    None => crate::conln!("Usage: lua_refresh_file: <path/to/file.lua>"),
+                },
                 "lua_openscript" => {
                     if let (Some(name), Some(rt)) = (toks.get(1), &self.lua) {
                         crate::conln!("Running script {name}...");
@@ -2538,7 +2518,12 @@ impl Server {
                     g.vfs = Some(self.vfs.clone());
                     g.phys = Some(crate::phys::PhysState::new(&b, self.cvars.float("sv_gravity"), Some(&self.vfs)));
                     let props = crate::staticprops::load(&b, &self.vfs);
+                    let water = crate::staticprops::water_volumes(&b);
+                    if !water.is_empty() {
+                        tracing::info!("physics: {} water volumes", water.len());
+                    }
                     if let Some(p) = g.phys.as_mut() {
+                        p.world.set_water(&water);
                         for sp in &props {
                             p.world.add_static(&sp.model.shape, sp.origin, sp.angles, 0);
                         }
@@ -2695,6 +2680,12 @@ impl Server {
         let game = self.game.clone();
         let mut g = game.lock();
         g.world.tick = self.net_tick as u32;
+        let held: Vec<usize> = g.players.iter().flatten().filter_map(|p| p.active).filter(|&w| w > 0).collect();
+        for w in held {
+            if g.world.ents.get(w).is_some_and(|e| e.is_some()) {
+                g.touch_weapon_animtime(w);
+            }
+        }
         g.sync_baselines();
         let wall = Instant::now();
         let mut sinces: Vec<u32> = self
@@ -3095,6 +3086,7 @@ impl Server {
                 rt.think_at(now, self.frame_time as f64, self.net_tick as u64);
                 rt.hook_call("Think", ());
                 rt.run_timers(now);
+                let _ = rt.call_global("__lemni_remove_pending", ());
                 rt.hook_call("Tick", ());
                 lap(0, &mut pd);
                 let _ = rt.call_global("__lemni_ent_think", now);
@@ -3157,13 +3149,13 @@ impl Server {
             if self.tick % every == 1 {
                 self.update_game_description();
             }
-            if self.tick % 66 == 33 && self.cvars.float("lua_autorefresh") >= 0.5 {
+            if self.tick % 66 == 33 && self.cfg.lua_refresh {
                 if let Some(rt) = &self.lua {
-                    let changed = rt.autorefresh();
-                    if !changed.is_empty() {
-                        self.refresh_client_lua_hashes(&changed);
-                    }
+                    rt.autorefresh();
                 }
+            }
+            if self.tick % 33 == 16 {
+                self.client_lua_refresh();
             }
             let t1 = Instant::now();
             self.process_lua_console();
@@ -3310,7 +3302,7 @@ fn md5_pseudo_random(seed: u32) -> u32 {
     u32::from_le_bytes([d[6], d[7], d[8], d[9]])
 }
 
-const BUILTIN_COMMANDS: &[&str] = &["map", "changelevel", "host_workshop_map", "quit", "exit", "nav_generate", "nav_save", "nav_load", "nav_info", "nav_clear_walkable_marks", "ai_graph", "nav_mark_walkable", "status", "lua_run", "lua_openscript", "kick", "say", "stopsound", "help", "cvarlist", "ent_dump"];
+const BUILTIN_COMMANDS: &[&str] = &["map", "changelevel", "host_workshop_map", "quit", "exit", "nav_generate", "nav_save", "nav_load", "nav_info", "nav_clear_walkable_marks", "ai_graph", "nav_mark_walkable", "status", "lua_run", "lua_openscript", "lua_refresh_file", "kick", "say", "stopsound", "help", "cvarlist", "ent_dump"];
 
 struct CmdIo(*mut f64);
 

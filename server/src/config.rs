@@ -21,6 +21,7 @@ pub struct LaunchConfig {
     pub validate: bool,
     pub branch: Option<String>,
     pub download_workers: Option<usize>,
+    pub lua_refresh: bool,
 }
 
 impl LaunchConfig {
@@ -54,6 +55,7 @@ impl Default for LaunchConfig {
             validate: false,
             branch: None,
             download_workers: None,
+            lua_refresh: true,
         }
     }
 }
@@ -101,6 +103,7 @@ pub fn parse(args: &[String]) -> LaunchConfig {
                 "insecure" => c.insecure = true,
                 "p2p" => c.p2p = true,
                 "noworkshop" => c.no_workshop = true,
+                "disableluarefresh" => c.lua_refresh = false,
                 "datadir" => c.data_dir = Some(PathBuf::from(take())),
                 _ => {}
             }

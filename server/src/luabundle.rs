@@ -46,7 +46,14 @@ B.stack = B.stack or {}
 B.req = B.req or {}
 B.gm = B.gm or {}
 B.gmreg = B.gmreg or {}
-local compile, err, lower, gsub, match, sub, find = CompileString, error, string.lower, string.gsub, string.match, string.sub, string.find
+local ccomp, err, lower, gsub, match, sub, find = CompileString, error, string.lower, string.gsub, string.match, string.sub, string.find
+local function nop() end
+local function compile(src, name, h)
+	if type(src) ~= "string" or not find(src, "%S") then return nop end
+	local f = ccomp(src, name, h)
+	if type(f) == "string" and find(f, "Invalid script", 1, true) then return nop end
+	return f
+end
 local xpcall, pcall, unpack, sort, type, pairs, ipairs, tostring = xpcall, pcall, unpack, table.sort, type, pairs, ipairs, tostring
 local oinc, oreq, ocomp = B.oinc or include, B.oreq or require, B.ocomp or CompileFile
 B.oinc, B.oreq, B.ocomp = oinc, oreq, ocomp
@@ -363,7 +370,11 @@ end
 local function loadone(kind, global, lib, folder, key, cls)
 	local t = { Folder = folder }
 	if kind ~= "effects" then t.ClassName = cls end
-	if kind == "weapons" then t.Primary = {} t.Secondary = {} end
+	if kind == "weapons" then
+		t.Primary = {}
+		t.Secondary = {}
+		if cls ~= "weapon_base" then t.Base = "weapon_base" end
+	end
 	_G[global] = t
 	exec(key)
 	local v = _G[global]
@@ -448,6 +459,54 @@ function B.pass(i, onloaded)
 		if not ok then report(e) end
 	end
 end
+function B.refresh(p, s)
+	B.load()
+	local l = lower(norm(p))
+	local k = idx[l]
+	if not k then
+		k = l
+		B.src[k] = s
+		index()
+	else
+		B.src[k] = s
+	end
+	local done = false
+	for _, K in ipairs(KINDS) do
+		local kind, global, lib, entries = K[1], K[2], K[3], K[4]
+		local base, rest = match(l, "^(lua/" .. kind .. "/)(.+)$")
+		if not base then base, rest = match(l, "^(gamemodes/[^/]+/entities/" .. kind .. "/)(.+)$") end
+		if base then
+			local cls = match(rest, "^([^/]+)%.lua$")
+			local key = k
+			if not cls then
+				cls = match(rest, "^([^/]+)/")
+				key = nil
+				if cls then
+					for _, en in ipairs(entries) do
+						local ek = idx[base .. cls .. "/" .. en]
+						if ek then key = ek break end
+					end
+				end
+			end
+			if cls and key then
+				loadone(kind, global, lib, kind .. "/" .. cls, key, cls)
+				done = true
+			end
+			break
+		end
+	end
+	if not done then
+		if match(l, "^gamemodes/[^/]+/gamemode/") and GAMEMODE then
+			local prev = GM
+			GM = GAMEMODE
+			exec(k)
+			GM = prev
+		else
+			exec(k)
+		end
+	end
+	if hook and hook.Run then hook.Run("OnReloaded") end
+end
 function B.scripted()
 	if B.sdone then return end
 	B.sdone = true
@@ -503,6 +562,14 @@ end
 function B.afterbase()
 	if B.based then return end
 	B.based = true
+	if net and net.Receive and util and util.Decompress then
+		net.Receive("lemni_luarefresh", function()
+			local p = net.ReadString()
+			local n = net.ReadUInt(32)
+			local s = util.Decompress(net.ReadData(n))
+			if s then B.refresh(p, s) end
+		end)
+	end
 	runall("lua/autorun")
 	runall("lua/autorun/client")
 	runall("lua/postprocess")
@@ -576,15 +643,6 @@ pub struct BundleFile {
     pub path: String,
     pub data: Vec<u8>,
     pub custom: bool,
-    pub scramble: Option<String>,
-}
-
-pub fn scrambled_name(salt: u64, path: &str) -> String {
-    let mut h = sha2::Sha256::new();
-    h.update(salt.to_le_bytes());
-    h.update(path.to_ascii_lowercase().as_bytes());
-    let d = h.finalize();
-    format!("lemni/{}", d.iter().take(8).map(|b| format!("{b:02x}")).collect::<String>())
 }
 
 pub struct Bundle {
@@ -609,14 +667,10 @@ fn long_bracket(s: &str) -> usize {
     }
 }
 
-fn entry_text(path: &str, ver: &str, src: &str, scramble: Option<&str>) -> String {
+fn entry_text(path: &str, ver: &str, src: &str) -> String {
     let n = long_bracket(src);
     let eq = "=".repeat(n);
-    let mut t = format!("S[\"{}\"]=[{eq}[\n{}]{eq}]\nV[\"{}\"]=\"{}\"\n", lua_escape(path), src, lua_escape(path), ver);
-    if let Some(c) = scramble {
-        t.push_str(&format!("N[\"{}\"]=\"{}\" R[\"{}\"]=\"{}\"\n", lua_escape(path), lua_escape(c), lua_escape(c), lua_escape(&path.to_ascii_lowercase())));
-    }
-    t
+    format!("S[\"{}\"]=[{eq}[\n{}]{eq}]\nV[\"{}\"]=\"{}\"\n", lua_escape(path), src, lua_escape(path), ver)
 }
 
 fn lua_escape(s: &str) -> String {
@@ -643,7 +697,7 @@ pub fn build(files: &[BundleFile], level: u32, pack_dir: Option<&str>) -> Option
             let raw = f.data.strip_suffix(&[0u8]).unwrap_or(&f.data);
             let Ok(src) = std::str::from_utf8(raw) else { return Some(None) };
             let ver = hex8(&sha2::Sha256::digest(raw));
-            let text = entry_text(&f.path, &ver, src, f.scramble.as_deref());
+            let text = entry_text(&f.path, &ver, src);
             if !use_pack && fits(&format!("{header}{text}"), level)? > limit {
                 return Some(None);
             }

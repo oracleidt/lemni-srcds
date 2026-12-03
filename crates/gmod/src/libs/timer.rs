@@ -120,6 +120,16 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         "Create",
         lua.create_function(|lua, (id, delay, reps, func): (Value, f64, Option<f64>, Function)| {
             let c = ctx(lua);
+            if !matches!(id, Value::String(_) | Value::Integer(_) | Value::Number(_)) {
+                let got = match &id {
+                    Value::Nil => "nil",
+                    Value::Boolean(_) => "boolean",
+                    Value::Table(_) => "table",
+                    Value::Function(_) => "function",
+                    _ => "userdata",
+                };
+                return Err(mlua::Error::runtime(format!("bad argument #1 to '?' (string expected, got {got})")));
+            }
             let Some(id) = key_of(&id) else { return Ok(()) };
             let now = c.shared.lock().curtime;
             let order = c.next_timer_order();
@@ -310,7 +320,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             let c = ctx(lua);
             let Some(id) = key_of(&id) else { return Ok(None) };
             let now = c.shared.lock().curtime;
-            let r = c.timers.lock().get_id(&id).map(|t| t.paused_left.unwrap_or(t.next - now));
+            let r = c.timers.lock().get_id(&id).map(|t| match t.paused_left { Some(l) => -l, None => t.next - now });
             Ok(r)
         })?,
     )?;
@@ -376,6 +386,7 @@ pub fn run_due(rt: &Runtime, now: f64) {
 }
 
 pub fn run_due_lua(lua: &Lua, now: f64) {
+    let now = now + 1e-6;
     let c = ctx(lua);
     for simple in [true, false] {
         let mut floor: Option<u64> = None;
@@ -416,12 +427,7 @@ fn run_batch(lua: &Lua, c: &crate::Ctx, now: f64, due: Vec<(u64, Option<String>)
             t.done += 1;
             let finished = t.reps != 0 && t.done >= t.reps;
             if finished {
-                if let Some(old) = timers.remove_order(order) {
-                    if let Some(id) = &old.id {
-                        ids_clear_if(lua, id, order);
-                    }
-                    drop_fn(lua, old.func, order, &mut fns);
-                }
+                t.next = f64::INFINITY;
             } else {
                 t.next = if t.delay > 0.0 { t.next + t.delay } else { now };
                 if t.next < now - 1.0 {
@@ -431,7 +437,20 @@ fn run_batch(lua: &Lua, c: &crate::Ctx, now: f64, due: Vec<(u64, Option<String>)
             }
             f
         };
-        if let Err(e) = f.call::<MultiValue>(()) {
+        let res = f.call::<MultiValue>(());
+        {
+            let mut timers = c.timers.lock();
+            let gone = timers.get_order_mut(order).is_some_and(|t| t.reps != 0 && t.done >= t.reps && t.next == f64::INFINITY);
+            if gone {
+                if let Some(old) = timers.remove_order(order) {
+                    if let Some(id) = &old.id {
+                        ids_clear_if(lua, id, order);
+                    }
+                    drop_fn(lua, old.func, order, &mut fns);
+                }
+            }
+        }
+        if let Err(e) = res {
             let msg = crate::format_error(&e);
             let tag = crate::error_tag(&msg);
             let info = f.info();

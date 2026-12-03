@@ -44,17 +44,21 @@ local fire = __lemni_fire_event
 local function cur_fov(p)
 	local i = pix(p)
 	if not i then return 90 end
-	local fov = E.get(i, "prop:m_iFOV") or 0
-	local def = E.get(i, "prop:m_iDefaultFOV") or 0
+	local fov = math.floor((E.get(i, "prop:m_iFOV") or 0) + 0.5)
+	local def = math.floor((E.get(i, "prop:m_iDefaultFOV") or 0) + 0.5)
 	if def <= 0 then def = p:GetInfoNum("fov_desired", 75) end
 	if fov <= 0 then fov = def end
-	local start = E.get(i, "prop:m_iFOVStart") or fov
+	local start = math.floor((E.get(i, "prop:m_iFOVStart") or fov) + 0.5)
 	local t0 = E.get(i, "prop:m_flFOVTime") or 0
 	local rate = E.get(i, "prop:m_flFOVRate") or 0
 	if start <= 0 then start = def end
 	if rate > 0 then
 		local f = (CurTime() - t0) / rate
-		if f < 1 then return start + (fov - start) * f end
+		if f < 1 then
+			if f < 0 then f = 0 end
+			local sp = f * f * (3 - 2 * f)
+			return start + (fov - start) * sp
+		end
 	end
 	return fov
 end
@@ -267,7 +271,7 @@ function PlayerMeta:MotionSensorPos() return V(0, 0, 0) end
 function PlayerMeta:OwnerSteamID64() return self:SteamID64() or "0" end
 function PlayerMeta:IsTyping() local i = IDX[self] if not i or i < 0 then return false end return (__lemni_hprop(i, "m_bIsTyping") or 0) ~= 0 end
 function PlayerMeta:IsListenServerHost() local c = GetConVar("lemni_superadmin_host") return c and c:GetBool() and self:IsSuperAdmin() or false end
-function PlayerMeta:IsFullyAuthenticated() return self:SteamID() ~= "STEAM_ID_LAN" end
+function PlayerMeta:IsFullyAuthenticated() if self:IsBot() then return false end return self:SteamID() ~= "STEAM_ID_LAN" end
 function PlayerMeta:IsMuted() return false end
 function PlayerMeta:IsSpeaking()
 	local i = pix(self)
@@ -779,14 +783,14 @@ function __lemni_impulse(idx, imp)
 end
 
 local raw_take = EntityMeta.TakeDamageInfo
-function EntityMeta:TakeDamageInfo(dmg)
-	if not valid(self) then return end
+local function take_events(self, dmg)
+	if not valid(self) then return false end
 	local isply = self:IsPlayer()
 	local hp0 = self:Health()
 	local alive0 = isply and self:Alive() or hp0 > 0
 	local cls0, model0, pos0, ang0, vel0, skin0, eff0
 	if not isply then cls0, model0, pos0, ang0, vel0, skin0, eff0 = I.CLASSES[self] or "", self:GetModel(), self:GetPos(), self:GetAngles(), self:GetVelocity(), self:GetSkin(), self:GetEffects() end
-	raw_take(self, dmg)
+	local took = raw_take(self, dmg)
 	local attacker = dmg:GetAttacker()
 	local inflictor = dmg:GetInflictor()
 	if isply then
@@ -798,17 +802,25 @@ function EntityMeta:TakeDamageInfo(dmg)
 			fire("entity_killed", { entindex_killed = self:EntIndex(), entindex_attacker = IsValid(attacker) and attacker:EntIndex() or 0, entindex_inflictor = IsValid(inflictor) and inflictor:EntIndex() or 0, damagebits = dmg:GetDamageType() })
 		end
 	elseif alive0 then
-		local dead = not valid(self) or self:Health() <= 0
+		local gone = not valid(self) or self:IsMarkedForDeletion()
+		local dead = gone or self:Health() <= 0
 		if dead and (hp0 > 0) then
 			local idx = IDX[self] or 0
 			fire("entity_killed", { entindex_killed = idx, entindex_attacker = IsValid(attacker) and attacker:EntIndex() or 0, entindex_inflictor = IsValid(inflictor) and inflictor:EntIndex() or 0, damagebits = dmg:GetDamageType() })
 			local c = I.CLASSES[self] or ""
 			if c:sub(1, 5) == "prop_" or c:sub(1, 11) == "func_breaka" then
-				if I.prop_broken and not valid(self) then I.prop_broken(cls0, model0, pos0, ang0, attacker, inflictor, vel0, skin0, eff0) end
+				if I.prop_broken and gone then I.prop_broken(cls0, model0, pos0, ang0, attacker, inflictor, vel0, skin0, eff0) end
 				fire("break_prop", { entindex = idx, userid = (IsValid(attacker) and attacker:IsPlayer()) and attacker:UserID() or 0 })
 			end
 		end
 	end
+	return took
+end
+function EntityMeta:TakeDamageInfo(dmg)
+	if not IsValid(self) and self ~= game.GetWorld() then return end
+	if hook.Run("EntityTakeDamage", self, dmg) == true then return end
+	local took = take_events(self, dmg) == true
+	hook.Run("PostEntityTakeDamage", self, dmg, took)
 end
 
 local raw_setteam = PlayerMeta.SetTeam
@@ -974,7 +986,7 @@ function player.CreateNextBot(name)
 	fire("player_connect_client", { name = name, index = i - 1, userid = p:UserID(), networkid = "BOT", bot = 1 })
 	if hook and hook.Run then
 		hook.Run("PlayerConnect", name, "none")
-		hook.Run("OnEntityCreated", p)
+		__lemni_hrun("OnEntityCreated", p)
 		__lemni_fire_pending_created()
 		hook.Run("PlayerAuthed", p, "BOT", p:UniqueID())
 		__lemni_hrun("PlayerInitialSpawn", p, false)
@@ -1445,6 +1457,17 @@ function __lemni_gravgun_frame(ply, w, buttons, pressed)
 	end
 	if band(buttons, IN_ATTACK2_) == 0 then s.a2deb = 0 end
 	if band(buttons, IN_ATTACK_) ~= 0 then primary(w, ply, s) else idle(w, ply, s) end
+	local i = w:EntIndex()
+	if i and i > 0 then
+		if s.next1 ~= s.sent1 then
+			if s.sent1 ~= nil then E.setnum(i, "prop:m_flNextPrimaryAttack", s.next1) end
+			s.sent1 = s.next1
+		end
+		if s.next2 ~= s.sent2 then
+			if s.sent2 ~= nil then E.setnum(i, "prop:m_flNextSecondaryAttack", s.next2) end
+			s.sent2 = s.next2
+		end
+	end
 end
 function __lemni_gravgun_deploy(ply, w)
 	local s = gs(w)
@@ -1453,6 +1476,8 @@ function __lemni_gravgun_deploy(ply, w)
 	effect(w, EF_READY)
 	s.next1 = CurTime()
 	s.next2 = CurTime()
+	w:SetNextPrimaryFire(s.next1)
+	w:SetNextSecondaryFire(s.next2)
 end
 function __lemni_gravgun_can_holster(ply, w)
 	local s = GG[w]

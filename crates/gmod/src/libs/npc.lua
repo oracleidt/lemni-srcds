@@ -115,7 +115,13 @@ local CIT_HEADS = { "male_01", "male_02", "male_03", "male_04", "male_05", "male
 citizen_model = function(e, kv, cur)
 	local ct = tonumber(kv.citizentype or "") or 0
 	if ct == 4 and cur and cur ~= "" then return cur end
-	if ct == 0 and cur and cur ~= "" then return cur end
+	if ct == 0 then
+		local map = string.lower(game.GetMap() or "")
+		ct = 1
+		for _, mt in ipairs({ { "trainstation", 1 }, { "canals", 2 }, { "town", 2 }, { "coast", 2 }, { "prison", 1 }, { "c17", 3 }, { "citadel", 1 } }) do
+			if string.find(map, mt[1], 1, true) then ct = mt[2] end
+		end
+	end
 	local sf = e:GetSpawnFlags()
 	local dir = "group01"
 	if ct == 2 then dir = "group02" elseif ct == 3 then dir = bit.band(sf, 131072) ~= 0 and "group03m" or "group03" end
@@ -124,7 +130,7 @@ citizen_model = function(e, kv, cur)
 	elseif bit.band(sf, 8388608) ~= 0 then heads = { "female_01", "female_02", "female_03", "female_04", "female_06", "female_07" } end
 	local cm = cur and cur:lower():match("/(%a+_%d+)%.mdl$")
 	local h = heads[random(#heads)]
-	if cm and ct ~= 0 and bit.band(sf, 262144) == 0 then
+	if cm and bit.band(sf, 4194304 + 8388608 + 262144) == 0 then
 		for _, x in ipairs(CIT_HEADS) do if x == cm then h = cm break end end
 	end
 	return "models/humans/" .. dir .. "/" .. h .. ".mdl"
@@ -213,7 +219,7 @@ DEFS = {
 	npc_helicopter = { model = "models/combine_helicopter.mdl", bounds = { -100, -100, -60, 100, 100, 60 }, hp = 600, cls = 9, blood = 3, brain = "static", eye = 0, fly = true },
 	npc_combinegunship = { model = "models/gunship.mdl", bounds = { -100, -100, -60, 100, 100, 60 }, hp = 600, cls = 10, blood = 3, brain = "static", eye = 0, fly = true },
 	npc_combinedropship = { model = "models/combine_dropship.mdl", bounds = { -200, -200, -100, 200, 200, 100 }, hp = 1000, cls = 9, blood = 3, brain = "static", eye = 0, fly = true },
-	npc_bullseye = { hidden = true, bounds = { -16, -16, -16, 16, 16, 16 }, hp = 1, cls = 6, brain = "none", eye = 0, nogravity = true },
+	npc_bullseye = { hidden = true, bounds = { -16, -16, -16, 16, 16, 16 }, hp = 35, cls = 6, brain = "none", eye = 0, nogravity = true },
 }
 end
 local SKIP = { npc_maker = true, npc_template_maker = true, npc_grenade_frag = true, npc_satchel = true, npc_tripmine = true, npc_launcher = true, npc_enemyfinder = true, npc_enemyfinder_combinecannon = true,
@@ -291,6 +297,7 @@ local function set_seq(st, seq, reset)
 	if seq ~= st.seq or reset then
 		st.seq = seq
 		st.si = st.m.sequences[seq + 1]
+		st.loops = st.si and st.si.looping and true or false
 		st.cycle = 0
 		st.evc = -1
 		st.seqdone = false
@@ -1521,6 +1528,7 @@ local function fire_tick(st, now)
 	local wd = st.wdef
 	shoot_once(st, t, now)
 	st.clip = (st.clip or wd.clip or 30) - 1
+	if IsValid(st.weapon) then st.weapon:SetClip1(st.clip) end
 	st.burst_left = (st.burst_left or 1) - 1
 	local cshot = st.cls == 9 and IsValid(st.weapon) and st.weapon:GetClass() == "weapon_shotgun" and cvnum("hl2_episodic", 1) ~= 0
 	st.next_shot = now + (cshot and 0.8 or (wd.rate or 0.1))
@@ -1638,6 +1646,7 @@ BRAINS.human = function(st, now)
 		if now < st.reload_until then return end
 		st.reload_until = nil
 		st.clip = st.wdef and st.wdef.clip or 30
+		if IsValid(st.weapon) then st.weapon:SetClip1(st.clip) end
 	end
 	if st.need_reload and not st.firing then
 		st.need_reload = false
@@ -1649,6 +1658,7 @@ BRAINS.human = function(st, now)
 			return
 		end
 		st.clip = st.wdef and st.wdef.clip or 30
+		if IsValid(st.weapon) then st.weapon:SetClip1(st.clip) end
 	end
 	local en = st.enemy
 	if st.busy_until and now < st.busy_until and not IsValid(en) then return end
@@ -2037,6 +2047,7 @@ local function npc_give(st, class)
 	st.wtype = wd.t
 	if not st.prof_forced then st.prof = PROF.calc(st, class) end
 	st.clip = wd.clip
+	if IsValid(st.weapon) then st.weapon:SetClip1(st.clip) end
 	st.melee = wd.melee or st.def.melee
 	st.actkey = nil
 	st.next_fire = CurTime() + 0.5
@@ -2122,15 +2133,16 @@ local function bleed(st, dmg)
 end
 
 local function npc_damage(st, dmg)
-	if st.dead or st.godmode then return end
+	if st.dead or st.godmode then return false end
 	local e = st.e
 	local amt = dmg:GetDamage()
-	if amt <= 0 then return end
+	if amt <= 0 then return false end
 	local attacker = dmg:GetAttacker()
 	bleed(st, dmg)
 	local acc = (st.dmgacc or 0) + amt
 	local whole = floor(acc)
 	st.dmgacc = acc - whole
+	if whole <= 0 then return false end
 	local hp = e:Health() - whole
 	E.setint(st.idx, "health", hp)
 	st.last_dmg = CurTime()
@@ -2149,6 +2161,7 @@ local function npc_damage(st, dmg)
 	end
 	if st.scripted then call_ent(e, "OnTakeDamagePost", dmg) end
 	if hp <= 0 then npc_die(st, dmg) end
+	return true
 end
 
 local function base_npc_state(e, def, class)
@@ -2169,7 +2182,7 @@ local function base_npc_state(e, def, class)
 	st.yaw = e:GetAngles().y
 	st.ideal_yaw = st.yaw
 	st.yawspeed = def.yawspeed or (def.fly and 360 or 240)
-	st.npcstate = 1
+	st.npcstate = 0
 	st.lookdist = def.lookdist or 2048
 	st.fovdot = 0.5
 	st.onground = def.fly and true or false
@@ -2211,6 +2224,7 @@ local function apply_hull(st, e)
 	E.setint(st.idx, "prop:m_nSurroundType", 0)
 end
 
+local NPC_CAPS = { npc_alyx = 2141199425, npc_antlion = 1572995, npc_antlionguard = 67633281, npc_barney = 2141199425, npc_breen = 597694529, npc_citizen = 2141199425, npc_clawscanner = 67637380, npc_combine_s = 1822956609, npc_crow = 1, npc_cscanner = 67637380, npc_dog = 41949185, npc_eli = 597694529, npc_fastzombie = 67764235, npc_fastzombie_torso = 67764235, npc_gman = 41949185, npc_headcrab = 67239937, npc_headcrab_black = 67239937, npc_headcrab_fast = 67239937, npc_headcrab_poison = 67239937, npc_hunter = 76415105, npc_kleiner = 597694529, npc_manhack = 67633156, npc_metropolice = 1839209537, npc_monk = 580918337, npc_mossman = 597694529, npc_pigeon = 1, npc_poisonzombie = 68026369, npc_rollermine = 67239937, npc_seagull = 1, npc_stalker = 67239937, npc_vortigaunt = 2122980417, npc_zombie = 67633153, npc_zombie_torso = 67633153, npc_zombine = 67633153 }
 local function npc_init(e, class)
 	local def = DEFS[class]
 	if not def then
@@ -2220,6 +2234,7 @@ local function npc_init(e, class)
 	end
 	local st = base_npc_state(e, def, class)
 	local i = st.idx
+	st.caps = NPC_CAPS[class] or 0
 	local kv = state(e).kv
 	local sf = tonumber(kvget(kv, "spawnflags") or "") or e:GetSpawnFlags()
 	if sf ~= 0 then E.setint(i, "prop:m_spawnflags", sf) end
@@ -2451,6 +2466,7 @@ local function sched_start(st, id, now)
 		play(st, "reload", true)
 		s.until_t = now + seq_dur(st)
 		st.clip = st.wdef and st.wdef.clip or 30
+		if IsValid(st.weapon) then st.weapon:SetClip1(st.clip) end
 	else
 		s.until_t = now + 0.5
 	end
@@ -2551,6 +2567,7 @@ local function task_start(st, id, data, now)
 		play(st, "reload", true)
 		t.until_t = now + seq_dur(st)
 		st.clip = st.wdef and st.wdef.clip or 30
+		if IsValid(st.weapon) then st.weapon:SetClip1(st.clip) end
 	elseif name == "TASK_TARGET_PLAYER" then
 		st.target = nearest_player(st.e:GetPos(), 1e9) or st.target
 		task_complete(st)
@@ -2624,6 +2641,7 @@ local function lua_npc_think(st, now)
 end
 
 local function think(st, now)
+	if st.npcstate == 0 then st.npcstate = 1 end
 	if st.scene_until and now < st.scene_until then
 		sense(st, now)
 		return
@@ -2713,7 +2731,7 @@ local function npc_frame(now)
 				anim_tick(st, dt)
 			end
 		elseif auto_advance(st, dt) then
-			anim_tick(st, dt)
+			if st.autoadv then anim_tick(st, dt) else st.autoadv = true end
 		end
 	end
 	if #PROJ > 0 then proj_tick(now, dt) end
@@ -2774,11 +2792,10 @@ function EntityMeta:TakeDamageInfo(dmg)
 	local st = i and ANIM[i]
 	if st and st.e == self and valid(self) then
 		if st.npc then
-			if st.dead then return end
-			if hook.Run("EntityTakeDamage", self, dmg) == true then return end
+			if st.dead then return false end
 			if st.scripted then
 				local r = call_ent(self, "OnTakeDamage", dmg)
-				if r == true then return end
+				if r == true then return false end
 			end
 			return npc_damage(st, dmg)
 		end
@@ -3270,7 +3287,7 @@ local function combat_char(e)
 	return e:IsNPC() or e:IsPlayer() or e:IsNextBot()
 end
 function EntityMeta:Visible(other)
-	if not IsValid(other) then return false end
+	if not IsValid(other) then return other == game.GetWorld() and IsValid(self) end
 	local a, b = IDX[self], IDX[other]
 	if not a or not b or a == b or a < 0 or b < 0 or not combat_char(self) then return vis_raw(self, other, a, b) end
 	local ca, cb = CLASSES[self], CLASSES[other]
@@ -3305,6 +3322,16 @@ function EntityMeta:GetVelocity()
 end
 
 local base_resetseq = EntityMeta.ResetSequence
+local function reset_info(st)
+	st.rate = 1
+	setprop(st.idx, "m_flPlaybackRate", 1)
+	st.loops = st.si and st.si.looping and true or false
+	st.seqdone = false
+	st.evc = -1
+	st.par = (st.par + 1) % 8
+	setpropi(st.idx, "m_nNewSequenceParity", st.par)
+	setpropi(st.idx, "m_nResetEventsParity", st.par)
+end
 function EntityMeta:ResetSequence(seq)
 	local st = anim_get(self)
 	if type(seq) == "string" then seq = self:LookupSequence(seq) end
@@ -3312,7 +3339,19 @@ function EntityMeta:ResetSequence(seq)
 	if seq < 0 then return end
 	if not st.m then st.m = minfo(self:GetModel() or "") end
 	st.actkey = nil
-	set_seq(st, seq, true)
+	local loops = st.loops
+	if not loops then
+		st.cycle = 0
+		setprop(st.idx, "m_flCycle", 0)
+		E.setint(st.idx, "animtime", 0)
+	end
+	local changed = seq ~= st.seq
+	if changed then
+		st.seq = seq
+		st.si = st.m and st.m.sequences[seq + 1]
+		setpropi(st.idx, "m_nSequence", seq)
+	end
+	if changed or not loops then reset_info(st) end
 end
 function EntityMeta:SetSequence(seq)
 	local st = anim_get(self)
@@ -3325,13 +3364,19 @@ function EntityMeta:SetSequence(seq)
 	return self:SequenceDuration(seq)
 end
 function EntityMeta:ResetSequenceInfo()
-	local st = anim_of(self)
-	if st then st.cycle = 0 st.seqdone = false setprop(st.idx, "m_flCycle", 0) end
+	local st = anim_get(self)
+	if not st.m then st.m = minfo(self:GetModel() or "") end
+	if st.seq < 0 then
+		local q = num(self, "prop:m_nSequence")
+		st.seq = q
+		st.si = st.m and st.m.sequences[q + 1]
+	end
+	reset_info(st)
 end
 function EntityMeta:SetCycle(c)
 	local i = IDX[self]
 	if not i or i < 0 then return end
-	c = math.Clamp(tonumber(c) or 0, 0, 1)
+	c = tonumber(c) or 0
 	local st = anim_of(self)
 	if st then st.cycle = c st.seqdone = false end
 	setprop(i, "m_flCycle", c)
@@ -3339,7 +3384,7 @@ function EntityMeta:SetCycle(c)
 end
 function EntityMeta:GetCycle() local st = anim_of(self) if st then return st.cycle end return num(self, "prop:m_flCycle") end
 function EntityMeta:SetPlaybackRate(r) local i = IDX[self] if not i or i < 0 then return end local st = anim_get(self) st.rate = tonumber(r) or 1 setprop(i, "m_flPlaybackRate", st.rate) end
-function EntityMeta:GetPlaybackRate() local st = anim_of(self) if st then return st.rate end return num(self, "prop:m_flPlaybackRate", 1) end
+function EntityMeta:GetPlaybackRate() return num(self, "prop:m_flPlaybackRate", 1) end
 function EntityMeta:FrameAdvance(interval)
 	local st = anim_get(self)
 	if not st.m then st.m = minfo(self:GetModel() or "") end
@@ -3348,8 +3393,10 @@ function EntityMeta:FrameAdvance(interval)
 		if st.m and st.m.sequences[s + 1] then st.seq = s st.si = st.m.sequences[s + 1] end
 	end
 	local now = CurTime()
-	local dt = tonumber(interval)
-	if not dt or dt <= 0 then dt = now - (st.lastadv or (now - (engine.TickInterval and engine.TickInterval() or 0.015))) end
+	local last = st.lastadv
+	if not last then st.lastadv = now return 0 end
+	local dt = now - last
+	if dt <= 0.001 then return 0 end
 	st.lastadv = now
 	if dt > 0.2 then dt = 0.2 end
 	anim_tick(st, dt)

@@ -991,7 +991,7 @@ pub fn veh_get(g: &Game, idx: usize, key: &str) -> Option<EVal> {
         "veh_throttle" => EVal::Float(c.map(|_| v.last_ctl.throttle).unwrap_or(0.0) as f64),
         "veh_steering" => EVal::Float(c.map(|_| v.last_ctl.steering).unwrap_or(0.0) as f64),
         "veh_steerangle" => EVal::Float(c.map(|c| c.op.steering_angle).unwrap_or(0.0) as f64),
-        "veh_maxspeed" => EVal::Float(c.map(|c| c.params.engine.max_speed).unwrap_or(0.0) as f64),
+        "veh_maxspeed" => EVal::Float(c.map(|c| c.params.engine.max_speed / MPH_TO_IPS).unwrap_or(0.0) as f64),
         "veh_boosting" => EVal::Bool(c.map(|c| c.is_boosting()).unwrap_or(false)),
         "veh_hasboost" => EVal::Bool(c.map(|c| c.params.engine.boost_delay > 0.0).unwrap_or(false)),
         "veh_engine" => EVal::Bool(v.engine_started),

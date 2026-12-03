@@ -1,10 +1,9 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
     Strip,
     Rename,
-    Strong,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -861,7 +860,7 @@ pub fn minify(src: &str, level: Level, seed: u64) -> Option<String> {
     }
     match level {
         Level::Strip => Some(emit(&toks, None, true)),
-        Level::Rename | Level::Strong => {
+        Level::Rename => {
             let mut p = Parser { t: &toks, i: 0, scopes: vec![Vec::new()], decls: Vec::new(), bind: vec![None; toks.len()] };
             p.block().ok()?;
             if p.i != toks.len() {
@@ -870,204 +869,10 @@ pub fn minify(src: &str, level: Level, seed: u64) -> Option<String> {
             let used: HashSet<&str> = toks.iter().filter(|t| t.k == K::Name).map(|t| t.text.as_str()).collect();
             let mut gen = NameGen::new(seed);
             let fresh: Vec<String> = p.decls.iter().map(|d| if d.keep { d.name.clone() } else { gen.next(&used) }).collect();
-            let mut names: Vec<Option<String>> = p.bind.iter().map(|b| b.map(|id| fresh[id].clone())).collect();
-            if level == Level::Strong {
-                let mut taken: HashSet<&str> = used.clone();
-                for f in fresh.iter() {
-                    taken.insert(f.as_str());
-                }
-                let table = gen.next(&taken);
-                let prefix = strong_pass(&toks, &mut names, &table, seed)?;
-                let body = emit(&toks, Some(&names), false);
-                return Some(format!("{prefix} {body}"));
-            }
+            let names: Vec<Option<String>> = p.bind.iter().map(|b| b.map(|id| fresh[id].clone())).collect();
             Some(emit(&toks, Some(&names), false))
         }
     }
-}
-
-fn decode_str(t: &str) -> Option<Vec<u8>> {
-    let b = t.as_bytes();
-    if b.is_empty() {
-        return None;
-    }
-    if b[0] == b'[' {
-        let lvl = long_level(b, 0)?;
-        let start = lvl + 2;
-        let end = b.len().checked_sub(lvl + 2)?;
-        if end < start {
-            return None;
-        }
-        let mut body = &b[start..end];
-        if body.first() == Some(&b'\r') {
-            body = &body[1..];
-            if body.first() == Some(&b'\n') {
-                body = &body[1..];
-            }
-        } else if body.first() == Some(&b'\n') {
-            body = &body[1..];
-            if body.first() == Some(&b'\r') {
-                body = &body[1..];
-            }
-        }
-        if body.contains(&b'\r') {
-            return None;
-        }
-        return Some(body.to_vec());
-    }
-    let q = b[0];
-    if (q != b'"' && q != b'\'') || b.len() < 2 || b[b.len() - 1] != q {
-        return None;
-    }
-    let body = &b[1..b.len() - 1];
-    let mut out = Vec::with_capacity(body.len());
-    let mut i = 0;
-    while i < body.len() {
-        let c = body[i];
-        if c != b'\\' {
-            if c == b'\n' || c == b'\r' {
-                return None;
-            }
-            out.push(c);
-            i += 1;
-            continue;
-        }
-        let n = *body.get(i + 1)?;
-        i += 2;
-        match n {
-            b'n' => out.push(b'\n'),
-            b't' => out.push(b'\t'),
-            b'r' => out.push(b'\r'),
-            b'a' => out.push(7),
-            b'b' => out.push(8),
-            b'f' => out.push(12),
-            b'v' => out.push(11),
-            b'\\' => out.push(b'\\'),
-            b'"' => out.push(b'"'),
-            b'\'' => out.push(b'\''),
-            b'0'..=b'9' => {
-                let mut v = (n - b'0') as u32;
-                let mut k = 0;
-                while k < 2 && i < body.len() && body[i].is_ascii_digit() {
-                    v = v * 10 + (body[i] - b'0') as u32;
-                    i += 1;
-                    k += 1;
-                }
-                if v > 255 {
-                    return None;
-                }
-                out.push(v as u8);
-            }
-            b'x' => {
-                let h = std::str::from_utf8(body.get(i..i + 2)?).ok()?;
-                out.push(u8::from_str_radix(h, 16).ok()?);
-                i += 2;
-            }
-            _ => return None,
-        }
-    }
-    Some(out)
-}
-
-fn strong_pass(toks: &[Tok], names: &mut [Option<String>], table: &str, seed: u64) -> Option<String> {
-    let mut rng = Rng(seed ^ 0x9e37_79b9_7f4a_7c15 | 1);
-    let mut strings: Vec<Vec<u8>> = Vec::new();
-    let mut index: HashMap<Vec<u8>, usize> = HashMap::new();
-    let mut intern = |b: Vec<u8>, strings: &mut Vec<Vec<u8>>| -> usize {
-        if let Some(&i) = index.get(&b) {
-            return i;
-        }
-        strings.push(b.clone());
-        index.insert(b, strings.len());
-        strings.len()
-    };
-    let mut in_funcname = false;
-    let mut brackets: Vec<u8> = Vec::new();
-    for i in 0..toks.len() {
-        let t = &toks[i];
-        if t.k == K::Op {
-            match t.text.as_str() {
-                "{" => brackets.push(b'{'),
-                "(" => brackets.push(b'('),
-                "[" => brackets.push(b'['),
-                "}" | ")" | "]" => {
-                    brackets.pop();
-                }
-                _ => {}
-            }
-        }
-        if t.k == K::Kw && t.text == "function" {
-            in_funcname = true;
-            continue;
-        }
-        if in_funcname && !(t.k == K::Name || (t.k == K::Op && (t.text == "." || t.text == ":"))) {
-            in_funcname = false;
-        }
-        match t.k {
-            K::Str => {
-                let Some(b) = decode_str(&t.text) else { continue };
-                let n = intern(b, &mut strings);
-                let call_arg = i > 0 && {
-                    let p = &toks[i - 1];
-                    (p.k == K::Name) || (p.k == K::Op && (p.text == ")" || p.text == "]")) || p.k == K::Str
-                };
-                names[i] = Some(if call_arg { format!("({table}[{n}])") } else { format!("{table}[{n}]") });
-            }
-            K::Num => {
-                if t.text.bytes().all(|c| c.is_ascii_digit()) && t.text.len() <= 12 {
-                    if let Ok(v) = t.text.parse::<u64>() {
-                        let r = rng.next() % 4093 + 1;
-                        names[i] = Some(format!("(0x{:X}-0x{:X})", v + r, r));
-                    }
-                }
-            }
-            K::Name if names[i].is_none() && !in_funcname => {
-                let prev_dot = i > 0 && toks[i - 1].k == K::Op && toks[i - 1].text == ".";
-                let next_eq = toks.get(i + 1).is_some_and(|n| n.k == K::Op && n.text == "=");
-                let prev_sep = i > 0 && toks[i - 1].k == K::Op && matches!(toks[i - 1].text.as_str(), "{" | "," | ";");
-                if prev_dot {
-                    let n = intern(t.text.as_bytes().to_vec(), &mut strings);
-                    names[i - 1] = Some(String::new());
-                    names[i] = Some(format!("[{table}[{n}]]"));
-                } else if next_eq && prev_sep && brackets.last() == Some(&b'{') {
-                    let n = intern(t.text.as_bytes().to_vec(), &mut strings);
-                    names[i] = Some(format!("[{table}[{n}]]"));
-                }
-            }
-            _ => {}
-        }
-    }
-    if strings.is_empty() {
-        return Some(format!("local {table}={{}}"));
-    }
-    let key: Vec<u8> = (0..8).map(|_| (rng.next() % 251 + 1) as u8).collect();
-    let mul = (rng.next() % 97 + 3) as usize;
-    let blob: Vec<u8> = strings.concat();
-    let mut enc = String::with_capacity(blob.len() * 4 + 2);
-    enc.push('"');
-    for (j, &b) in blob.iter().enumerate() {
-        let e = (b as usize + key[j % 8] as usize + (j * mul) % 256) % 256;
-        enc.push('\\');
-        enc.push_str(&e.to_string());
-    }
-    enc.push('"');
-    let lens: Vec<String> = strings.iter().map(|s| s.len().to_string()).collect();
-    let keys: Vec<String> = key.iter().map(|k| k.to_string()).collect();
-    Some(format!(
-        "local {table} do local __k,__d,__l={{{}}},{},{{{}}} local __b,__c,__o,__t,__p=string.byte,string.char,{{}},{{}},1 for __j=1,#__d do __t[__j]=__c((__b(__d,__j)-__k[(__j-1)%8+1]-((__j-1)*{mul})%256)%256) end local __s=table.concat(__t) for __i=1,#__l do __o[__i]=__s:sub(__p,__p+__l[__i]-1) __p=__p+__l[__i] end {table}=__o end",
-        keys.join(","),
-        enc,
-        lens.join(",")
-    ))
-}
-
-pub fn obfuscate_strong(src: &str, seed: u64) -> Option<String> {
-    let out = minify(src, Level::Strong, seed)?;
-    let lua = mlua::Lua::new();
-    lua.gc_stop();
-    compile(&lua, src)?;
-    compile(&lua, &out)?;
-    Some(out)
 }
 
 fn compile(lua: &mlua::Lua, src: &str) -> Option<mlua::Function> {
@@ -1091,7 +896,7 @@ pub fn equivalent(original: &str, transformed: &str) -> Option<bool> {
     Some(b.is_some_and(|b| b == a))
 }
 
-pub fn obfuscate_checked(src: &str, level: Level, seed: u64) -> Option<String> {
+pub fn minify_checked(src: &str, level: Level, seed: u64) -> Option<String> {
     let out = minify(src, level, seed)?;
     match equivalent(src, &out) {
         Some(true) => Some(out),
@@ -1146,16 +951,6 @@ return table.concat({ M.add(1, 2), M:scaled(2), t.helper, t[2], t.nested.x, t[1]
 "#;
 
     #[test]
-    fn strong_runs_same() {
-        let expect = run(SAMPLE);
-        for seed in [1u64, 7, 99, 12345] {
-            let out = obfuscate_strong(SAMPLE, seed).expect("strong");
-            assert!(!out.contains("helper") && !out.contains("factor") && !out.contains("nested"), "{out}");
-            assert_eq!(run(&out), expect, "{out}");
-        }
-    }
-
-    #[test]
     fn strip_preserves_behaviour_and_lines() {
         let out = minify(SAMPLE, Level::Strip, 1).unwrap();
         assert_eq!(run(&out), run(SAMPLE));
@@ -1181,11 +976,9 @@ return table.concat({ M.add(1, 2), M:scaled(2), t.helper, t[2], t.nested.x, t[1]
     #[test]
     fn parameter_names_kept_for_debug_getlocal() {
         let src = "local function f(ply, key) local tmp = ply return tmp + key end return f(1, 2)";
-        for level in [Level::Rename, Level::Strong] {
-            let out = if level == Level::Strong { obfuscate_strong(src, 5).unwrap() } else { minify(src, level, 5).unwrap() };
-            assert!(out.contains("ply") && out.contains("key") && !out.contains("tmp"), "{out}");
-            assert_eq!(run(&out), run(src));
-        }
+        let out = minify(src, Level::Rename, 5).unwrap();
+        assert!(out.contains("ply") && out.contains("key") && !out.contains("tmp"), "{out}");
+        assert_eq!(run(&out), run(src));
     }
 
     #[test]
@@ -1200,14 +993,14 @@ return table.concat({ M.add(1, 2), M:scaled(2), t.helper, t[2], t.nested.x, t[1]
     #[test]
     fn define_baseclass_and_continue_member() {
         let src = "baseclass = { Get = function(n) return { name = n } end } DEFINE_BASECLASS( \"drive_base\" ) local t = { continue = 2 } return BaseClass.name .. t.continue";
-        let out = obfuscate_checked(src, Level::Rename, 9).unwrap();
+        let out = minify_checked(src, Level::Rename, 9).unwrap();
         assert_eq!(run(&out), "drive_base2");
     }
 
     #[test]
     fn separators() {
         let src = "local a = 1 local b = a .. 2 local c = 1 .. 2 local d = - -a local e = {} e[ [[k]] ] = 1 return b .. c .. d .. e.k";
-        let out = obfuscate_checked(src, Level::Rename, 4).unwrap();
+        let out = minify_checked(src, Level::Rename, 4).unwrap();
         assert_eq!(run(&out), run(src));
     }
 
@@ -1237,14 +1030,14 @@ return table.concat({ M.add(1, 2), M:scaled(2), t.helper, t[2], t.nested.x, t[1]
                     continue;
                 }
                 bytes_in += src.len();
-                match obfuscate_checked(&src, Level::Strip, 5) {
+                match minify_checked(&src, Level::Strip, 5) {
                     Some(o) => {
                         strip_ok += 1;
                         bytes_strip += o.len();
                     }
                     None => fails.push(format!("strip {}", p.display())),
                 }
-                match obfuscate_checked(&src, Level::Rename, 5) {
+                match minify_checked(&src, Level::Rename, 5) {
                     Some(o) => {
                         rename_ok += 1;
                         bytes_rename += o.len();
@@ -1276,6 +1069,6 @@ return table.concat({ M.add(1, 2), M:scaled(2), t.helper, t[2], t.nested.x, t[1]
     fn rejects_garbage() {
         assert!(minify("local a = `x`", Level::Strip, 0).is_none());
         assert!(minify("local = 1", Level::Rename, 0).is_none());
-        assert!(obfuscate_checked("return (", Level::Strip, 0).is_none());
+        assert!(minify_checked("return (", Level::Strip, 0).is_none());
     }
 }

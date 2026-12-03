@@ -6,7 +6,7 @@ mod surface;
 pub mod vehicle;
 mod world;
 
-pub use bspcol::{BrushHull, BrushModel, BspCollision, Displacement, BRUSH_SOLID_MASK};
+pub use bspcol::{BrushHull, BrushModel, BspCollision, Displacement, BRUSH_SOLID_MASK, DISP_SURFPROP2};
 pub use kv::{parse_kv, KvBlock};
 pub use phy::{ivp_to_source, parse_physcollide_lump, PhyError, PhyFile, PhySolid, RagdollConstraint, SolidParams};
 pub use shape::{CollisionShape, ShapeKind};
@@ -23,9 +23,41 @@ pub const INCHES_TO_METERS: f32 = 1.0 / METERS_TO_INCHES;
 
 pub fn groups_collide(a: i32, b: i32) -> bool {
     let (g0, g1) = if a > b { (b, a) } else { (a, b) };
-    if g1 == 20 {
+    if g0 == 10 || g1 == 10 {
         return false;
     }
+    if g0 == 0 && g1 == 20 {
+        return false;
+    }
+    if g0 == 1 {
+        return matches!(g1, 13 | 17);
+    }
+    if g0 == 0 {
+        return true;
+    }
+    if g0 == 2 && g1 <= 4 {
+        return false;
+    }
+    if g0 == 3 && g1 == 3 {
+        return false;
+    }
+    if g0 == 6 && g1 == 6 {
+        return false;
+    }
+    if g1 == 12 || g0 == 12 {
+        return g0 == 7;
+    }
+    if g1 == 14 && g0 != 9 {
+        return false;
+    }
+    if (g0 == 16 || g1 == 16) && g0 != 0 {
+        return false;
+    }
+    true
+}
+
+pub fn trace_groups_collide(a: i32, b: i32) -> bool {
+    let (g0, g1) = if a > b { (b, a) } else { (a, b) };
     if (g0 == 5 || g0 == 8) && g1 == 17 {
         return false;
     }
@@ -44,29 +76,14 @@ pub fn groups_collide(a: i32, b: i32) -> bool {
     if g0 == 1 || g0 == 2 {
         return false;
     }
-    if (g0 == 16 || g1 == 16) && g0 != 0 {
-        return false;
-    }
     if g0 == 3 && g1 == 3 {
-        return false;
-    }
-    if g0 == 3 && (g1 == 8 || g1 == 5) {
         return false;
     }
     if g0 == 6 && g1 == 6 {
         return false;
     }
-    if g1 == 4 && g0 != 0 {
+    if g1 == 12 && g0 != 7 {
         return false;
-    }
-    if g1 == 13 && (g0 == 1 || g0 == 11 || g0 == 13) {
-        return false;
-    }
-    if g1 == 11 && (g0 == 7 || g0 == 5 || g0 == 9) {
-        return false;
-    }
-    if g0 == 12 || g1 == 12 {
-        return g0 == 7;
     }
     true
 }

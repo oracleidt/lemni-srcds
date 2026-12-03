@@ -2479,13 +2479,22 @@ impl Game {
         self.world.set(idx, "m_flSimulationTime", Value::Int(v));
     }
 
-    pub fn touch_animtime(&mut self, idx: usize) {
+    fn animtime_value(&self, idx: usize) -> i32 {
         let tick = self.world.tick as i64;
         let ent_mod = (idx as i64) % 32;
         let base = 100 * ((tick - ent_mod) / 100);
-        let v = ((tick - base).max(0) & 0xff) as i32;
+        ((tick - base).max(0) & 0xff) as i32
+    }
+
+    pub fn touch_animtime(&mut self, idx: usize) {
+        let v = self.animtime_value(idx);
         self.world.set(idx, "m_flAnimTime", Value::Int(v));
         self.world.set(idx, "m_flSimulationTime", Value::Int(v));
+    }
+
+    pub fn touch_weapon_animtime(&mut self, idx: usize) {
+        let v = self.animtime_value(idx);
+        self.world.set(idx, "m_flAnimTime", Value::Int(v));
     }
 }
 

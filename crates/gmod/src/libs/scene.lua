@@ -1013,7 +1013,7 @@ local function instanced_scene(actor, file, delay, postdelay, opts)
 	if not idx then return 0, NULL end
 	local e = I.wrap(idx, serial, "instanced_scripted_scene")
 	if not valid(e) then return 0, NULL end
-	hook.Run("OnEntityCreated", e)
+	__lemni_hrun("OnEntityCreated", e)
 	local sc = new_scene(e, ename, { owner = valid(actor) and actor or nil, instanced = true, multiplayer = opts.multiplayer, predelay = opts.predelay or 0, postspeak = postdelay or 0 })
 	e:Spawn()
 	if (delay or 0) > 0 then sc.predelay = (sc.predelay or 0) + delay end

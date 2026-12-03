@@ -694,7 +694,7 @@ function util.IntersectRayWithPlane(origin, dir, ppos, pnormal)
 	if denom == 0 then return nil end
 	local t = (ppos - origin):Dot(pnormal) / denom
 	if t < 0 then return nil end
-	return origin + dir * t
+	return origin + dir * t, t
 end
 
 function util.IntersectRayWithSphere(origin, delta, center, radius)
@@ -753,8 +753,7 @@ function util.IntersectRayWithOBB(origin, delta, boxOrigin, boxAngles, mins, max
 	local hit = origin + delta * tmin
 	local ln = Vector(0, 0, 0)
 	if hitAxis > 0 then ln[hitAxis] = hitSign end
-	local normal = f * ln.x - r * ln.y + u * ln.z
-	return hit, normal, tmin
+	return hit, ln, tmin
 end
 
 function util.IsBoxIntersectingBox(min1, max1, min2, max2)

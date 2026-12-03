@@ -51,7 +51,7 @@ fn to_json(lua: &Lua, v: &Value, depth: usize) -> serde_json::Value {
                     _ => all_seq = false,
                 }
             }
-            if all_seq && count == len && len > 0 {
+            if all_seq && count == len {
                 let mut arr = Vec::with_capacity(len);
                 for i in 1..=len {
                     let item: Value = t.raw_get(i).unwrap_or(Value::Nil);

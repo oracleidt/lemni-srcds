@@ -170,6 +170,7 @@ local function load_def(cls, fb)
 	for k, v in pairs(fb.snd) do D.snd[k] = v end
 	D.def1 = fb.def1 or D.clip1
 	D.def2 = fb.def2 or D.clip2
+	D.print, D.slot, D.slotpos, D.wm = cls, 0, 0, ""
 	local ok, txt = pcall(file.Read, "scripts/weapons/" .. cls .. ".txt", "GAME")
 	local t = nil
 	if ok and type(txt) == "string" and txt ~= "" and util.KeyValuesToTable then
@@ -190,6 +191,10 @@ local function load_def(cls, fb)
 		D.weight = n("weight", 0)
 		D.asto = n("autoswitchto", 1) ~= 0
 		D.asfrom = n("autoswitchfrom", 1) ~= 0
+		D.print = t.printname or D.print
+		D.slot = n("bucket", 0)
+		D.slotpos = n("bucket_position", 0)
+		D.wm = t.playermodel or ""
 		if type(t.sounddata) == "table" then
 			D.snd = {}
 			for k, v in pairs(t.sounddata) do D.snd[string.lower(k)] = tostring(v) end
@@ -200,10 +205,27 @@ local function load_def(cls, fb)
 end
 for cls, fb in pairs(FALLBACK) do DEF[cls] = load_def(cls, fb) end
 local DEFS_FROM_FILES = false
+local INFO = {}
+local INFO_FB = {
+	weapon_physcannon = { vm = "models/weapons/c_physcannon.mdl", weight = 0, asto = false, asfrom = false, snd = {}, print = "#HL2_GravityGun", slot = 0, slotpos = 2, wm = "models/weapons/w_Physics.mdl" },
+	weapon_physgun = { vm = "models/weapons/c_superphyscannon.mdl", weight = 2, snd = {}, print = "#GMOD_Physgun", slot = 0, slotpos = 5, wm = "models/weapons/w_Physics.mdl" },
+}
 local function ensure_defs()
 	if DEFS_FROM_FILES then return end
 	DEFS_FROM_FILES = true
 	for cls, fb in pairs(FALLBACK) do DEF[cls] = load_def(cls, fb) end
+	for cls, fb in pairs(INFO_FB) do
+		local D = load_def(cls, fb)
+		if D.print == cls then D.print, D.slot, D.slotpos, D.wm = fb.print, fb.slot, fb.slotpos, fb.wm end
+		INFO[cls] = D
+	end
+end
+local function wdef(w)
+	local i = IDX[w]
+	if not i or SCRIPTED[i] then return nil end
+	ensure_defs()
+	local c = CLASSES[w]
+	return DEF[c] or INFO[c]
 end
 
 local CL = {}
@@ -1011,7 +1033,7 @@ CL.weapon_pistol = {
 			nv(W, "m_flSoonestPrimaryAttack", S.soonest, true)
 		end
 		if band(b, IN_ATTACK) == 0 and S.soonest < t then
-			S.np = t - f32(0.1)
+			if S.np > t then S.np = t - f32(0.1) end
 		elseif band(b, IN_ATTACK) ~= 0 and S.np < t and W.clip1 <= 0 then
 			pistol_dryfire(W)
 		end
@@ -2771,12 +2793,17 @@ function WeaponMeta:GetHoldType()
 	return base_holdtype(self)
 end
 local base_weight = WeaponMeta.GetWeight
-function WeaponMeta:GetWeight() if engine_w(self) then return DEF[CLASSES[self]].weight end return base_weight(self) end
+function WeaponMeta:GetWeight() local D = wdef(self) if D then return D.weight end return base_weight(self) end
 local base_asto, base_asfrom = WeaponMeta.AllowsAutoSwitchTo, WeaponMeta.AllowsAutoSwitchFrom
-function WeaponMeta:AllowsAutoSwitchTo() if engine_w(self) then return DEF[CLASSES[self]].asto end return base_asto(self) end
-function WeaponMeta:AllowsAutoSwitchFrom() if engine_w(self) then return DEF[CLASSES[self]].asfrom end return base_asfrom(self) end
+function WeaponMeta:AllowsAutoSwitchTo() local D = wdef(self) if D then return D.asto end return base_asto(self) end
+function WeaponMeta:AllowsAutoSwitchFrom() local D = wdef(self) if D then return D.asfrom end return base_asfrom(self) end
+local base_print, base_slot, base_slotpos, base_wmodel = WeaponMeta.GetPrintName, WeaponMeta.GetSlot, WeaponMeta.GetSlotPos, WeaponMeta.GetWeaponWorldModel
+function WeaponMeta:GetPrintName() local D = wdef(self) if D then return D.print end return base_print(self) end
+function WeaponMeta:GetSlot() local D = wdef(self) if D then return D.slot end return base_slot(self) end
+function WeaponMeta:GetSlotPos() local D = wdef(self) if D then return D.slotpos end return base_slotpos(self) end
+function WeaponMeta:GetWeaponWorldModel() local D = wdef(self) if D then return D.wm end return base_wmodel(self) end
 local base_vmodel = WeaponMeta.GetWeaponViewModel
-function WeaponMeta:GetWeaponViewModel() if engine_w(self) then return DEF[CLASSES[self]].vm end return base_vmodel(self) end
+function WeaponMeta:GetWeaponViewModel() local D = wdef(self) if D then return D.vm end return base_vmodel(self) end
 
 function __lemni_engine_equip(w, ply, noammo)
 	ensure_defs()

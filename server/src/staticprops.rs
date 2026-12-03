@@ -92,6 +92,33 @@ pub fn load(b: &bsp::Bsp, vfs: &vfs::Vfs) -> Vec<PropSolid> {
     out
 }
 
+pub fn water_volumes(b: &bsp::Bsp) -> Vec<([f32; 3], [f32; 3])> {
+    let (Ok(brushes), Ok(sides), Ok(planes)) = (b.brushes(), b.brush_sides(), b.planes()) else { return Vec::new() };
+    let mut out = Vec::new();
+    for br in &brushes {
+        if br.contents & bsp::CONTENTS_WATER == 0 {
+            continue;
+        }
+        let mut lo = [f32::MIN; 3];
+        let mut hi = [f32::MAX; 3];
+        for si in br.first_side.max(0) as usize..(br.first_side.max(0) + br.num_sides.max(0)) as usize {
+            let Some(side) = sides.get(si) else { continue };
+            let Some(p) = planes.get(side.plane as usize) else { continue };
+            for k in 0..3 {
+                if p.normal[k] > 0.999 {
+                    hi[k] = hi[k].min(p.dist);
+                } else if p.normal[k] < -0.999 {
+                    lo[k] = lo[k].max(-p.dist);
+                }
+            }
+        }
+        if (0..3).all(|k| lo[k] > f32::MIN && hi[k] < f32::MAX && hi[k] > lo[k]) {
+            out.push((lo, hi));
+        }
+    }
+    out
+}
+
 pub fn world_triangles(props: &[PropSolid]) -> Vec<[[f32; 3]; 3]> {
     let mut out = Vec::new();
     for p in props {

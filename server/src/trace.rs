@@ -477,7 +477,7 @@ fn trace_grid(g: &Game, cands: &std::sync::Arc<Vec<(u32, u32, f32)>>) -> std::sy
 }
 
 fn should_collide(a: i32, b: i32) -> bool {
-    physics::groups_collide(a, b)
+    physics::trace_groups_collide(a, b)
 }
 
 fn tex_disp() -> std::sync::Arc<str> {
@@ -510,7 +510,7 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
             }
         }
     }
-    if !q.ignore_world {
+    if !q.ignore_world && q.mask & CONTENTS_SOLID != 0 {
         if let Some(d) = g.dispcol.as_ref() {
             if let Some(h) = d.trace_max(q.start, q.end, q.mins, q.maxs, if best.startsolid { 1.0 } else { best.fraction }) {
                 if h.startsolid || h.fraction < best.fraction {
@@ -525,6 +525,7 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                         best.contents = CONTENTS_SOLID;
                         best.surface_flags = 0;
                         best.texture = if h.studio { tex_studio() } else { tex_disp() };
+                        best.surface_props = if h.texinfo >= 0 { g.phys.as_ref().map(|p| p.world.texinfo_surface(h.texinfo) as i32).unwrap_or(0) } else { 0 };
                     }
                 }
             }

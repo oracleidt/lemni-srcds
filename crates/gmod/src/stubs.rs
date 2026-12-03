@@ -4,7 +4,7 @@ use mlua::{Table, Value};
 pub const META_NAMES: &[&str] = &[
     "Entity", "Player", "Weapon", "NPC", "Vehicle", "NextBot", "PhysObj", "Vector", "Angle", "VMatrix", "CEffectData", "CMoveData", "CUserCmd",
     "ConVar", "IMaterial", "ITexture", "IRestore", "ISave", "CTakeDamageInfo", "CRecipientFilter", "CSoundPatch", "File", "CNavArea", "CNavLadder",
-    "CLuaLocomotion", "PathFollower", "SurfaceInfo", "bf_read", "PhysCollide", "Color",
+    "CLuaLocomotion", "PathFollower", "SurfaceInfo", "PhysCollide", "Color",
 ];
 
 pub fn meta_id(name: &str) -> Option<i32> {

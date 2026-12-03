@@ -12,7 +12,11 @@ use crate::{INCHES_TO_METERS, METERS_TO_INCHES};
 const DEG: f32 = std::f32::consts::PI / 180.0;
 const MAX_SUBSTEP: f32 = 1.0 / 60.0 + 1e-4;
 const JOINT_EXTRA_ITERATIONS: usize = 4;
+const WATER_DENSITY: f32 = 1000.0;
+const WATER_LIN_DRAG: f32 = 1.0;
+const WATER_ANG_DRAG: f32 = 2.0;
 const JOINT_SUBSTEPS: usize = 3;
+const CONTACT_SKIN: f32 = 0.25;
 const JOINT_SUBSTEPS_FAST: usize = 8;
 const JOINT_FAST_SPEED: f32 = 500.0;
 const VEHICLE_SUBSTEPS: usize = 3;
@@ -175,6 +179,11 @@ struct BodyExtra {
     motion_lin: Vector,
     motion_ang: Vector,
     motion_on: bool,
+    volume: f32,
+    buoyancy: f32,
+    damp_set: bool,
+    damp_lin: f32,
+    damp_ang: f32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -313,6 +322,7 @@ pub struct PhysWorld {
     pairs: HashMap<(u64, u64), PairState>,
     surfaces: SurfaceProps,
     air_density: f32,
+    water: Vec<(Vector, Vector)>,
     sim_time: f32,
     step_id: u32,
     max_events: usize,
@@ -325,6 +335,7 @@ pub struct PhysWorld {
     substep_dt: f32,
     world_mode: WorldMode,
     texinfo_surface: Vec<u16>,
+    texinfo_surface2: Vec<u16>,
 }
 
 impl Default for PhysWorld {
@@ -363,6 +374,7 @@ impl PhysWorld {
             pairs: HashMap::default(),
             surfaces: SurfaceProps::new(),
             air_density: 2.0,
+            water: Vec::new(),
             sim_time: 0.0,
             step_id: 1,
             max_events: 512,
@@ -375,11 +387,30 @@ impl PhysWorld {
             substep_dt: 1.0 / 66.0,
             world_mode: WorldMode::TriMesh,
             texinfo_surface: Vec::new(),
+            texinfo_surface2: Vec::new(),
         }
     }
 
     pub fn world_body(&self) -> BodyId {
         BodyId(self.world_body)
+    }
+
+    pub fn set_water(&mut self, vols: &[([f32; 3], [f32; 3])]) {
+        self.water = vols.iter().map(|(a, b)| (to_m(*a), to_m(*b))).collect();
+    }
+
+    pub fn set_buoyancy_ratio(&mut self, id: BodyId, r: f32) {
+        let i = hidx(id.0);
+        if let Some(e) = self.extra.get_mut(i) {
+            e.buoyancy = r.max(0.0);
+        }
+        if let Some(b) = self.world.bodies.get_mut(id.0) {
+            b.wake_up(true);
+        }
+    }
+
+    pub fn buoyancy_ratio(&self, id: BodyId) -> f32 {
+        self.extra.get(hidx(id.0)).map(|e| e.buoyancy).unwrap_or(0.0)
     }
 
     pub fn set_gravity(&mut self, g: [f32; 3]) {
@@ -422,10 +453,11 @@ impl PhysWorld {
     }
 
     pub fn load_bsp_collision(&mut self, col: BspCollision) {
-        self.load_bsp_collision_surfaces(col, Vec::new());
+        self.load_bsp_collision_surfaces(col, Vec::new(), Vec::new());
     }
 
-    pub fn load_bsp_collision_surfaces(&mut self, col: BspCollision, texinfo_surface: Vec<u16>) {
+    pub fn load_bsp_collision_surfaces(&mut self, col: BspCollision, texinfo_surface: Vec<u16>, texinfo_surface2: Vec<u16>) {
+        self.texinfo_surface2 = texinfo_surface2;
         for h in std::mem::take(&mut self.world_colliders) {
             self.world.remove_collider(h);
         }
@@ -434,7 +466,8 @@ impl PhysWorld {
         match self.world_mode {
             WorldMode::TriMesh => {
                 if let Some(m) = col.models.first() {
-                    let (v, i, t) = m.mesh_tex();
+                    let (mut v, i, t) = m.mesh_tex_culled();
+                    let (i, t) = fix_tjunctions(&mut v, &i, &t);
                     for (surf, (bv, bi)) in self.split_by_surface(&v, &i, &t) {
                         if let Some(s) = mesh_shape(&bv, bi, TriMeshFlags::FIX_INTERNAL_EDGES) {
                             shapes.push((s, surf));
@@ -452,7 +485,12 @@ impl PhysWorld {
                 }
             }
         }
-        let (dv, di, dt) = col.displacement_mesh_tex();
+        let (dv, di, mut dt) = col.displacement_mesh_tex();
+        for t in dt.iter_mut() {
+            if *t >= 0 {
+                *t &= !crate::bspcol::DISP_SURFPROP2;
+            }
+        }
         for (surf, (bv, bi)) in self.split_by_surface(&dv, &di, &dt) {
             match mesh_shape(&bv, bi.clone(), TriMeshFlags::FIX_INTERNAL_EDGES_TWO_SIDED) {
                 Some(s) => shapes.push((s, surf)),
@@ -480,7 +518,15 @@ impl PhysWorld {
         if texinfo < 0 {
             return 0;
         }
-        self.texinfo_surface.get(texinfo as usize).copied().unwrap_or(0)
+        let ti = (texinfo & !crate::bspcol::DISP_SURFPROP2) as usize;
+        let first = self.texinfo_surface.get(ti).copied().unwrap_or(0);
+        if texinfo & crate::bspcol::DISP_SURFPROP2 != 0 {
+            let second = self.texinfo_surface2.get(ti).copied().unwrap_or(0);
+            if second != 0 {
+                return second;
+            }
+        }
+        first
     }
 
     #[allow(clippy::type_complexity)]
@@ -509,7 +555,7 @@ impl PhysWorld {
 
     fn surface_collider(&self, cb: ColliderBuilder, surf: u16) -> ColliderBuilder {
         let d = self.surfaces.get(surf);
-        cb.friction(d.friction.max(0.0))
+        cb.contact_skin(CONTACT_SKIN * INCHES_TO_METERS).friction(d.friction.max(0.0))
             .restitution(d.elasticity.max(0.0))
             .friction_combine_rule(CoefficientCombineRule::Multiply)
             .restitution_combine_rule(CoefficientCombineRule::Multiply)
@@ -596,7 +642,7 @@ impl PhysWorld {
         let (area, ang_basis) = self.world.bodies.get(h).map(|b| compound_drag_basis(&self.world.colliders, b)).unwrap_or_default();
         let e = self.extra_mut(h);
         let radius = (area[0].max(area[1]).max(area[2])).sqrt() * 2.0;
-        *e = BodyExtra { surface: first, drag_enabled: dyn_body, drag_coef: 1.0, ang_drag_coef: 1.0, area, ang_basis, radius, ..Default::default() };
+        *e = BodyExtra { surface: first, drag_enabled: dyn_body, drag_coef: 1.0, ang_drag_coef: 1.0, area, ang_basis, radius, volume: 0.0, buoyancy: 0.0, ..Default::default() };
         Some(BodyId(h))
     }
 
@@ -634,6 +680,7 @@ impl PhysWorld {
         let mp = build_mass_props(&s, mass, params.unit_inertia, params.mass_center, params.inertia_scale, params.rot_inertia_limit);
         let (area, ang_basis) = drag_basis(&*s, params.ortho_areas);
         let radius = s.compute_local_bounding_sphere().radius + mp.local_com.length();
+        let volume = s.mass_properties(1.0).mass();
         let cb = self.surface_collider(ColliderBuilder::new(s), params.surface).mass_properties(mp);
         self.insert_collider(cb.build(), h);
         let dyn_body = motion == MotionType::Dynamic;
@@ -647,6 +694,8 @@ impl PhysWorld {
             area,
             ang_basis,
             radius,
+            volume,
+            buoyancy: if dyn_body { 1.0 } else { 0.0 },
             ..Default::default()
         };
         Some(BodyId(h))
@@ -1215,6 +1264,26 @@ impl PhysWorld {
         if let Some(b) = self.world.bodies.get_mut(id.0) {
             b.set_gravity_scale(if enable { 1.0 } else { 0.0 }, true);
         }
+        self.apply_damping(id);
+    }
+
+    fn apply_damping(&mut self, id: BodyId) {
+        let Some((l0, a0)) = self.world.bodies.get(id.0).map(|b| (b.linear_damping(), b.angular_damping())) else { return };
+        let i = hidx(id.0);
+        if self.extra.len() <= i {
+            self.extra.resize(i + 1, BodyExtra::default());
+        }
+        if !self.extra[i].damp_set {
+            self.extra[i].damp_set = true;
+            self.extra[i].damp_lin = l0;
+            self.extra[i].damp_ang = a0;
+        }
+        let e = self.extra[i];
+        if let Some(b) = self.world.bodies.get_mut(id.0) {
+            let on = b.gravity_scale() != 0.0;
+            b.set_linear_damping(if on { e.damp_lin } else { 0.0 });
+            b.set_angular_damping(if on { e.damp_ang } else { 0.0 });
+        }
     }
 
     pub fn is_gravity_enabled(&self, id: BodyId) -> bool {
@@ -1225,6 +1294,7 @@ impl PhysWorld {
         if let Some(b) = self.world.bodies.get_mut(id.0) {
             b.set_gravity_scale(scale, true);
         }
+        self.apply_damping(id);
     }
 
     pub fn enable_collisions(&mut self, id: BodyId, enable: bool) {
@@ -1267,19 +1337,41 @@ impl PhysWorld {
     }
 
     pub fn set_damping(&mut self, id: BodyId, linear: f32, angular: f32) {
-        if let Some(b) = self.world.bodies.get_mut(id.0) {
-            b.set_linear_damping(linear.max(0.0));
-            b.set_angular_damping(angular.max(0.0));
+        if self.world.bodies.get(id.0).is_none() {
+            return;
         }
+        let i = hidx(id.0);
+        if self.extra.len() <= i {
+            self.extra.resize(i + 1, BodyExtra::default());
+        }
+        let e = &mut self.extra[i];
+        e.damp_set = true;
+        e.damp_lin = linear.max(0.0);
+        e.damp_ang = angular.max(0.0);
+        self.apply_damping(id);
     }
 
     pub fn get_damping(&self, id: BodyId) -> Option<(f32, f32)> {
+        if let Some(e) = self.extra.get(hidx(id.0)) {
+            if e.damp_set && self.world.bodies.get(id.0).is_some() {
+                return Some((e.damp_lin, e.damp_ang));
+            }
+        }
         self.world.bodies.get(id.0).map(|b| (b.linear_damping(), b.angular_damping()))
     }
 
     pub fn set_soft_ccd(&mut self, id: BodyId, distance: f32) {
         if let Some(b) = self.world.bodies.get_mut(id.0) {
             b.set_soft_ccd_prediction(distance * INCHES_TO_METERS);
+        }
+    }
+
+    pub fn set_contact_skin(&mut self, id: BodyId, skin: f32) {
+        let hs: Vec<ColliderHandle> = self.world.bodies.get(id.0).map(|b| b.colliders().to_vec()).unwrap_or_default();
+        for h in hs {
+            if let Some(c) = self.world.colliders.get_mut(h) {
+                c.set_contact_skin(skin * INCHES_TO_METERS);
+            }
         }
     }
 
@@ -1632,15 +1724,16 @@ impl PhysWorld {
                 let flip = h1 != id.0;
                 let other = if flip { h1 } else { h2 };
                 let oc = if flip { co1 } else { co2 };
+                let skin = co1.contact_skin() + co2.contact_skin();
                 for m in &rigid.manifolds {
                     let n = if m.data.normal.length_squared() > 0.25 { m.data.normal } else { co1.rotation() * m.local_n1 };
                     let n = if flip { -n } else { n };
                     for pt in &m.points {
-                        if pt.dist > 0.005 {
+                        if pt.dist > 0.005 + skin {
                             continue;
                         }
                         let p = co1.position() * pt.local_p1;
-                        out.push(BodyContact { other: BodyId(other), point: from_m(p), normal: [n.x, n.y, n.z], other_surface: oc.user_data as u16, depth: -pt.dist * METERS_TO_INCHES });
+                        out.push(BodyContact { other: BodyId(other), point: from_m(p), normal: [n.x, n.y, n.z], other_surface: oc.user_data as u16, depth: -(pt.dist - skin) * METERS_TO_INCHES });
                     }
                 }
             }
@@ -1748,12 +1841,33 @@ impl PhysWorld {
     }
 
     fn pre_substep(&mut self, dt: f32) {
+        if !self.motion_bodies.is_empty() {
+            let mut list = self.motion_bodies.clone();
+            list.sort_by_key(|h| hidx(*h));
+            list.dedup();
+            for h in list {
+                let Some(e) = self.extra.get(hidx(h)).copied() else { continue };
+                if !e.motion_on {
+                    continue;
+                }
+                if let Some(b) = self.world.bodies.get_mut(h) {
+                    if !b.is_dynamic() {
+                        continue;
+                    }
+                    let v = b.linvel() + e.motion_lin * dt;
+                    let w = b.angvel() + b.rotation() * (e.motion_ang * dt);
+                    b.set_linvel(v, true);
+                    b.set_angvel(w, true);
+                }
+            }
+        }
         let step = self.step_id;
         let rho = self.air_density;
         let max_lin = self.max_linear_speed * INCHES_TO_METERS;
         let max_ang = self.max_angular_speed * DEG;
-        let Self { world, extra, .. } = self;
-        let PhysicsWorld { islands, bodies, .. } = world;
+        let Self { world, extra, water, surfaces, .. } = self;
+        let gz = -world.gravity.z;
+        let PhysicsWorld { islands, bodies, colliders, .. } = world;
         for h in islands.active_bodies() {
             let Some(b) = bodies.get(h) else { continue };
             if !b.is_dynamic() {
@@ -1763,13 +1877,6 @@ impl PhysWorld {
             let mut v = b.linvel();
             let mut w = b.angvel();
             let mut changed = false;
-            if let Some(e) = extra.get(i) {
-                if e.motion_on {
-                    v += e.motion_lin * dt;
-                    w += b.rotation() * (e.motion_ang * dt);
-                    changed = true;
-                }
-            }
             if let Some(e) = extra.get(i) {
                 if e.drag_enabled && rho > 0.0 {
                     let inv = b.rotation().inverse();
@@ -1788,6 +1895,38 @@ impl PhysWorld {
                     if ka < 0.0 {
                         w += w * ka;
                         changed = true;
+                    }
+                }
+            }
+            if !water.is_empty() {
+                if let Some(e) = extra.get(i) {
+                    if e.buoyancy > 0.0 {
+                        let mut lo = Vector::splat(f32::MAX);
+                        let mut hi = Vector::splat(f32::MIN);
+                        for c in b.colliders().iter().take(8) {
+                            if let Some(co) = colliders.get(*c) {
+                                let a = co.compute_aabb();
+                                lo = lo.min(a.mins);
+                                hi = hi.max(a.maxs);
+                            }
+                        }
+                        if hi.z > lo.z {
+                            for (wl, wh) in water.iter() {
+                                if hi.x > wl.x && lo.x < wh.x && hi.y > wl.y && lo.y < wh.y && lo.z < wh.z && hi.z > wl.z {
+                                    let f = ((wh.z - lo.z) / (hi.z - lo.z)).clamp(0.0, 1.0);
+                                    if f > 0.0 {
+                                        let dens = surfaces.get(e.surface).density.max(1.0);
+                                        v.z += WATER_DENSITY / dens * f * gz * e.buoyancy * dt;
+                                        let k = (1.0 - f * WATER_LIN_DRAG * dt).max(0.0);
+                                        let ka = (1.0 - f * WATER_ANG_DRAG * dt).max(0.0);
+                                        v *= k;
+                                        w *= ka;
+                                        changed = true;
+                                    }
+                                    break;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1893,7 +2032,7 @@ impl PhysWorld {
                             let v2 = l2 + a2.cross(p - com2);
                             let rel = v1 - v2;
                             let approach = rel.dot(n);
-                            if approach <= best || pt.dist > approach * dt + 0.01 {
+                            if approach <= best || pt.dist > approach * dt + 0.01 + co1.contact_skin() + co2.contact_skin() {
                                 continue;
                             }
                             best = approach;
@@ -2048,6 +2187,96 @@ impl PhysWorld {
     pub fn raw_mut(&mut self) -> &mut PhysicsWorld {
         &mut self.world
     }
+}
+
+fn fix_tjunctions(v: &mut Vec<[f32; 3]>, idx: &[[u32; 3]], tex: &[i32]) -> (Vec<[u32; 3]>, Vec<i32>) {
+    const CELL: f32 = 64.0;
+    const EPS: f32 = 0.05;
+    let key = |p: [f32; 3]| [(p[0] as f64 * 64.0).round() as i64, (p[1] as f64 * 64.0).round() as i64, (p[2] as f64 * 64.0).round() as i64];
+    let mut canon: HashMap<[i64; 3], u32> = HashMap::default();
+    let mut remap = vec![0u32; v.len()];
+    for (k, p) in v.iter().enumerate() {
+        remap[k] = *canon.entry(key(*p)).or_insert(k as u32);
+    }
+    let cell_of = |p: [f32; 3]| [(p[0] / CELL).floor() as i32, (p[1] / CELL).floor() as i32, (p[2] / CELL).floor() as i32];
+    let mut grid: HashMap<[i32; 3], Vec<u32>> = HashMap::default();
+    for &c in canon.values() {
+        grid.entry(cell_of(v[c as usize])).or_default().push(c);
+    }
+    let mut out_i = Vec::with_capacity(idx.len());
+    let mut out_t = Vec::with_capacity(idx.len());
+    for (k, tri) in idx.iter().enumerate() {
+        let t = [remap[tri[0] as usize], remap[tri[1] as usize], remap[tri[2] as usize]];
+        let tx = tex.get(k).copied().unwrap_or(-1);
+        let mut poly: Vec<u32> = Vec::with_capacity(6);
+        let mut extra = false;
+        for e in 0..3 {
+            let a = t[e];
+            let b = t[(e + 1) % 3];
+            poly.push(a);
+            let pa = v[a as usize];
+            let pb = v[b as usize];
+            let d = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+            let l2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+            if l2 < 1e-6 {
+                continue;
+            }
+            let lo = cell_of([pa[0].min(pb[0]) - EPS, pa[1].min(pb[1]) - EPS, pa[2].min(pb[2]) - EPS]);
+            let hi = cell_of([pa[0].max(pb[0]) + EPS, pa[1].max(pb[1]) + EPS, pa[2].max(pb[2]) + EPS]);
+            if (hi[0] - lo[0] + 1) as i64 * (hi[1] - lo[1] + 1) as i64 * (hi[2] - lo[2] + 1) as i64 > 4096 {
+                continue;
+            }
+            let mut on: Vec<(f32, u32)> = Vec::new();
+            for x in lo[0]..=hi[0] {
+                for y in lo[1]..=hi[1] {
+                    for z in lo[2]..=hi[2] {
+                        let Some(list) = grid.get(&[x, y, z]) else { continue };
+                        for &c in list {
+                            if c == a || c == b || t.contains(&c) {
+                                continue;
+                            }
+                            let p = v[c as usize];
+                            let w = [p[0] - pa[0], p[1] - pa[1], p[2] - pa[2]];
+                            let s = (w[0] * d[0] + w[1] * d[1] + w[2] * d[2]) / l2;
+                            if s <= 1e-4 || s >= 1.0 - 1e-4 {
+                                continue;
+                            }
+                            let q = [w[0] - d[0] * s, w[1] - d[1] * s, w[2] - d[2] * s];
+                            if q[0] * q[0] + q[1] * q[1] + q[2] * q[2] < EPS * EPS {
+                                on.push((s, c));
+                            }
+                        }
+                    }
+                }
+            }
+            if !on.is_empty() {
+                on.sort_by(|x, y| x.0.total_cmp(&y.0));
+                on.dedup_by_key(|x| x.1);
+                poly.extend(on.iter().map(|x| x.1));
+                extra = true;
+            }
+        }
+        if !extra {
+            out_i.push(t);
+            out_t.push(tx);
+            continue;
+        }
+        let n = poly.len() as f32;
+        let mut cen = [0.0f32; 3];
+        for &c in &poly {
+            let p = v[c as usize];
+            cen[0] += p[0] / n;
+            cen[1] += p[1] / n;
+            cen[2] += p[2] / n;
+        }
+        let ci = v.len() as u32;
+        v.push(cen);
+        for j in 0..poly.len() {
+            out_i.push([ci, poly[j], poly[(j + 1) % poly.len()]]);
+            out_t.push(tx);
+        }
+    }
+    (out_i, out_t)
 }
 
 fn mesh_shape(v: &[[f32; 3]], i: Vec<[u32; 3]>, flags: TriMeshFlags) -> Option<SharedShape> {

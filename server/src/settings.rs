@@ -20,7 +20,6 @@ pub struct Settings {
     pub perf_report: bool,
     pub trim_memory: bool,
     pub lua_gc_pause: i32,
-    pub lua_obfuscate: i32,
     pub cpu_cores: Vec<usize>,
     pub smooth_vehicles: bool,
     pub bot_wander: bool,
@@ -64,7 +63,6 @@ impl Default for Settings {
             perf_report: false,
             trim_memory: true,
             lua_gc_pause: 200,
-            lua_obfuscate: 3,
             cpu_cores: Vec::new(),
             smooth_vehicles: true,
             bot_wander: true,
@@ -178,10 +176,6 @@ entity_hibernation_interval = 1
 cpu_cores =
 
 [security]
-; Clientside Lua obfuscation (sv_lua_obfuscate): 0 off, 1 strip comments and whitespace,
-; 2 also rename locals, 3 also encrypt strings and field names, encode numbers and
-; scramble file names so Lua dumpers such as glua-steal get unreadable files.
-lua_obfuscate = 3
 ; Protect util.Decompress against decompression bombs (the decompress crash).
 anti_decompress_crash = true
 ; Only send other players to a client when they are actually visible from its eyes,
@@ -317,7 +311,6 @@ impl Settings {
             ("security", "net_ratelimit_overrides") => self.net_ratelimit_overrides = val.trim().to_string(),
             ("security", "addon_permissions") => self.addon_permissions = n.map(|v| v.clamp(0, 2) as i32).unwrap_or(self.addon_permissions),
             ("security", "backdoor_guard") => self.backdoor_guard = n.map(|v| v.clamp(0, 2) as i32).unwrap_or(self.backdoor_guard),
-            ("security", "lua_obfuscate") => self.lua_obfuscate = n.map(|v| v.clamp(0, 3) as i32).unwrap_or(self.lua_obfuscate),
             _ => {}
         }
     }
@@ -348,9 +341,13 @@ impl Settings {
         let path = dir.join("lemni.ini");
         match std::fs::read_to_string(&path) {
             Ok(text) => {
-                let text = upgrade_old(&text);
+                let cleaned = upgrade_old(&text);
+                let changed = cleaned != text;
+                let text = cleaned;
                 if let Some(merged) = merge_missing(&text) {
                     let _ = std::fs::write(&path, merged);
+                } else if changed {
+                    let _ = std::fs::write(&path, &text);
                 }
                 Self::parse(&text, path)
             }
@@ -363,18 +360,26 @@ impl Settings {
 }
 
 fn upgrade_old(text: &str) -> String {
-    if text.to_ascii_lowercase().contains("anti_decompress_crash") {
-        return text.to_string();
-    }
     let mut out = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         let t = line.trim();
-        let is_old = t.split_once('=').is_some_and(|(k, v)| k.trim().eq_ignore_ascii_case("lua_obfuscate") && v.trim() == "0");
-        if is_old {
-            out.push_str(&line.replacen('0', "3", 1));
-        } else {
-            out.push_str(line);
+        let key = t.split_once('=').map(|(k, _)| k.trim().to_ascii_lowercase());
+        if key.as_deref() == Some("lua_obfuscate") || key.as_deref() == Some("lua_refresh") {
+            continue;
         }
+        if t.starts_with(';') {
+            let l = t.to_ascii_lowercase();
+            if l.contains("lua obfuscation")
+                || l.starts_with("; 2 also rename locals")
+                || l.starts_with("; scramble file names")
+                || l.starts_with("; lua auto refresh:")
+                || l.starts_with("; as soon as you save them.")
+                || l.starts_with("; -luarefresh / -disableluarefresh")
+            {
+                continue;
+            }
+        }
+        out.push_str(line);
     }
     out
 }

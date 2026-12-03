@@ -222,8 +222,8 @@ end
 
 local base_tdi = EntityMeta.TakeDamageInfo
 function EntityMeta:TakeDamageInfo(dmg)
-	base_tdi(self, dmg)
-	if not IsValid(self) or not dmg then return end
+	local took = base_tdi(self, dmg)
+	if not IsValid(self) or not dmg then return took end
 	local i = IDX[self]
 	if israg_i(i) then
 		local f = dmg:GetDamageForce()
@@ -235,6 +235,7 @@ function EntityMeta:TakeDamageInfo(dmg)
 			E.setvec(i, "physrag_force", f.x, f.y, f.z)
 		end
 	end
+	return took
 end
 
 function game.RemoveRagdolls()

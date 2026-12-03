@@ -240,7 +240,8 @@ impl PathId {
         Some(match s.to_ascii_uppercase().as_str() {
             "GAME" => Self::Game,
             "MOD" => Self::Mod,
-            "LUA" | "LSV" | "LCL" => Self::Lua,
+            "LUA" | "LSV" => Self::Lua,
+            "LCL" => Self::Nothing,
             "DATA" => Self::Data,
             "DOWNLOAD" => Self::Download,
             "BASE_PATH" => Self::BasePath,

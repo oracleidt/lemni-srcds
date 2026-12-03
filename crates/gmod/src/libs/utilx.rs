@@ -295,7 +295,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     u.set("Compress", lua.create_function(|lua, s: mlua::String| {
         let b = s.as_bytes();
         if b.is_empty() {
-            return Ok(Value::Nil);
+            return Ok(Value::String(lua.create_string("")?));
         }
         match compress(&b) {
             Some(d) => Ok(Value::String(lua.create_string(&d)?)),
@@ -310,6 +310,9 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             _ => None,
         };
         let max = max.filter(|m| *m > 0.0).map(|m| m as u64);
+        if s.as_bytes().is_empty() {
+            return Ok(Value::String(lua.create_string("")?));
+        }
         match decompress(&s.as_bytes(), max) {
             Some(d) => Ok(Value::String(lua.create_string(&d)?)),
             None => Ok(Value::Nil),
@@ -361,7 +364,14 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         let prev = sh.ext.timer_cycle.replace(now);
         Ok(prev.map(|p| now.duration_since(p).as_secs_f64() * 1000.0).unwrap_or(0.0))
     })?)?;
-    u.set("IsValidModel", lua.create_function(|lua, m: Value| Ok(match m { Value::String(s) => valid_model(lua, &s.to_string_lossy()), _ => false }))?)?;
+    u.set("IsValidModel", lua.create_function(|lua, m: Value| -> mlua::Result<mlua::MultiValue> {
+        let ok = match m {
+            Value::String(s) if s.as_bytes().is_empty() => return Ok(mlua::MultiValue::new()),
+            Value::String(s) => valid_model(lua, &s.to_string_lossy()),
+            _ => false,
+        };
+        Ok(mlua::MultiValue::from_iter([Value::Boolean(ok)]))
+    })?)?;
     u.set("IsModelLoaded", lua.create_function(|lua, m: String| Ok(valid_model(lua, &m)))?)?;
     u.set("IsValidProp", lua.create_function(|lua, m: Value| {
         let Value::String(s) = m else { return Ok(false) };

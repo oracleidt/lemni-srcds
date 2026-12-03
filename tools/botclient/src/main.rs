@@ -96,6 +96,7 @@ struct Bot {
     cmd: UserCmd,
     spawn_count: i32,
     lua: LuaState,
+    full_at: Option<f32>,
 }
 
 impl Bot {
@@ -401,7 +402,24 @@ impl Bot {
             let prev = UserCmd::default();
             self.cmd.command_number += 1;
             self.cmd.tick_count = self.last_tick - std::env::var("BOT_TICK_DELAY").ok().and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
-            if std::env::var_os("BOT_STILL").is_some() {
+            if let Ok(sched) = std::env::var("BOT_SCHED") {
+                let full = *self.full_at.get_or_insert(t);
+                let rel = t - full;
+                self.cmd.viewangles = [std::env::var("BOT_PITCH").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0), 0.0, 0.0];
+                self.cmd.forwardmove = 0.0;
+                self.cmd.sidemove = 0.0;
+                let mut b = 0;
+                for part in sched.split(',') {
+                    let mut it = part.split(':');
+                    let (Some(range), Some(btn)) = (it.next(), it.next()) else { continue };
+                    let mut r = range.split('-');
+                    let (Some(a), Some(z)) = (r.next().and_then(|v| v.parse::<f32>().ok()), r.next().and_then(|v| v.parse::<f32>().ok())) else { continue };
+                    if rel >= a && rel < z {
+                        b |= btn.parse::<i32>().unwrap_or(0);
+                    }
+                }
+                self.cmd.buttons = b;
+            } else if std::env::var_os("BOT_STILL").is_some() {
                 self.cmd.viewangles = [0.0, 0.0, 0.0];
                 self.cmd.forwardmove = 0.0;
                 self.cmd.buttons = 0;
@@ -467,7 +485,7 @@ fn main() -> Result<()> {
                     dump: if id == 0 { lua_dump.clone() } else { None },
                     watch: None,
                 };
-                let mut b = Bot { id, sock, server, chan: None, reasm: split::Reassembler::default(), signon: 2, last_tick: 0, snap_tick: 0, cmd: UserCmd::default(), spawn_count: 0, lua };
+                let mut b = Bot { id, sock, server, chan: None, reasm: split::Reassembler::default(), signon: 2, last_tick: 0, snap_tick: 0, cmd: UserCmd::default(), spawn_count: 0, lua, full_at: None };
                 match b.handshake() {
                     Ok(()) => {
                         stats.connected.fetch_add(1, Ordering::Relaxed);

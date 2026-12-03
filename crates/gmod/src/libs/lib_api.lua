@@ -476,7 +476,8 @@ game = game or {}
 function game.Get3DSkyboxInfo()
 	local cam = ents.FindByClass("sky_camera")[1]
 	if not IsValid(cam) then return nil end
-	local kv = cam:GetKeyValues()
+	local st = I.STATE[cam]
+	local kv = st and st.kv or {}
 	return { origin = cam:GetPos(), scale = tonumber(kv.scale or "16") or 16 }
 end
 
@@ -613,16 +614,28 @@ if PhysMeta then
 		mt:SetAngles(to)
 		return (mt * mf:GetInverseTR() * cur):GetAngles()
 	end
-	function PhysMeta:SetBuoyancyRatio(r) local d = pd(self) if d then d.buoyancy = tonumber(r) or 0 end end
+	function PhysMeta:SetBuoyancyRatio(r) local d = pd(self) r = tonumber(r) or 0 if d then d.buoyancy = r end if __lemni_phys_buoyancy then __lemni_phys_buoyancy(self, r) end end
 	function PhysMeta:GetBuoyancyRatio() local d = pd(self) return d and d.buoyancy or 0 end
-	function PhysMeta:SetDragCoefficient(c) local d = pd(self) if d then d.dragcoef = tonumber(c) or 1 end end
-	function PhysMeta:SetAngleDragCoefficient(c) local d = pd(self) if d then d.angdragcoef = tonumber(c) or 1 end end
+	local raw_dragc, raw_adragc = PhysMeta.SetDragCoefficient, PhysMeta.SetAngleDragCoefficient
+	function PhysMeta:SetDragCoefficient(c) local d = pd(self) if d then d.dragcoef = tonumber(c) or 1 end if raw_dragc then raw_dragc(self, c) end end
+	function PhysMeta:SetAngleDragCoefficient(c) local d = pd(self) if d then d.angdragcoef = tonumber(c) or 1 end if raw_adragc then raw_adragc(self, c) end end
 	function PhysMeta:SetContents(c) local d = pd(self) if d then d.contents = floor(tonumber(c) or 0) end end
 	local raw_contents = PhysMeta.GetContents
 	function PhysMeta:GetContents() local d = pd(self) if d and d.contents then return d.contents end return raw_contents and raw_contents(self) or (CONTENTS_SOLID or 1) end
 	function PhysMeta:GetSpeedDamping() local d = pd(self) return d and d.damping and d.damping[1] or 0 end
 	function PhysMeta:GetRotDamping() local d = pd(self) return d and d.damping and d.damping[2] or 0 end
 	function PhysMeta:GetSurfaceArea()
+		local cv = self.GetMeshConvexes and self:GetMeshConvexes()
+		if cv and #cv > 0 then
+			local area = 0
+			for _, verts in ipairs(cv) do
+				for k = 1, #verts - 2, 3 do
+					local p1, p2, p3 = verts[k].pos, verts[k + 1].pos, verts[k + 2].pos
+					area = area + (p2 - p1):Cross(p3 - p1):Length() * 0.5
+				end
+			end
+			return area
+		end
 		local mn, mx = self:GetAABB()
 		if not mn then return 0 end
 		local s = mx - mn

@@ -6,7 +6,7 @@ E.hib_policy = E.hib_policy or setmetatable({}, { __mode = "k" })
 E.hib_class = E.hib_class or {}
 
 local SETTINGS = {
-	"backdoor_guard", "anti_esp", "anti_esp_bypass", "anti_bhop", "anti_decompress_crash", "sv_lua_obfuscate", "sv_lua_bundle",
+	"backdoor_guard", "anti_esp", "anti_esp_bypass", "anti_bhop", "anti_decompress_crash", "sv_lua_bundle",
 	"net_ratelimit", "net_ratelimit_bytes", "net_ratelimit_overrides", "addon_permissions",
 	"lemni_acoustics", "lemni_acoustics_range", "lemni_entity_streaming", "lemni_entity_streaming_distance",
 	"lemni_entity_hibernation", "lemni_entity_hibernation_distance", "lemni_entity_hibernation_interval",

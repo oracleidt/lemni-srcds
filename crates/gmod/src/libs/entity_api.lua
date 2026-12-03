@@ -220,8 +220,9 @@ function EntityMeta:SetColor4Part(r, g, b, a)
 	if mv and i < 8192 then
 		local sl = E.MSLOT["prop:m_clrRender"]
 		if sl == nil then sl = E.mslot("prop:m_clrRender") end
-		if sl and band(mv[i * 2 + (sl >= 32 and 1 or 0)], bit.lshift(1, sl % 32)) ~= 0 and E.MIR[i * 64 + sl] == (v >= 2147483648 and v - 4294967296 or v) then return end
+		if sl and band(mv[i * 2 + (sl >= 32 and 1 or 0)], bit.lshift(1, sl % 32)) ~= 0 and E.MIR[i * 64 + sl] == (v >= 2147483648 and v - 4294967296 or v) then I.COLORSET[self] = true return end
 	end
+	I.COLORSET[self] = true
 	E.setint(i, "color", v)
 end
 
@@ -592,7 +593,19 @@ function EntityMeta:GetMomentaryRotButtonPos()
 end
 function EntityMeta:SetModelName(n) state(self).modelname = tostring(n or "") E.MNGEN = (E.MNGEN or 0) + 1 end
 local raw_getmodel = EntityMeta.GetModel
-function EntityMeta:GetModel() local s = STATE[self] if s and s.modelname then return s.modelname end return raw_getmodel(self) end
+local MLOW = setmetatable({}, { __index = function(t, k) local v = string.lower(k) t[k] = v return v end })
+function EntityMeta:GetModel()
+	local s = STATE[self]
+	local m
+	if s and s.modelname then m = s.modelname else
+		local t = TABLES[self]
+		if t and t.WorldModel == "" and t.Primary then return "" end
+		m = raw_getmodel(self)
+	end
+	if m == nil then return end
+	if type(m) == "string" then return MLOW[m] end
+	return m
+end
 local raw_setmodel = EntityMeta.SetModel
 function EntityMeta:SetModel(m) local s = STATE[self] if s then s.modelname = nil end raw_setmodel(self, m) end
 function EntityMeta:GetSubModels()
@@ -1294,7 +1307,11 @@ end
 function EntityMeta:GetSequenceInfo(i)
 	local s = seqinfo(self, i)
 	if not s then return nil end
-	return { label = s.name, activityname = s.act, activity = s.actid or self:GetSequenceActivity(i), actweight = s.weight, flags = s.flags, numevents = 0, numblends = s.blends or 1, bbmin = V(n3(s.bbmin or {})), bbmax = V(n3(s.bbmax or {})), fadeintime = s.fadein or 0.2, fadeouttime = s.fadeout or 0.2, localentrynode = s.entry or 0, localexitnode = s.exit or 0, nodeflags = s.nodeflags or 0, lastframe = (s.frames or 1) - 1, nextseq = -1, pose = 0, cycleposeindex = -1, anims = s.anims and #s.anims > 0 and { unpack(s.anims) } or { floor(tonumber(i) or num(self, "prop:m_nSequence", 0)) }, groupsize = { 1, 1 }, paramindex = { -1, -1 }, paramstart = { 0, 0 }, paramend = { 0, 0 }, paramparent = 0 }
+	local nev = s.events and #s.events or 0
+	local fl = s.flags or 0
+	if (s.act or "") ~= "" then fl = bit.bor(fl, 0x1000) end
+	if nev > 0 then fl = bit.bor(fl, 0x2000) end
+	return { label = s.name, activityname = s.act, activity = (s.actid and s.actid >= 0) and s.actid or self:GetSequenceActivity(i), actweight = s.weight, flags = fl, numevents = nev, numblends = s.blends or 1, bbmin = V(n3(s.bbmin or {})), bbmax = V(n3(s.bbmax or {})), fadeintime = s.fadein or 0.2, fadeouttime = s.fadeout or 0.2, localentrynode = s.entry or 0, localexitnode = s.exit or 0, nodeflags = s.nodeflags or 0, lastframe = (s.frames or 1) - 1, nextseq = -1, pose = 0, cycleposeindex = -1, anims = s.anims and #s.anims > 0 and { unpack(s.anims) } or { floor(tonumber(i) or num(self, "prop:m_nSequence", 0)) }, groupsize = { 1, 1 }, paramindex = { -1, -1 }, paramstart = { 0, 0 }, paramend = { 0, 0 }, paramparent = 0 }
 end
 function EntityMeta:FindTransitionSequence(cur, goal)
 	local m = emdl(self)
@@ -2255,7 +2272,7 @@ local function propdata(model)
 end
 I.propdata = propdata
 function EntityMeta:GetPropData() return propdata(self:GetModel()) end
-local PROP_CLASSES = { prop_physics = true, prop_physics_multiplayer = true, prop_physics_override = true, prop_physics_respawnable = true }
+local PROP_CLASSES = { prop_physics = true, prop_physics_multiplayer = true, prop_physics_override = true, prop_physics_respawnable = true, prop_dynamic = true, prop_dynamic_override = true }
 local raw_spawn = EntityMeta.Spawn
 function EntityMeta:Spawn(...)
 	local first = not (STATE[self] and STATE[self].spawned)
@@ -2269,6 +2286,11 @@ function EntityMeta:Spawn(...)
 			E.setint(i, "maxhealth", floor(hp))
 		end
 		if i and num(self, "prop:m_takedamage", 0) == 0 then E.setint(i, "prop:m_takedamage", self:Health() > 0 and 2 or 1) end
+		if i and self:Health() <= 0 and num(self, "maxhealth", 0) == 0 then E.setint(i, "maxhealth", 1) end
+	elseif first and not self:IsPlayer() and not self:IsNPC() and not self:IsNextBot() then
+		local i = ix(self)
+		local m = self:GetModel()
+		if i and m and string.sub(m, -4) == ".mdl" and num(self, "prop:m_takedamage", 0) == 0 then E.setint(i, "prop:m_takedamage", 1) end
 	end
 	return r
 end

@@ -843,7 +843,6 @@ function NextBotMeta:StartActivity(act)
 	if seq and seq >= 0 then
 		self:ResetSequence(seq)
 		state(self).seqfinished = false
-		state(self).animtime = CurTime()
 	end
 end
 function NextBotMeta:BodyMoveXY()
@@ -913,17 +912,17 @@ end
 local base_tdi = EntityMeta.TakeDamageInfo
 function EntityMeta:TakeDamageInfo(dmg)
 	if not self:IsNextBot() then return base_tdi(self, dmg) end
-	if not valid(self) then return end
+	if not valid(self) then return false end
 	local s = nbs(self)
-	if s.dead then return end
-	if hook.Run("EntityTakeDamage", self, dmg) == true then return end
+	if s.dead then return false end
 	local r = call_ent(self, "OnTakeDamage", dmg)
-	if r ~= nil then return end
+	if r ~= nil then return (tonumber(r) or 0) > 0 end
 	local amount = dmg:GetDamage()
-	if amount <= 0 then return end
+	if amount <= 0 then return false end
 	local acc = (s.dmgacc or 0) + amount
 	local whole = floor(acc)
 	s.dmgacc = acc - whole
+	if whole <= 0 then return false end
 	local hp = self:Health() - whole
 	E.setint(IDX[self], "health", hp)
 	call_ent(self, "OnInjured", dmg)
@@ -933,6 +932,7 @@ function EntityMeta:TakeDamageInfo(dmg)
 		others_killed(self, dmg)
 		call_ent(self, "OnKilled", dmg)
 	end
+	return true
 end
 
 local function seqinfo(e, seq)
@@ -949,11 +949,9 @@ function EntityMeta:FrameAdvance(interval)
 	if npc_frameadvance and npc_anim(self, i) then return npc_frameadvance(self, interval) end
 	local st = state(self)
 	local now = CurTime()
-	interval = tonumber(interval) or 0
-	if interval <= 0 then
-		interval = now - (st.animtime or now)
-		if interval <= 0.001 then st.animtime = st.animtime or now return 0 end
-	end
+	if not st.animtime then st.animtime = now return 0 end
+	interval = now - st.animtime
+	if interval <= 0.001 then return 0 end
 	st.animtime = now
 	interval = min(interval, 0.2)
 	local sq = seqinfo(self, num(self, "prop:m_nSequence"))
@@ -974,10 +972,11 @@ function EntityMeta:FrameAdvance(interval)
 	return interval
 end
 function EntityMeta:IsSequenceFinished() local i = IDX[self] if npc_seqfinished and i and npc_anim(self, i) then return npc_seqfinished(self) end return state(self).seqfinished == true end
+local npc_resetinfo = EntityMeta.ResetSequenceInfo
 function EntityMeta:ResetSequenceInfo()
+	if npc_resetinfo then npc_resetinfo(self) end
 	local st = state(self)
 	st.seqfinished = false
-	st.animtime = CurTime()
 end
 function EntityMeta:GetSequenceGroundSpeed(seq)
 	local sq = seqinfo(self, seq == nil and num(self, "prop:m_nSequence") or seq)
@@ -997,9 +996,7 @@ end
 local base_resetseq = EntityMeta.ResetSequence
 function EntityMeta:ResetSequence(seq)
 	base_resetseq(self, seq)
-	local st = state(self)
-	st.seqfinished = false
-	st.animtime = CurTime()
+	state(self).seqfinished = false
 end
 local base_setpose = EntityMeta.SetPoseParameter
 function EntityMeta:SetPoseParameter(name, v)

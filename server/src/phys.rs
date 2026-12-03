@@ -73,6 +73,10 @@ fn unpatched_material(name: &str) -> Option<String> {
 }
 
 fn vmt_surfaceprop(vfs: &vfs::Vfs, name: &str, depth: u32) -> Option<String> {
+    vmt_key(vfs, name, depth, "$surfaceprop")
+}
+
+fn vmt_key(vfs: &vfs::Vfs, name: &str, depth: u32, key: &str) -> Option<String> {
     if depth > 4 {
         return None;
     }
@@ -85,25 +89,25 @@ fn vmt_surfaceprop(vfs: &vfs::Vfs, name: &str, depth: u32) -> Option<String> {
     }
     let Some(data) = vfs.read(&path, vfs::PathId::Game) else {
         let base = unpatched_material(name)?;
-        return vmt_surfaceprop(vfs, &base, depth + 1);
+        return vmt_key(vfs, &base, depth + 1, key);
     };
     let text = String::from_utf8_lossy(&data);
     let blocks = physics::parse_kv(&text);
-    fn find(b: &physics::KvBlock) -> Option<String> {
-        if let Some(v) = b.get("$surfaceprop") {
+    fn find(b: &physics::KvBlock, key: &str) -> Option<String> {
+        if let Some(v) = b.get(key) {
             return Some(v.to_string());
         }
-        b.children.iter().find_map(find)
+        b.children.iter().find_map(|c| find(c, key))
     }
     for b in &blocks {
-        if let Some(v) = find(b) {
+        if let Some(v) = find(b, key) {
             return Some(v);
         }
     }
     let first = blocks.first()?;
     if first.name.eq_ignore_ascii_case("patch") {
         let inc = first.get("include")?.to_string();
-        return vmt_surfaceprop(vfs, &inc, depth + 1);
+        return vmt_key(vfs, &inc, depth + 1, key);
     }
     None
 }
@@ -130,8 +134,22 @@ impl PhysState {
                         s
                     })
                     .collect();
+                let mut cache2: HashMap<String, u16> = HashMap::default();
+                let table2: Vec<u16> = col
+                    .texinfo_names
+                    .iter()
+                    .map(|n| {
+                        let key = n.to_ascii_lowercase();
+                        if let Some(&s) = cache2.get(&key) {
+                            return s;
+                        }
+                        let s = vfs.and_then(|v| vmt_key(v, &key, 0, "$surfaceprop2")).map(|sp| world.surfaces().index_of(&sp)).unwrap_or(0);
+                        cache2.insert(key, s);
+                        s
+                    })
+                    .collect();
                 tracing::info!("physics: {}/{} texinfos have a surfaceprop", table.iter().filter(|s| **s != 0).count(), table.len());
-                world.load_bsp_collision_surfaces(col, table);
+                world.load_bsp_collision_surfaces(col, table, table2);
             }
             Err(e) => tracing::warn!("physics: map collision failed: {e}"),
         }
@@ -735,6 +753,32 @@ pub fn phys_get(g: &Game, idx: usize, key: &str) -> Option<gmod::engine::EVal> {
     }
     let (bone, key) = split_bone(key);
     let key = key.as_str();
+    if key == "phys_convexes" {
+        let model = g.model_name(idx)?.to_ascii_lowercase().replace('\\', "/");
+        let vfs = g.vfs.as_ref()?;
+        let data = vfs.read(&format!("{}.phy", model.strip_suffix(".mdl").unwrap_or(&model)), vfs::PathId::Game)?;
+        let phy = PhyFile::parse(&data).ok()?;
+        let solids: Vec<&physics::PhySolid> = match bone {
+            Some(n) if g.is_ragdoll(idx) => phy.solids.get(n).into_iter().collect(),
+            _ if g.is_ragdoll(idx) => phy.solids.first().into_iter().collect(),
+            _ => phy.solids.iter().collect(),
+        };
+        let mut out = String::new();
+        for s in solids {
+            for hull in &s.convexes {
+                if hull.len() < 4 {
+                    continue;
+                }
+                for t in physics::hull_triangles(hull) {
+                    for v in t {
+                        out.push_str(&format!("{} {} {} ", v[0], v[1], v[2]));
+                    }
+                }
+                out.push(';');
+            }
+        }
+        return Some(EVal::Str(out));
+    }
     let body = match bone {
         Some(n) => g.phys_ragdoll_body(idx, n).or(if n == 0 { g.phys_body(idx) } else { None }),
         None => g.phys_body(idx),
@@ -970,6 +1014,7 @@ pub fn phys_set(g: &mut Game, idx: usize, key: &str, v: gmod::engine::EVal) -> b
             }
         }
         "phys_gravity" => p.world.enable_gravity(b, truthy(&v)),
+        "phys_buoyancy" => p.world.set_buoyancy_ratio(b, num(&v) as f32),
         "phys_motion_lin" => {
             if let Some(a) = vec(&v) {
                 p.world.add_motion_accel(b, Some(a), None);

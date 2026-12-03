@@ -825,6 +825,28 @@ impl Runtime {
             }
         }
         for path in &changed {
+            self.refresh_one(path);
+        }
+        changed
+    }
+
+    pub fn refresh_file(&self, path: &str) -> bool {
+        let vfs = self.shared.lock().vfs.clone();
+        if !vfs.exists(path, PathId::Game) {
+            return false;
+        }
+        let included = self.shared.lock().included.contains_key(path);
+        if included {
+            if let Some(now) = vfs.disk_path(path, PathId::Game).and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok()) {
+                self.shared.lock().included.insert(path.to_string(), Some(now));
+            }
+            self.refresh_one(&path.to_string());
+        }
+        true
+    }
+
+    fn refresh_one(&self, path: &String) {
+        {
             let f: Option<mlua::Function> = crate::ienv(&self.lua).get("__lemni_autorefresh").ok();
             let rooted = self.shared.lock().refresh_handled.contains(path);
             let handled = match f.map(|f| f.call::<Option<bool>>((path.as_str(), rooted))) {
@@ -840,7 +862,6 @@ impl Runtime {
                 self.print(&format!("Unhandled Lua Refresh: [NAME:{rel}] [TYPE:!UNKNOWN]\n"));
             }
         }
-        changed
     }
 
     pub fn take_console_queue(&self) -> Vec<String> {

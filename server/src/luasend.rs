@@ -17,13 +17,6 @@ const STOCK_GAMEMODES: &[&str] = &["base", "sandbox", "terrortown"];
 const RESCUE_THRESHOLD: usize = 48 * 1024;
 
 pub fn register_cvars(r: &cvar::Registry) {
-    r.register(
-        "sv_lua_obfuscate",
-        "3",
-        0,
-        "Obfuscate clientside Lua from addons/ folders and non-stock gamemodes before sending: 0 off, 1 strip comments and whitespace (line numbers kept), 2 also rename locals, 3 also encrypt every string and field name per file, encode numbers, pack each file on one line and compile it under a scrambled name (files that cannot be transformed safely fall back to level 2). Applies to files registered after the change.",
-    );
-    r.register("sv_lua_obfuscate_seed", "0", 0, "Seed for sv_lua_obfuscate 2 local names. 0 = new names every process start (clients re-download after a restart), other values keep names and client caches stable.");
     r.register_bounded("sv_lua_compress_level", "9", 0, "LZMA level used for clientside Lua sent to clients (stock server uses 5).", Some(0.0), Some(9.0));
     r.register_bounded("sv_lua_send_fragments", "0", 0, "Reliable fragments per packet while a client downloads clientside Lua. 0 keeps the netchannel default.", Some(0.0), Some(31.0));
     r.register("lemni_bot_wander", "0", 0, "Bots walk around on their own (lemni.ini gameplay bot_wander).");
@@ -65,14 +58,13 @@ struct Entry {
     path: String,
     hash: Hash,
     len: usize,
-    obfuscated: bool,
     data: Mutex<Option<Vec<u8>>>,
     blob: OnceLock<Option<Arc<Vec<u8>>>>,
 }
 
 impl Entry {
-    fn new(path: String, hash: Hash, data: Vec<u8>, obfuscated: bool) -> Self {
-        Self { path, hash, len: data.len(), obfuscated, data: Mutex::new(Some(data)), blob: OnceLock::new() }
+    fn new(path: String, hash: Hash, data: Vec<u8>) -> Self {
+        Self { path, hash, len: data.len(), data: Mutex::new(Some(data)), blob: OnceLock::new() }
     }
 
     fn blob(&self, level: u32) -> Option<Arc<Vec<u8>>> {
@@ -114,15 +106,6 @@ fn with_nul(mut v: Vec<u8>) -> Vec<u8> {
     v
 }
 
-fn path_seed(seed: u64, path: &str) -> u64 {
-    let mut h = 0xcbf2_9ce4_8422_2325u64 ^ seed;
-    for b in path.bytes() {
-        h ^= b.to_ascii_lowercase() as u64;
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    h
-}
-
 #[derive(Default)]
 struct Slot {
     epoch: Option<Instant>,
@@ -134,40 +117,33 @@ struct Slot {
 #[derive(Default, Clone, Copy)]
 pub struct Stats {
     pub files: usize,
-    pub obfuscated: usize,
     pub raw_bytes: usize,
     pub sent_bytes: usize,
 }
 
 pub struct LuaSend {
     store: Arc<Mutex<HashMap<Hash, Arc<Entry>>>>,
-    transformed: HashMap<(Hash, u8, u64), Hash>,
+    transformed: HashMap<Hash, Hash>,
     slots: Vec<Slot>,
-    seed: u64,
     pub stats: Stats,
 }
 
 struct Prepared {
     raw_key: Hash,
-    file_mode: u8,
     entry: Arc<Entry>,
-    obfuscated: bool,
 }
 
 impl LuaSend {
     pub fn new(max_clients: usize) -> Self {
-        Self { store: Arc::new(Mutex::new(HashMap::new())), transformed: HashMap::new(), slots: (0..max_clients).map(|_| Slot::default()).collect(), seed: rand::random::<u64>() | 1, stats: Stats::default() }
+        Self { store: Arc::new(Mutex::new(HashMap::new())), transformed: HashMap::new(), slots: (0..max_clients).map(|_| Slot::default()).collect(), stats: Stats::default() }
     }
 
-    fn settings(&self, cvars: &cvar::Registry) -> (u8, u64, u32) {
-        let mode = cvars.int("sv_lua_obfuscate").clamp(0, 3) as u8;
-        let seed = cvars.string("sv_lua_obfuscate_seed").trim().parse::<u64>().ok().filter(|s| *s != 0).unwrap_or(0x6c65_6d6e_695f_6f62);
-        let level = cvars.int("sv_lua_compress_level").clamp(0, 9) as u32;
-        (mode, seed, level)
+    fn compress_level(cvars: &cvar::Registry) -> u32 {
+        cvars.int("sv_lua_compress_level").clamp(0, 9) as u32
     }
 
     pub fn register_files(&mut self, vfs: &vfs::Vfs, cvars: &cvar::Registry, files: &[String]) -> Vec<Option<Hash>> {
-        let (mode, seed, level) = self.settings(cvars);
+        let level = Self::compress_level(cvars);
         let t0 = Instant::now();
         let store = self.store.clone();
         let transformed = &self.transformed;
@@ -175,33 +151,28 @@ impl LuaSend {
             .par_iter()
             .map(|f| {
                 let raw = vfs.read(f, vfs::PathId::Game)?;
-                let file_mode = if mode > 0 && is_custom(vfs, f) { mode } else { 0 };
                 let raw_key = sha(&raw);
-                if let Some(h) = transformed.get(&(raw_key, file_mode, seed)) {
+                if let Some(h) = transformed.get(&raw_key) {
                     if let Some(e) = store.lock().get(h).cloned() {
-                        return Some(Prepared { raw_key, file_mode, obfuscated: e.obfuscated, entry: e });
+                        return Some(Prepared { raw_key, entry: e });
                     }
                 }
-                let (data, obfuscated) = prepare(f, &raw, file_mode, seed, level);
+                let data = prepare(f, &raw, level);
                 let hash = sha(&data);
                 let existing = store.lock().get(&hash).cloned();
-                let entry = existing.unwrap_or_else(|| Arc::new(Entry::new(f.clone(), hash, data, obfuscated)));
-                Some(Prepared { raw_key, file_mode, entry, obfuscated })
+                let entry = existing.unwrap_or_else(|| Arc::new(Entry::new(f.clone(), hash, data)));
+                Some(Prepared { raw_key, entry })
             })
             .collect();
         let mut out = Vec::with_capacity(files.len());
         let mut fresh: Vec<Arc<Entry>> = Vec::new();
-        let mut obf = 0usize;
         {
             let mut st = self.store.lock();
             for (f, p) in files.iter().zip(prepared) {
                 match p {
                     Some(p) => {
-                        self.transformed.insert((p.raw_key, p.file_mode, seed), p.entry.hash);
+                        self.transformed.insert(p.raw_key, p.entry.hash);
                         if !st.contains_key(&p.entry.hash) {
-                            if p.obfuscated {
-                                obf += 1;
-                            }
                             st.insert(p.entry.hash, p.entry.clone());
                             fresh.push(p.entry.clone());
                         }
@@ -216,9 +187,8 @@ impl LuaSend {
                 }
             }
         }
-        self.stats.obfuscated += obf;
         if !fresh.is_empty() {
-            info!("registered {} clientside Lua files ({} new, {} obfuscated, mode {mode}) in {:?}", files.len(), fresh.len(), obf, t0.elapsed());
+            info!("registered {} clientside Lua files ({} new) in {:?}", files.len(), fresh.len(), t0.elapsed());
             let spawned = std::thread::Builder::new().name("luasend-compress".into()).spawn(move || {
                 let t0 = Instant::now();
                 let mut bytes = 0usize;
@@ -257,7 +227,7 @@ impl LuaSend {
             let mut st = self.store.lock();
             for (p, data) in table {
                 let hash = sha(&data);
-                let e = st.entry(hash).or_insert_with(|| Arc::new(Entry::new(p.clone(), hash, data, false))).clone();
+                let e = st.entry(hash).or_insert_with(|| Arc::new(Entry::new(p.clone(), hash, data))).clone();
                 if e.blob.get().is_none() {
                     fresh.push(e);
                 }
@@ -279,7 +249,7 @@ impl LuaSend {
     }
 
     pub fn level(&self, cvars: &cvar::Registry) -> u32 {
-        self.settings(cvars).2
+        Self::compress_level(cvars)
     }
 
     fn lookup(&self, hash: &Hash) -> Option<Arc<Entry>> {
@@ -291,52 +261,34 @@ impl LuaSend {
         if sha(&data) != *hash {
             return None;
         }
-        let e = Arc::new(Entry::new(path.to_string(), *hash, data, false));
+        let e = Arc::new(Entry::new(path.to_string(), *hash, data));
         self.store.lock().insert(*hash, e.clone());
         Some(e)
     }
 }
 
-fn prepare(path: &str, raw: &[u8], mode: u8, seed: u64, level: u32) -> (Vec<u8>, bool) {
-    let text = std::str::from_utf8(raw).ok();
-    let mut candidates: Vec<(Option<glua::minify::Level>, bool)> = Vec::new();
-    match mode {
-        3 => candidates.extend([(Some(glua::minify::Level::Strong), true), (Some(glua::minify::Level::Rename), true), (Some(glua::minify::Level::Strip), true)]),
-        2 => candidates.extend([(Some(glua::minify::Level::Rename), true), (Some(glua::minify::Level::Strip), true)]),
-        1 => candidates.push((Some(glua::minify::Level::Strip), true)),
-        _ => {}
+fn prepare(path: &str, raw: &[u8], level: u32) -> Vec<u8> {
+    let plain = with_nul(raw.to_vec());
+    if raw.len() <= RESCUE_THRESHOLD {
+        return plain;
     }
-    candidates.push((None, false));
-    if raw.len() > RESCUE_THRESHOLD {
-        candidates.extend([(Some(glua::minify::Level::Strip), true), (Some(glua::minify::Level::Rename), true)]);
+    let fits = |d: &[u8]| gmod::lzma_compress(d, level).is_some_and(|c| c.len() + gmod::HASH_LEN <= gmod::STOCK_MAX_BLOB);
+    if fits(&plain) {
+        return plain;
     }
-    let mut first: Option<(Vec<u8>, bool)> = None;
-    for (lvl, obf) in candidates {
-        let data = match (lvl, text) {
-            (None, _) => with_nul(raw.to_vec()),
-            (Some(l), Some(t)) => match if l == glua::minify::Level::Strong { glua::minify::obfuscate_strong(t, path_seed(seed, path)) } else { glua::minify::obfuscate_checked(t, l, path_seed(seed, path)) } {
-                Some(s) if s.trim().len() >= 8 || (!s.trim().is_empty() && s.trim().len() >= t.trim().len()) => with_nul(s.into_bytes()),
-                _ => continue,
-            },
-            (Some(_), None) => continue,
-        };
-        if raw.len() <= RESCUE_THRESHOLD {
-            return (data, obf);
-        }
-        let fits = gmod::lzma_compress(&data, level).is_some_and(|c| c.len() + gmod::HASH_LEN <= gmod::STOCK_MAX_BLOB);
-        if fits {
-            if first.as_ref().is_some_and(|(_, o)| !o) && obf && mode == 0 {
-                info!("clientside Lua file {path} exceeds the 64 KB datapack limit, sending it minified");
+    if let Ok(t) = std::str::from_utf8(raw) {
+        if let Some(m) = glua::minify::minify_checked(t, glua::minify::Level::Strip, 0) {
+            if !m.trim().is_empty() {
+                let d = with_nul(m.into_bytes());
+                if fits(&d) {
+                    info!("clientside Lua file {path} exceeds the 64 KB datapack limit, sending it with comments and whitespace removed");
+                    return d;
+                }
             }
-            return (data, obf);
-        }
-        if first.is_none() {
-            first = Some((data, obf));
         }
     }
-    let (data, obf) = first.unwrap_or_else(|| (with_nul(raw.to_vec()), false));
-    warn!("clientside Lua file {path} is larger than the 64 KB compressed datapack limit even after minifying; clients will not receive it");
-    (data, obf)
+    warn!("clientside Lua file {path} is larger than the 64 KB compressed datapack limit; clients will not receive it");
+    plain
 }
 
 pub fn is_custom(vfs: &vfs::Vfs, path: &str) -> bool {
@@ -372,7 +324,7 @@ impl Server {
 
     pub fn luasend_request(&mut self, slot: usize, b: &Bits) {
         let Some((epoch, name, nopack)) = self.clients.get(slot).and_then(|c| c.as_ref()).map(|c| (c.connected_at, c.name.clone(), c.nopack)) else { return };
-        let level = self.luasend.settings(&self.cvars).2;
+        let level = self.luasend.level(&self.cvars);
         let Some(s) = self.luasend.sync_slot(slot, epoch) else { return };
         let mut indices = match gmod::decode_file_request(b) {
             Ok(v) => v,

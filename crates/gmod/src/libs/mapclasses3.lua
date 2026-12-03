@@ -297,20 +297,18 @@ ITEM.init = function(e, s, kv)
 	local m = e:GetModel()
 	if (not m or m == "") and s.item and s.item.mdl then e:SetModel(s.item.mdl) end
 	if getprop(e, "m_nSolidType", 0) == 0 then setprop(e, "m_nSolidType", 2) end
-	setprop(e, "m_usSolidFlags", bor(getprop(e, "m_usSolidFlags", 0), FSOLID_TRIGGER + FSOLID_USE_TRIGGER_BOUNDS))
+	setprop(e, "m_usSolidFlags", bor(getprop(e, "m_usSolidFlags", 0), FSOLID_TRIGGER + FSOLID_USE_TRIGGER_BOUNDS + FSOLID_NOT_STANDABLE))
 	setprop(e, "m_triggerBloat", 24)
+	e:SetCollisionGroup(COLLISION_GROUP_WEAPON)
 	s.mapitem = kv.origin ~= nil
 	s.home = e:GetPos()
 	s.homeang = e:GetAngles()
-	timer.Simple(0, function()
-		if not isvalid(e) then return end
-		if e:GetSolid() == 0 then e:SetSolid(6) end
-		if not hasf(s, 8) and e.PhysicsInit then
-			e:PhysicsInit(6)
-			local ph = e:GetPhysicsObject()
-			if IsValid(ph) then ph:Wake() end
-		end
-	end)
+	if e:GetSolid() == 0 then e:SetSolid(6) end
+	if not hasf(s, 8) and e.PhysicsInit then
+		e:PhysicsInit(6)
+		local ph = e:GetPhysicsObject()
+		if IsValid(ph) then ph:Wake() end
+	end
 end
 ITEM.think = function(e, s, t)
 	if s.respawnat and t >= s.respawnat then
@@ -421,15 +419,18 @@ WEAPON.init = function(e, s, kv)
 	local m = e:GetModel()
 	if (not m or m == "") and WORLD_MODELS[CLASSES[e]] then e:SetModel(WORLD_MODELS[CLASSES[e]]) end
 	ground_weapon(e)
-	timer.Simple(0, function()
-		if not isvalid(e) or isvalid(e:GetOwner()) then return end
+	if not isvalid(e:GetOwner()) then
+		e:SetCollisionGroup(COLLISION_GROUP_WEAPON)
+		addfx(e, EF_BONEMERGE_FASTCULL)
+	end
+	if not isvalid(e:GetOwner()) then
 		if e:GetSolid() == 0 then e:SetSolid(6) end
 		if not hasf(s, 1) and e.PhysicsInit then
 			e:PhysicsInit(6)
 			local ph = e:GetPhysicsObject()
 			if IsValid(ph) then ph:Wake() end
 		end
-	end)
+	end
 end
 WEAPON.input.hideweapon = function(e) addfx(e, EF_NODRAW) end
 local function weapon_touch(w, p)
@@ -958,18 +959,28 @@ function PlayerMeta:GetObserverMode() local i = IDX[self] return i and E.get(i, 
 function PlayerMeta:GetObserverTarget() local i = IDX[self] if not i then return NULL end local t = E.get(i, "obstarget") if t == 0 then return game.GetWorld() end return (t and t > 0) and wrap(t) or NULL end
 function PlayerMeta:IsObserver() return self:GetObserverMode() ~= 0 end
 local base_tdi = EntityMeta.TakeDamageInfo
-function EntityMeta:TakeDamageInfo(dmg)
+local SPAWN_TICK = setmetatable({}, { __mode = "k" })
+local function inner_tdi(self, dmg)
 	local s = STATE[self]
 	local d = s and s.def
 	if d and d.damage and not SCRIPTED[IDX[self] or -1] then
-		if hook.Run("EntityTakeDamage", self, dmg) == true then return end
-		if d.damage(self, s, dmg) then return end
+		if d.damage(self, s, dmg) then return true end
 	end
 	if s and s.damagefilter and s.damagefilter ~= "" then
 		local att = dmg:GetAttacker()
-		if not M.passes_filter(s.damagefilter, self, att) then return end
+		if not M.passes_filter(s.damagefilter, self, att) then return false end
 	end
-	return base_tdi(self, dmg)
+	if SPAWN_TICK[self] == engine.TickCount() and dmg:GetDamage() >= 0 then
+		local c = self:GetClass()
+		if c:sub(1, 12) == "prop_physics" or c:sub(1, 12) == "prop_dynamic" then return true end
+	end
+	return base_tdi(self, dmg) == true
+end
+EntityMeta.TakeDamageInfo = inner_tdi
+local base_spawn_tick = EntityMeta.Spawn
+function EntityMeta:Spawn(...)
+	SPAWN_TICK[self] = engine.TickCount()
+	return base_spawn_tick(self, ...)
 end
 
 local SS_NEXT = 0
@@ -1031,6 +1042,8 @@ function __lemni_cleanup_map(dontSend, filters)
 			if not (isvalid(owner) and owner:IsPlayer() and e:IsWeapon()) then e:Remove() end
 		end
 	end
+	__lemni_remove_pending()
+	__lemni_remove_flush()
 	__lemni_cleanup_round = true
 	M.begin_batch()
 	local made = {}

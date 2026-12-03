@@ -43,8 +43,8 @@ function ConVarMeta:GetDefault() local _, d = get(self) return d or "" end
 function ConVarMeta:GetHelpText() local _, _, h = get(self) return h or "" end
 function ConVarMeta:GetFlags() local _, _, _, f = get(self) return f or 0 end
 function ConVarMeta:IsFlagSet(flag) return bit.band(self:GetFlags(), flag) ~= 0 end
-function ConVarMeta:GetMin() local _, _, _, _, mn = get(self) return mn end
-function ConVarMeta:GetMax() local _, _, _, _, _, mx = get(self) return mx end
+function ConVarMeta:GetMin() local _, _, _, _, mn = get(self) if mn == nil then return end return mn end
+function ConVarMeta:GetMax() local _, _, _, _, _, mx = get(self) if mx == nil then return end return mx end
 function ConVarMeta:SetString(v) cv.__Set(NAMES[self], tostring(v)) end
 function ConVarMeta:SetFloat(v) cv.__Set(NAMES[self], tostring(v)) end
 function ConVarMeta:SetInt(v) cv.__Set(NAMES[self], tostring(math.floor(tonumber(v) or 0))) end

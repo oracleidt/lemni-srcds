@@ -96,7 +96,7 @@ local function registerFolder(kind, global, registerFn, dirs)
 				if not seen[cls] then
 					seen[cls] = true
 					local t = { Folder = dir .. "/" .. cls, ClassName = cls }
-					if kind == "weapons" then t.Primary = {} t.Secondary = {} end
+					if kind == "weapons" then t.Primary = {} t.Secondary = {} if t.ClassName ~= "weapon_base" then t.Base = "weapon_base" end end
 					_G[global] = t
 					hook.Run("PreRegister" .. (kind == "weapons" and "SWEP" or "SENT"), t, cls)
 					local ok, err = xpcall(include, __lemni_errhandler, dir .. "/" .. f)
@@ -113,7 +113,7 @@ local function registerFolder(kind, global, registerFn, dirs)
 				if entry then
 					seen[f] = true
 					local t = { Folder = dir .. "/" .. f, ClassName = f }
-					if kind == "weapons" then t.Primary = {} t.Secondary = {} end
+					if kind == "weapons" then t.Primary = {} t.Secondary = {} if t.ClassName ~= "weapon_base" then t.Base = "weapon_base" end end
 					_G[global] = t
 					hook.Run("PreRegister" .. (kind == "weapons" and "SWEP" or "SENT"), t, f)
 					local ok, err = xpcall(include, __lemni_errhandler, base .. entry)
@@ -129,6 +129,7 @@ local function registerFolder(kind, global, registerFn, dirs)
 	end
 end
 
+if package then package.path = nil package.cpath = nil end
 include("includes/init.lua")
 do
 	local E = __lemni_int and __lemni_int.E
@@ -147,6 +148,7 @@ do
 		end
 	end
 end
+if util and util.AddNetworkString then util.AddNetworkString("lemni_luarefresh") end
 autorun("autorun")
 autorun("autorun/server")
 autorun("autorun/server/sensorbones")
@@ -174,6 +176,27 @@ hook.Call("Initialize", GAMEMODE)
 if __lemni_build_ammo then __lemni_build_ammo() end
 if __lemni_post_boot then __lemni_post_boot() end
 
+function __lemni_cl_refresh(path, targets)
+	local src = file.Read(path, "GAME")
+	if not src then return end
+	local c = util.Compress(src) or ""
+	if #c == 0 or #c > 63000 then
+		MsgN("Lua refresh: " .. path .. " is too large to push to clients, they get it on reconnect")
+		return
+	end
+	local list = {}
+	for _, i in ipairs(targets or {}) do
+		local p = Entity(i)
+		if IsValid(p) and p:IsPlayer() then list[#list + 1] = p end
+	end
+	if #list == 0 then return end
+	net.Start("lemni_luarefresh")
+	net.WriteString(path)
+	net.WriteUInt(#c, 32)
+	net.WriteData(c, #c)
+	net.Send(list)
+end
+
 function __lemni_autorefresh(full, rooted)
 	local rel = full
 	rel = rel:gsub("^lua/", "")
@@ -188,7 +211,7 @@ function __lemni_autorefresh(full, rooted)
 		local folder = full:match("^(.*)/[^/]+$")
 		local global = kind == "weapons" and "SWEP" or "ENT"
 		local t = { Folder = kind .. "/" .. cls, ClassName = cls }
-		if kind == "weapons" then t.Primary = {} t.Secondary = {} end
+		if kind == "weapons" then t.Primary = {} t.Secondary = {} if t.ClassName ~= "weapon_base" then t.Base = "weapon_base" end end
 		local entry = full
 		if rest then
 			if file.Exists(folder .. "/init.lua", "GAME") then entry = folder .. "/init.lua" elseif file.Exists(folder .. "/shared.lua", "GAME") then entry = folder .. "/shared.lua" end

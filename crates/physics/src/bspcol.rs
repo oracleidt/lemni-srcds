@@ -17,6 +17,9 @@ pub struct BrushModel {
     pub faces: Vec<Vec<[f32; 3]>>,
     pub face_tex: Vec<i32>,
     pub hull_tex: Vec<i32>,
+    pub hull_planes: Vec<Vec<([f32; 3], f32)>>,
+    pub face_hull: Vec<usize>,
+    pub face_normal: Vec<[f32; 3]>,
 }
 
 impl BrushModel {
@@ -49,6 +52,85 @@ impl BrushModel {
         (verts, idx, tex)
     }
 
+    pub fn mesh_tex_culled(&self) -> (Vec<[f32; 3]>, Vec<[u32; 3]>, Vec<i32>) {
+        const CELL: f32 = 512.0;
+        let solid = |hi: usize| self.contents.get(hi).is_some_and(|c| c & bsp::CONTENTS_SOLID != 0);
+        let mut boxes: Vec<([f32; 3], [f32; 3])> = Vec::with_capacity(self.hulls.len());
+        for h in &self.hulls {
+            boxes.push(match h {
+                BrushHull::Box { mins, maxs } => (*mins, *maxs),
+                BrushHull::Convex(p) => {
+                    let mut lo = [f32::MAX; 3];
+                    let mut hi = [f32::MIN; 3];
+                    for q in p {
+                        for k in 0..3 {
+                            lo[k] = lo[k].min(q[k]);
+                            hi[k] = hi[k].max(q[k]);
+                        }
+                    }
+                    (lo, hi)
+                }
+            });
+        }
+        let cell = |v: f32| (v / CELL).floor() as i32;
+        let mut grid: std::collections::HashMap<[i32; 3], Vec<usize>> = std::collections::HashMap::new();
+        for (hi, (lo, up)) in boxes.iter().enumerate() {
+            if !solid(hi) || (up[0] - lo[0]) as f64 * (up[1] - lo[1]) as f64 > 1.0e10 {
+                continue;
+            }
+            let span = (cell(up[0]) - cell(lo[0]) + 1) as i64 * (cell(up[1]) - cell(lo[1]) + 1) as i64 * (cell(up[2]) - cell(lo[2]) + 1) as i64;
+            if span > 20000 {
+                continue;
+            }
+            for x in cell(lo[0])..=cell(up[0]) {
+                for y in cell(lo[1])..=cell(up[1]) {
+                    for z in cell(lo[2])..=cell(up[2]) {
+                        grid.entry([x, y, z]).or_default().push(hi);
+                    }
+                }
+            }
+        }
+        let inside_other = |p: [f32; 3], own: usize| -> bool {
+            let Some(list) = grid.get(&[cell(p[0]), cell(p[1]), cell(p[2])]) else { return false };
+            list.iter().any(|&h| {
+                h != own
+                    && self.hull_planes.get(h).is_some_and(|pl| !pl.is_empty() && pl.iter().all(|(n, d)| n[0] * p[0] + n[1] * p[1] + n[2] * p[2] - d <= 0.01))
+            })
+        };
+        let mut verts = Vec::new();
+        let mut idx = Vec::new();
+        let mut tex = Vec::new();
+        for (fi, f) in self.faces.iter().enumerate() {
+            if f.len() < 3 {
+                continue;
+            }
+            let own = self.face_hull.get(fi).copied().unwrap_or(usize::MAX);
+            let n = self.face_normal.get(fi).copied().unwrap_or([0.0; 3]);
+            let buried = own != usize::MAX && (n[0] != 0.0 || n[1] != 0.0 || n[2] != 0.0) && {
+                let cnt = f.len() as f32;
+                let mut c = [0.0f32; 3];
+                for q in f {
+                    for k in 0..3 {
+                        c[k] += q[k] / cnt;
+                    }
+                }
+                let probe = |q: [f32; 3]| inside_other([q[0] + n[0] * 0.5, q[1] + n[1] * 0.5, q[2] + n[2] * 0.5], own);
+                probe(c) && f.iter().all(|q| probe([q[0] + (c[0] - q[0]) * 0.05, q[1] + (c[1] - q[1]) * 0.05, q[2] + (c[2] - q[2]) * 0.05]))
+            };
+            if buried {
+                continue;
+            }
+            let base = verts.len() as u32;
+            verts.extend_from_slice(f);
+            let t = self.face_tex.get(fi).copied().unwrap_or(-1);
+            for i in 1..f.len().saturating_sub(1) as u32 {
+                idx.push([base, base + i, base + i + 1]);
+                tex.push(t);
+            }
+        }
+        (verts, idx, tex)
+    }
+
     pub fn shape(&self) -> Option<CollisionShape> {
         let hulls: Vec<Vec<[f32; 3]>> = self
             .hulls
@@ -62,9 +144,12 @@ impl BrushModel {
     }
 }
 
+pub const DISP_SURFPROP2: i32 = 1 << 24;
+
 #[derive(Debug, Clone, Default)]
 pub struct Displacement {
     pub vertices: Vec<[f32; 3]>,
+    pub alpha: Vec<f32>,
     pub indices: Vec<[u32; 3]>,
     pub texinfo: i32,
 }
@@ -135,6 +220,8 @@ impl BspCollision {
                 }
                 match brush_hull(&ps, axial) {
                     Some((h, faces)) => {
+                        let hi = model.hulls.len();
+                        model.hull_planes.push(ps.iter().map(|(n, d)| ([n[0] as f32, n[1] as f32, n[2] as f32], *d as f32)).collect());
                         model.hulls.push(h);
                         model.contents.push(br.contents);
                         let mut first = -1;
@@ -145,6 +232,8 @@ impl BspCollision {
                             }
                             model.faces.push(f);
                             model.face_tex.push(t);
+                            model.face_hull.push(hi);
+                            model.face_normal.push(ps.get(pi).map(|(n, _)| [n[0] as f32, n[1] as f32, n[2] as f32]).unwrap_or([0.0; 3]));
                         }
                         model.hull_tex.push(first);
                     }
@@ -172,7 +261,10 @@ impl BspCollision {
             let base = verts.len() as u32;
             verts.extend_from_slice(&d.vertices);
             idx.extend(d.indices.iter().map(|t| [t[0] + base, t[1] + base, t[2] + base]));
-            tex.extend(std::iter::repeat_n(d.texinfo, d.indices.len()));
+            tex.extend(d.indices.iter().map(|t| {
+                let a: f32 = t.iter().map(|&v| d.alpha.get(v as usize).copied().unwrap_or(0.0)).sum::<f32>() / 3.0;
+                if d.texinfo >= 0 && a > 127.5 { d.texinfo | DISP_SURFPROP2 } else { d.texinfo }
+            }));
         }
         (verts, idx, tex)
     }
@@ -352,6 +444,7 @@ fn build_displacements(b: &Bsp) -> Option<Vec<Displacement>> {
         let p: Vec<[f32; 3]> = (0..4).map(|k| corners[(first + k) % 4]).collect();
         let size = (1usize << power) + 1;
         let mut vertices = Vec::with_capacity(size * size);
+        let mut alpha = Vec::with_capacity(size * size);
         for y in 0..size {
             let ty = y as f32 / (size - 1) as f32;
             let l = lerp(p[0], p[1], ty);
@@ -363,6 +456,7 @@ fn build_displacements(b: &Bsp) -> Option<Vec<Displacement>> {
                 let dir = rd_vec(dverts, vo)?;
                 let dist = rd_f32(dverts, vo + 12)?;
                 vertices.push([base[0] + dir[0] * dist, base[1] + dir[1] * dist, base[2] + dir[2] * dist]);
+                alpha.push(rd_f32(dverts, vo + 16).unwrap_or(0.0));
             }
         }
         let mut indices = Vec::with_capacity((size - 1) * (size - 1) * 2);
@@ -381,7 +475,7 @@ fn build_displacements(b: &Bsp) -> Option<Vec<Displacement>> {
                 }
             }
         }
-        out.push(Displacement { vertices, indices, texinfo: face_tex });
+        out.push(Displacement { vertices, alpha, indices, texinfo: face_tex });
     }
     Some(out)
 }

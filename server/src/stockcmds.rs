@@ -60,7 +60,6 @@ impl Server {
         const INI_CVARS: &[&str] = &[
             "sv_lua_bundle",
             "sv_lua_send_fragments",
-            "sv_lua_obfuscate",
             "lemni_bot_wander",
             "lemni_superadmin_host",
             "lemni_perf",

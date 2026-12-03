@@ -488,7 +488,7 @@ impl Server {
                 }
                 crate::conln!("");
                 crate::conln!("  {}  {}", white("Options"), gray("(set in lemni.ini, change live in the console)"));
-                let opts: [(&str, &str); 20] = [
+                let opts: [(&str, &str); 19] = [
                     ("backdoor_guard", "Runtime backdoor guard: 0 off, 1 log, 2 block"),
                     ("net_ratelimit", "Max net messages per player per second (0 off)"),
                     ("net_ratelimit_bytes", "Max net bytes per player per second (0 off)"),
@@ -497,7 +497,6 @@ impl Server {
                     ("anti_esp_bypass", "Usergroups that always see everyone"),
                     ("anti_bhop", "Bunny hopping does not build speed"),
                     ("anti_decompress_crash", "Protect util.Decompress against bombs"),
-                    ("sv_lua_obfuscate", "Clientside Lua obfuscation level 0-3"),
                     ("lemni_entity_streaming", "Do not send far entities to players"),
                     ("lemni_entity_streaming_distance", "Streaming distance in units"),
                     ("lemni_entity_hibernation", "Slow Lua Think of entities far from players"),

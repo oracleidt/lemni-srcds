@@ -20,6 +20,7 @@ struct TriRef {
 
 pub struct DispCollision {
     tris: Vec<Tri>,
+    tex: Vec<i32>,
     cell_start: Vec<u32>,
     refs: Vec<TriRef>,
     czlo: Vec<f32>,
@@ -105,6 +106,7 @@ pub struct DispHit {
     pub startsolid: bool,
     pub allsolid: bool,
     pub studio: bool,
+    pub texinfo: i32,
 }
 
 impl DispCollision {
@@ -115,26 +117,30 @@ impl DispCollision {
     pub fn build_with(b: &bsp::Bsp, extra: &[[[f32; 3]; 3]]) -> Option<Self> {
         let col = physics::BspCollision::build(b).ok()?;
         let mut disp = Vec::new();
+        let mut dtex = Vec::new();
         for d in &col.displacements {
             for t in &d.indices {
                 disp.push([d.vertices[t[0] as usize], d.vertices[t[2] as usize], d.vertices[t[1] as usize]]);
+                let a: f32 = t.iter().map(|&v| d.alpha.get(v as usize).copied().unwrap_or(0.0)).sum::<f32>() / 3.0;
+                dtex.push(if d.texinfo >= 0 && a > 127.5 { d.texinfo | physics::DISP_SURFPROP2 } else { d.texinfo });
             }
         }
-        let props = Self::from_tris(extra, PROP_CELL).map(Box::new);
-        let mut main = Self::from_tris(&disp, CELL).or_else(|| props.as_ref().map(|_| Self::empty()))?;
+        let props = Self::from_tris(extra, &[], PROP_CELL).map(Box::new);
+        let mut main = Self::from_tris(&disp, &dtex, CELL).or_else(|| props.as_ref().map(|_| Self::empty()))?;
         main.props = props;
         Some(main)
     }
 
     fn empty() -> Self {
-        Self { tris: Vec::new(), cell_start: vec![0], refs: Vec::new(), czlo: Vec::new(), czhi: Vec::new(), rzlo: Vec::new(), rzhi: Vec::new(), szlo: Vec::new(), szhi: Vec::new(), gx0: 0, gy0: 0, gw: 0, gh: 0, lo: [f32::MAX; 3], hi: [f32::MIN; 3], cell: CELL, icell: 1.0 / CELL, props: None }
+        Self { tris: Vec::new(), tex: Vec::new(), cell_start: vec![0], refs: Vec::new(), czlo: Vec::new(), czhi: Vec::new(), rzlo: Vec::new(), rzhi: Vec::new(), szlo: Vec::new(), szhi: Vec::new(), gx0: 0, gy0: 0, gw: 0, gh: 0, lo: [f32::MAX; 3], hi: [f32::MIN; 3], cell: CELL, icell: 1.0 / CELL, props: None }
     }
 
-    fn from_tris(src: &[[[f32; 3]; 3]], cell: f32) -> Option<Self> {
+    fn from_tris(src: &[[[f32; 3]; 3]], srctex: &[i32], cell: f32) -> Option<Self> {
         let mut tris = Vec::with_capacity(src.len());
+        let mut tex = Vec::with_capacity(src.len());
         let mut lo = [f32::MAX; 3];
         let mut hi = [f32::MIN; 3];
-        for v in src {
+        for (si, v) in src.iter().enumerate() {
             let v = *v;
             let n = cross(sub(v[1], v[0]), sub(v[2], v[0]));
             let len = dot(n, n).sqrt();
@@ -153,6 +159,7 @@ impl DispCollision {
                 }
             }
             tris.push(Tri { v, n, lo: tlo, hi: thi });
+            tex.push(srctex.get(si).copied().unwrap_or(-1));
         }
         if tris.is_empty() {
             return None;
@@ -215,7 +222,7 @@ impl DispCollision {
         }
         cell_start.push(refs.len() as u32);
         drop(cells);
-        Some(Self { tris, cell_start, refs, czlo, czhi, rzlo, rzhi, szlo, szhi, gx0, gy0, gw, gh, lo, hi, cell, icell: 1.0 / cell, props: None })
+        Some(Self { tris, tex, cell_start, refs, czlo, czhi, rzlo, rzhi, szlo, szhi, gx0, gy0, gw, gh, lo, hi, cell, icell: 1.0 / cell, props: None })
     }
 
     fn candidates(&self, start: [f32; 3], end: [f32; 3], plo: [f32; 2], phi: [f32; 2], lo: [f32; 3], hi: [f32; 3], out: &mut Vec<u32>, stamp: &mut Vec<u32>, gen: u32) {
@@ -552,7 +559,7 @@ impl DispCollision {
                 }
             }
         }
-        best.map(|(f, i)| DispHit { fraction: f, normal: self.tris[i as usize].n, startsolid: false, allsolid: false, studio: false })
+        best.map(|(f, i)| DispHit { fraction: f, normal: self.tris[i as usize].n, startsolid: false, allsolid: false, studio: false, texinfo: self.tex.get(i as usize).copied().unwrap_or(-1) })
     }
 
     pub fn trace(&self, start: [f32; 3], end: [f32; 3], mins: [f32; 3], maxs: [f32; 3]) -> Option<DispHit> {
@@ -631,7 +638,7 @@ impl DispCollision {
             if is_ray {
                 if let Some(f) = Self::ray_tri(t, cs, delta) {
                     if best.as_ref().map(|b| f < b.fraction || (f == b.fraction && i < best_i)).unwrap_or(true) {
-                        best = Some(DispHit { fraction: f, normal: t.n, startsolid: false, allsolid: false, studio: false });
+                        best = Some(DispHit { fraction: f, normal: t.n, startsolid: false, allsolid: false, studio: false, texinfo: -1 });
                         best_i = i;
                     }
                 }
@@ -643,7 +650,7 @@ impl DispCollision {
                     continue;
                 }
                 if best.as_ref().map(|b| !b.startsolid && (0.0 < b.fraction || (0.0 == b.fraction && i < best_i))).unwrap_or(true) {
-                    best = Some(DispHit { fraction: 0.0, normal: t.n, startsolid: false, allsolid: false, studio: false });
+                    best = Some(DispHit { fraction: 0.0, normal: t.n, startsolid: false, allsolid: false, studio: false, texinfo: -1 });
                     best_i = i;
                 }
                 continue;
@@ -653,14 +660,14 @@ impl DispCollision {
                 let rn = if all { 0u8 } else { 1 };
                 let keep = best.as_ref().map(|b| rn < rank(b) || (rn == rank(b) && i < best_i)).unwrap_or(true);
                 if keep {
-                    best = Some(DispHit { fraction: 0.0, normal: [0.0; 3], startsolid: true, allsolid: all, studio: false });
+                    best = Some(DispHit { fraction: 0.0, normal: [0.0; 3], startsolid: true, allsolid: all, studio: false, texinfo: -1 });
                     best_i = i;
                 }
                 continue;
             }
             let f = sw.start_frac.max(0.0);
             if best.as_ref().map(|b| !b.startsolid && (f < b.fraction || (f == b.fraction && i < best_i))).unwrap_or(true) {
-                best = Some(DispHit { fraction: f, normal: sw.normal, startsolid: false, allsolid: false, studio: false });
+                best = Some(DispHit { fraction: f, normal: sw.normal, startsolid: false, allsolid: false, studio: false, texinfo: -1 });
                 best_i = i;
             }
         }
@@ -669,6 +676,11 @@ impl DispCollision {
             c.0 = cand;
             c.1 = stamp;
         });
+        if let Some(b) = best.as_mut() {
+            if best_i != u32::MAX {
+                b.texinfo = self.tex.get(best_i as usize).copied().unwrap_or(-1);
+            }
+        }
         best
     }
 
@@ -717,20 +729,20 @@ mod tests {
             let moving = cs != ce;
             if sw.start_frac < 0.0 && moving {
                 if sw.startout && best.as_ref().map(|b| !b.startsolid && 0.0 < b.fraction).unwrap_or(true) {
-                    best = Some(DispHit { fraction: 0.0, normal: t.n, startsolid: false, allsolid: false, studio: false });
+                    best = Some(DispHit { fraction: 0.0, normal: t.n, startsolid: false, allsolid: false, studio: false, texinfo: -1 });
                 }
                 continue;
             }
             if sw.start_frac < 0.0 {
                 let all = sw.end_frac >= 1.0;
                 if best.as_ref().map(|b| !b.startsolid || (all && !b.allsolid)).unwrap_or(true) {
-                    best = Some(DispHit { fraction: 0.0, normal: t.n, startsolid: true, allsolid: all, studio: false });
+                    best = Some(DispHit { fraction: 0.0, normal: t.n, startsolid: true, allsolid: all, studio: false, texinfo: -1 });
                 }
                 continue;
             }
             let f = sw.start_frac.max(0.0);
             if best.as_ref().map(|b| !b.startsolid && f < b.fraction).unwrap_or(true) {
-                best = Some(DispHit { fraction: f, normal: sw.normal, startsolid: false, allsolid: false, studio: false });
+                best = Some(DispHit { fraction: f, normal: sw.normal, startsolid: false, allsolid: false, studio: false, texinfo: -1 });
             }
         }
         best
@@ -773,7 +785,7 @@ mod tests {
                     }
                 }
             }
-            let r = rb.map(|(f, i)| DispHit { fraction: f, normal: d.tris[i].n, startsolid: false, allsolid: false, studio: false });
+            let r = rb.map(|(f, i)| DispHit { fraction: f, normal: d.tris[i].n, startsolid: false, allsolid: false, studio: false, texinfo: -1 });
             match (&a, &r) {
                 (None, None) => {}
                 (Some(x), Some(y)) => {

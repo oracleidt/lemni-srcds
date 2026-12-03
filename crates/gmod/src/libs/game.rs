@@ -437,6 +437,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             ("gmod_language", "en", ""),
             ("host_timescale", "1.0", "Prescale the clock by this amount."),
             ("phys_timescale", "1", "Scale time for physics"),
+            ("phys_pushscale", "1", ""),
         ];
         for (n, d, h) in defs {
             if !reg.exists(n) {

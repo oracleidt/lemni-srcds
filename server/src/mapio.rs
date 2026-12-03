@@ -304,39 +304,6 @@ impl Server {
     }
 }
 
-impl Server {
-    pub fn refresh_client_lua_hashes(&mut self, changed: &[String]) {
-        use sha2::Digest;
-        let mut g = self.game.lock();
-        let tick = g.next_stamp();
-        let mut hashes: Vec<(String, Vec<u8>)> = Vec::new();
-        for path in changed {
-            if let Some(data) = self.vfs.read(path, vfs::PathId::Game) {
-                let mut h = sha2::Sha256::new();
-                h.update(&data);
-                h.update([0u8]);
-                hashes.push((path.clone(), h.finalize().to_vec()));
-            }
-        }
-        if let Some(p) = g.lua_plain.as_mut() {
-            for (path, h) in &hashes {
-                if let Some(i) = p.find(path) {
-                    let _ = p.set_userdata(i, Some(h.clone()), tick);
-                }
-            }
-        }
-        let Some(t) = g.tables.tables.get_mut(crate::game::TABLE_CLIENT_LUA_FILES) else { return };
-        for path in changed {
-            let Some(i) = t.find(path) else { continue };
-            if let Some(data) = self.vfs.read(path, vfs::PathId::Game) {
-                let mut h = sha2::Sha256::new();
-                h.update(&data);
-                h.update([0u8]);
-                let _ = t.set_userdata(i, Some(h.finalize().to_vec()), tick);
-            }
-        }
-    }
-}
 
 impl Server {
     pub fn run_physics_frame(&mut self) {

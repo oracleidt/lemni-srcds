@@ -73,6 +73,7 @@ local function init_vehicle(e)
 	if not E.setstr(i, "veh_init", script) then return false end
 	if (E.get(i, "prop:m_nSolidType") or 0) ~= 6 then e:SetSolid(6) end
 	if e:GetMoveType() ~= 6 then e:SetMoveType(6) end
+	if e:GetCollisionGroup() == 0 then e:SetCollisionGroup(COLLISION_GROUP_VEHICLE or 7) end
 	local s = state(e)
 	if cls == "prop_vehicle_prisoner_pod" then
 		local lv = kv_get(e, "limitview")
@@ -490,7 +491,9 @@ local function do_enter(ply, veh)
 		if IsValid(w) then
 			SAVED_WEP[ply] = w
 			if w.Holster then pcall(w.Holster, w, NULL) end
-			E.setint(pi, "activeweapon", -1)
+			w:AddEffects(EF_NODRAW or 32)
+			local vm = ply:GetViewModel(0)
+			if IsValid(vm) then vm:AddEffects(EF_NODRAW or 32) end
 		end
 		hidehud(ply, true)
 	end
@@ -577,9 +580,11 @@ local function do_leave(ply, veh, pos, ang)
 	E.setint(pi, "prop:m_bUseWeaponsInVehicle", 0)
 	local w = SAVED_WEP[ply]
 	SAVED_WEP[ply] = nil
-	if IsValid(w) and w:GetOwner() == ply and ply:Alive() then
-		E.setint(pi, "activeweapon", eidx(w))
-		if w.Deploy then pcall(w.Deploy, w) end
+	if IsValid(w) then
+		w:RemoveEffects(EF_NODRAW or 32)
+		local vm = ply:GetViewModel(0)
+		if IsValid(vm) then vm:RemoveEffects(EF_NODRAW or 32) end
+		if w:GetOwner() == ply and ply:Alive() and ply:GetActiveWeapon() == w and w.Deploy then pcall(w.Deploy, w) end
 	end
 	if IsValid(veh) then hook.Run("PlayerLeaveVehicle", ply, veh) end
 end
@@ -596,6 +601,8 @@ local function can_exit(veh, ply)
 end
 
 function PlayerMeta:InVehicle() return IsValid(DRIVER[self]) end
+local base_crouching = PlayerMeta.Crouching
+function PlayerMeta:Crouching() if IsValid(DRIVER[self]) then return false end return base_crouching(self) end
 function PlayerMeta:GetVehicle() local v = DRIVER[self] if IsValid(v) then return v end return NULL end
 function PlayerMeta:SetAllowWeaponsInVehicle(b)
 	state(self).vehweapons = b and true or false
@@ -678,8 +685,8 @@ function VehicleMeta:IsVehicle() return true end
 function VehicleMeta:IsValidVehicle() return IsValid(self) and vnum(self, "veh_valid", false) == true end
 function VehicleMeta:SetVehicleEntryAnim(b) state(self).entryanim = b and true or false end
 function VehicleMeta:GetVehicleEntryAnim() local s = STATE[self] return s ~= nil and s.entryanim == true end
-function VehicleMeta:GetSpeed() return vnum(self, "veh_drivable", false) and vnum(self, "veh_speed", 0) or self:GetVelocity():Length() / 17.6 end
-function VehicleMeta:GetHLSpeed() return vnum(self, "veh_drivable", false) and vnum(self, "veh_hlspeed", 0) or self:GetVelocity():Length() end
+function VehicleMeta:GetSpeed() if not vnum(self, "veh_drivable", false) then return 0 end return math.floor(vnum(self, "veh_speed", 0)) end
+function VehicleMeta:GetHLSpeed() if not vnum(self, "veh_drivable", false) then return 0 end return vnum(self, "veh_speedsigned", 0) end
 function VehicleMeta:GetMaxSpeed() return vnum(self, "veh_maxspeed", 0) end
 function VehicleMeta:GetRPM() return vnum(self, "veh_rpm", 0) end
 function VehicleMeta:GetThrottle() return vnum(self, "veh_throttle", 0) end
@@ -694,7 +701,7 @@ function VehicleMeta:BoostTimeLeft() return (vnum(self, "prop:m_nBoostTimeLeft",
 function VehicleMeta:IsEngineStarted() return vnum(self, "veh_engine", false) == true end
 function VehicleMeta:StartEngine(b) local i = eidx(self) if i then E.setbool(i, "veh_engine", b and true or false) end end
 function VehicleMeta:EnableEngine(b) local i = eidx(self) if i then E.setbool(i, "veh_engine_enabled", b and true or false) end end
-function VehicleMeta:IsEngineEnabled() return vnum(self, "veh_engine_enabled", true) ~= false end
+function VehicleMeta:IsEngineEnabled() if not vnum(self, "veh_drivable", false) then return false end return vnum(self, "veh_engine_enabled", true) ~= false end
 function VehicleMeta:SetHandbrake(b) local i = eidx(self) if i then E.setbool(i, "veh_handbrake", b and true or false) end end
 function VehicleMeta:ReleaseHandbrake() local i = eidx(self) if i then E.setbool(i, "veh_release_handbrake", true) end end
 function VehicleMeta:SetThrottle(t) local i = eidx(self) if i then E.setnum(i, "veh_throttle", tonumber(t) or 0) end end
@@ -729,7 +736,8 @@ end
 function VehicleMeta:GetWheelContactPoint(n)
 	local w = wheel_info(self, n)
 	if not w then return Vector(0, 0, 0), 0, false end
-	local sp = util.GetSurfaceIndex and util.GetSurfaceIndex(w.mat) or 0
+	local sp = tonumber(w.mat) or (util.GetSurfaceIndex and util.GetSurfaceIndex(w.mat or "")) or 0
+	if not w.contact then sp = 0 end
 	return w.pos, sp, w.contact
 end
 function VehicleMeta:GetWheelBaseHeight(n) local w = wheel_info(self, n) return w and w.height or 0 end
@@ -1272,7 +1280,6 @@ end
 local base_tdi = EntityMeta.TakeDamageInfo
 function EntityMeta:TakeDamageInfo(dmg)
 	if not IsValid(self) or not __lemni_isveh(self) then return base_tdi(self, dmg) end
-	if hook.Run("EntityTakeDamage", self, dmg) == true then return end
 	local i = eidx(self)
 	local force = dmg:GetDamageForce()
 	if i and force and E.get(i, "phys_valid") == true then
@@ -1293,7 +1300,7 @@ function EntityMeta:TakeDamageInfo(dmg)
 	end
 	local driver = self:GetDriver()
 	if IsValid(driver) then
-		if bit.band(dmg:GetDamageType(), DMG_CRUSH_N) ~= 0 then return end
+		if bit.band(dmg:GetDamageType(), DMG_CRUSH_N) ~= 0 then return true end
 		local copy = __lemni_newdmg()
 		copy:SetDamage(dmg:GetDamage())
 		copy:SetDamageType(bit.band(dmg:GetDamageType(), bit.bnot(DMG_BLAST_N)))
@@ -1303,6 +1310,7 @@ function EntityMeta:TakeDamageInfo(dmg)
 		copy:SetDamagePosition(dmg:GetDamagePosition())
 		driver:TakeDamageInfo(copy)
 	end
+	return true
 end
 
 local base_accept = __lemni_accept_input

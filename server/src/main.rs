@@ -21,6 +21,7 @@ mod stockcmds;
 mod engcmds;
 mod gameevents;
 mod luabundle;
+mod clrefresh;
 mod sentence;
 mod hitbox;
 mod fixture;
@@ -179,7 +180,6 @@ fn main() -> Result<()> {
     cvars.set("lemni_trim_memory", if lemni.trim_memory { "1" } else { "0" });
     cvars.set("lemni_lua_gc_pause", &lemni.lua_gc_pause.to_string());
     cvars.set("sv_lua_send_fragments", if lemni.fast_join { "16" } else { "0" });
-    cvars.set("sv_lua_obfuscate", &lemni.lua_obfuscate.to_string());
     cvars.set("lemni_entity_hibernation", if lemni.entity_hibernation { "1" } else { "0" });
     cvars.set("lemni_entity_hibernation_distance", &lemni.entity_hibernation_distance.to_string());
     cvars.set("lemni_entity_hibernation_interval", &lemni.entity_hibernation_interval.to_string());

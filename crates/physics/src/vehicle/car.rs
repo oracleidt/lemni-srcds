@@ -98,6 +98,7 @@ impl CarSystem {
                 w.add_nocollide(body, wb);
                 w.set_wheel_chassis(wb, body);
                 w.set_soft_ccd(wb, WHEEL_SOFT_CCD);
+                w.set_contact_skin(wb, 0.0);
                 for o in &wheels {
                     w.add_nocollide(o.body, wb);
                 }

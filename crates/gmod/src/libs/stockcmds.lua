@@ -1,3 +1,4 @@
+local LSTATE = __lemni_int and __lemni_int.STATE
 local CONSOLE = HUD_PRINTCONSOLE or 2
 
 local function cheats()
@@ -684,7 +685,8 @@ function C.ai_dump_hints()
 	local i = 0
 	for _, e in ipairs(ents.FindByClass("info_hint")) do
 		local p = e:GetPos()
-		local kv = e:GetKeyValues() or {}
+		local st = LSTATE and LSTATE[e]
+		local kv = st and st.kv or {}
 		MsgN(string.format("(%.1f, %.1f, %.1f) -- Node ID: %d; WC id %d; type %d", p.x, p.y, p.z, i, e:MapCreationID(), tonumber(kv.hinttype or 0) or 0))
 		i = i + 1
 	end
