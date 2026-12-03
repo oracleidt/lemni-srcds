@@ -290,7 +290,7 @@ impl Ctx {
         let text = String::from_utf8_lossy(src);
         let tr = glua::syntax::translate(&text);
         let cn = self.chunk_name(name);
-        lua.load(tr.as_ref()).set_name(format!("@{cn}")).into_function()
+        lua.load(tr.as_ref()).set_name(format!("@{cn}")).set_mode(mlua::ChunkMode::Text).into_function()
     }
 
     pub fn print_include_missing(&self, lua: &Lua, shown: &str) {
@@ -594,6 +594,9 @@ impl Runtime {
         crate::iload(&lua, include_str!("libs/apiparity.lua"), "=lemni_apiparity").exec()?;
         crate::iload(&lua, "package.loaded.ffi = nil; ffi = nil; package.preload.ffi = nil; if __lemni_cvar_bind then __lemni_cvar_bind(__lemni_u32ptr) end __lemni_cvar_bind = nil; if __lemni_net_ffibind then __lemni_net_ffibind(__lemni_cfunc, __lemni_sendbuf) end __lemni_net_ffibind = nil; if __lemni_timer_ffibind then __lemni_timer_ffibind(__lemni_cfunc) end __lemni_timer_ffibind = nil; __lemni_u32ptr = nil; __lemni_f32ptr = nil; __lemni_i32ptr = nil; __lemni_f64ptr = nil; __lemni_f64buf = nil; __lemni_cfunc = nil; __lemni_cfbuf = nil; __lemni_entbuf = nil; __lemni_entbufs = nil; __lemni_egetbuf = nil; __lemni_egetsp = nil; __lemni_sendbuf = nil; __lemni_ffistring = nil; __lemni_u8buf = nil; __lemni_ffinew = nil", "=lemni_ffi").exec()?;
         crate::iload(&lua, include_str!("libs/guard.lua"), "=lemni_guard").exec()?;
+        crate::iload(&lua, include_str!("libs/perms.lua"), "=lemni_perms").exec()?;
+        crate::iload(&lua, include_str!("libs/acoustics.lua"), "=lemni_acoustics").exec()?;
+        crate::iload(&lua, include_str!("libs/lemniapi.lua"), "=lemni_api").exec()?;
         Ok(())
     }
 
@@ -658,8 +661,14 @@ impl Runtime {
         if bits < 8 + 16 {
             return;
         }
+        let id = if data.len() >= 3 { data[1] as u32 | (data[2] as u32) << 8 } else { 0 };
         self.net.lock().incoming = Some((data, 8, bits));
         let ply = self.entity_value(player);
+        if NETPROF.load(std::sync::atomic::Ordering::Relaxed) {
+            if let Ok(f) = self.lua.globals().get::<Function>("__lemni_netprof_in") {
+                let _ = f.call::<()>((id, bits.div_ceil(8) as i64, ply.clone()));
+            }
+        }
         let f: Option<Function> = self.lua.globals().get::<Table>("net").ok().and_then(|n| n.get("Incoming").ok());
         if let Some(f) = f {
             if let Err(e) = f.call::<()>(((bits - 8) as i64, ply)) {
@@ -1003,6 +1012,8 @@ fn error_text(e: &mlua::Error) -> String {
 }
 
 pub const ERROR_COLOR: (u8, u8, u8) = (136, 221, 255);
+pub const SERVER_PRINT_COLOR: (u8, u8, u8) = (156, 241, 255);
+pub static NETPROF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub const COLOR_START: char = '\u{2}';
 pub const COLOR_END: char = '\u{3}';
 

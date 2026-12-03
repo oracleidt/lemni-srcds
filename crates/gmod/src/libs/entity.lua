@@ -1383,7 +1383,10 @@ function __lemni_ent_think(now)
 	end
 	E.sweep_n = sn
 	local hib_d2, hib_iv, hp = E.hib_d2, E.hib_iv, nil
-	if hib_d2 then
+	local hpol, hcls = E.hib_policy, E.hib_class
+	if hpol and next(hpol) == nil then hpol = nil end
+	if hcls and next(hcls) == nil then hcls = nil end
+	if hib_d2 or hpol or hcls then
 		hp = {}
 		for _, p in ipairs(player.GetHumans()) do hp[#hp + 1] = p:GetPos() end
 	end
@@ -1405,7 +1408,10 @@ function __lemni_ent_think(now)
 				local f = t and rawget(t, "Think")
 				if type(f) == "function" then
 					local far = false
-					if hp and not IsValid(e:GetParent()) then
+					local pm = (hpol and hpol[e]) or (hcls and hcls[CLASSES[e] or ""])
+					if pm == 2 then
+						far = true
+					elseif pm ~= 1 and hib_d2 and hp and not IsValid(e:GetParent()) then
 						far = true
 						local o = e:GetPos()
 						for i = 1, #hp do
@@ -1417,7 +1423,7 @@ function __lemni_ent_think(now)
 					if not (ok and r == true and THINK_NEXT[idx]) then
 						THINK_NEXT[idx] = (ok and r == true) and now or now + 0.2
 					end
-					if far and THINK_NEXT[idx] < now + hib_iv then THINK_NEXT[idx] = now + hib_iv end
+					if far and THINK_NEXT[idx] < now + (hib_iv or 1) then THINK_NEXT[idx] = now + (hib_iv or 1) end
 				else
 					THINK_NEXT[idx] = now + 1
 				end
@@ -3403,6 +3409,13 @@ function PhysMeta:SetVelocityInstantaneous(v) self:SetVelocity(v) end
 function PhysMeta:AddVelocity(v) self:SetVelocity(self:GetVelocity() + v) end
 function PhysMeta:GetAngleVelocity() local b = backend() local e = pent(self) if b and IsValid(e) then return b.getangvel(__lemni_bi(self, e)) end return ph(self) and ph(self).angvel or Vector(0, 0, 0) end
 function PhysMeta:AddAngleVelocity(v) local b = backend() local e = pent(self) if b and IsValid(e) then b.setangvel(__lemni_bi(self, e), b.getangvel(__lemni_bi(self, e)) + v) elseif ph(self) then ph(self).angvel = ph(self).angvel + v end end
+function __lemni_motion_accel(p, lin, ang)
+	local b = backend()
+	local e = pent(p)
+	if not b or not IsValid(e) then return false end
+	b.motionaccel(__lemni_bi(p, e), lin, ang)
+	return true
+end
 function PhysMeta:ApplyForceCenter(f) local b = backend() local e = pent(self) if b and IsValid(e) then b.force(__lemni_bi(self, e), f) end end
 function PhysMeta:ApplyForceOffset(f, pos) local b = backend() local e = pent(self) if b and IsValid(e) then b.forceoffset(__lemni_bi(self, e), f, pos) end end
 function PhysMeta:ApplyTorqueCenter(t) local b = backend() local e = pent(self) if b and IsValid(e) then b.torque(__lemni_bi(self, e), t) end end
@@ -3474,7 +3487,14 @@ function PhysMeta:GetMassCenter() return Vector(0, 0, 0) end
 function PhysMeta:GetEnergy() local v = self:GetVelocity() return 0.5 * self:GetMass() * v:LengthSqr() end
 function PhysMeta:GetSpeedDamping() return 0 end
 function PhysMeta:GetRotDamping() return 0 end
-function PhysMeta:GetStress() return 0, 0 end
+function PhysMeta:GetStress()
+	local d = ph(self)
+	if not d or not IsValid(d.ent) then return 0, 0 end
+	local i = IDX[d.ent]
+	if not i then return 0, 0 end
+	local b = d.bone or 0
+	return tonumber(E.get(i, b > 0 and ("physb" .. b .. "_stress") or "phys_stress")) or 0, 0
+end
 function PhysMeta:GetContents() return CONTENTS_SOLID or 1 end
 function PhysMeta:SetContents() end
 function PhysMeta:AddGameFlag(f) local d = ph(self) if d then d.gflags = bit.bor(d.gflags or 0, f) end end
@@ -3609,7 +3629,7 @@ end
 local function sp_emit(d, flags)
 	local e = d.ent
 	local i = IDX[e] or 0
-	E.sound({ name = d.name, entity = i, level = d.level, pitch = d.pitch, volume = d.volume, channel = 0, flags = flags or 0, dsp = d.dsp, targets = targets_of(d.filter) })
+	E.sound({ name = d.name, entity = i, level = d.level, pitch = d.pitch, volume = d.volume, channel = 0, flags = flags or 0, dsp = d.dsp, targets = targets_of(d.filter), patch = true })
 end
 do
 local SP_RAMP = {}
@@ -4026,6 +4046,7 @@ __lemni_physbackend = {
 	force = function(i, f) E.setvec(i, K("impulse"), vt(f)) end,
 	forceoffset = function(i, f, pos) E.setvec(i, K("offset"), vt(pos)) E.setvec(i, K("impulse_offset"), vt(f)) end,
 	torque = function(i, t) E.setvec(i, K("torque"), vt(t)) end,
+	motionaccel = function(i, lin, ang) if lin then E.setvec(i, K("motion_lin"), vt(lin)) end if ang then E.setvec(i, K("motion_ang"), vt(ang)) end end,
 	motion = function(i, b) E.setbool(i, K("motion"), b) end,
 	gravity = function(i, b) E.setbool(i, K("gravity"), b) end,
 	collisions = function(i, b) E.setbool(i, K("collide"), b) end,
@@ -4243,7 +4264,7 @@ function __lemni_constraint_broken(idx)
 end
 
 function EntityMeta:SetPhysConstraintObjects(p1, p2) local s = state(self) s.cobj1, s.cobj2 = p1, p2 end
-local CKIND = { phys_constraint = "weld", phys_ballsocket = "ballsocket", phys_lengthconstraint = "rope", phys_spring = "rope", phys_hinge = "hinge", phys_slideconstraint = "slider" }
+local CKIND = { phys_constraint = "weld", phys_ballsocket = "ballsocket", phys_lengthconstraint = "rope", phys_spring = "spring", phys_hinge = "hinge", phys_slideconstraint = "slider", phys_ragdollconstraint = "ragdoll" }
 local function pent_of(p) if p == nil then return nil end local e = p.GetEntity and p:GetEntity() if e == game.GetWorld() then return 0 end if IsValid(e) then return IDX[e] end return nil end
 local function vecarg(s) local x, y, z = tostring(s or ""):match("(%S+)%s+(%S+)%s+(%S+)") return Vector(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0) end
 local function make_constraint(self)
@@ -4264,6 +4285,7 @@ local function make_constraint(self)
 	local function tolocal(i, e, r, p, v) if i == 0 then return v end if r then return p:WorldToLocal(v) end return e:WorldToLocal(v) end
 	local la, lb = tolocal(ia, ea, ra, s.cobj1, pos), tolocal(ib, eb, rb, s.cobj2, pos)
 	local wa, wb, axis, length, rigid = pos, pos, Vector(0, 0, 1), 0, 0
+	local lim, onlyrot, ang, constant, damping = { 0, 0, 0, 0, 0, 0 }, 0, self:GetAngles(), 0, 0
 	local kind
 	if cls == "logic_collision_pair" then
 		if tonumber(kv.startdisabled or "0") == 1 then return end
@@ -4282,9 +4304,21 @@ local function make_constraint(self)
 		axis = (p2 - pos):GetNormalized()
 	elseif kind == "slider" then
 		wb = vecarg(kv.slideaxis)
+	elseif kind == "ragdoll" then
+		local function k(n) return tonumber(kv[n] or "0") or 0 end
+		lim = { k("xmin"), k("xmax"), k("ymin"), k("ymax"), k("zmin"), k("zmax") }
+		onlyrot = bit.band(flags, 2) ~= 0 and 1 or 0
+	elseif kind == "spring" then
+		local ap = vecarg(kv.springaxis)
+		lb = tolocal(ib, eb, rb, s.cobj2, ap)
+		length = tonumber(kv.length or "") or 0
+		if length <= 0 then length = pos:Distance(ap) end
+		s.cmred = 1
+		constant = tonumber(kv.constant or "150") or 150
+		damping = tonumber(kv.damping or "2") or 2
 	end
 	s.cdone = true
-	E.constraint(IDX[self], kind, ia, ib, { force, torque, nocollide, la.x, la.y, la.z, lb.x, lb.y, lb.z, wa.x, wa.y, wa.z, wb.x, wb.y, wb.z, axis.x, axis.y, axis.z, length, rigid, ba, bb })
+	E.constraint(IDX[self], kind, ia, ib, { force, torque, nocollide, la.x, la.y, la.z, lb.x, lb.y, lb.z, wa.x, wa.y, wa.z, wb.x, wb.y, wb.z, axis.x, axis.y, axis.z, length, rigid, ba, bb, lim[1], lim[2], lim[3], lim[4], lim[5], lim[6], onlyrot, ang.p, ang.y, ang.r, constant, damping })
 end
 local base_activate = EntityMeta.Activate
 function EntityMeta:Activate()
@@ -4292,9 +4326,21 @@ function EntityMeta:Activate()
 	local c = CLASSES[self] or ""
 	if CKIND[c] or c == "logic_collision_pair" then make_constraint(self) end
 end
+function __lemni_cspring(e, input, param)
+	local s = STATE[e]
+	if not s or not s.cdone or CLASSES[e] ~= "phys_spring" then return false end
+	local i = IDX[e]
+	local x = tonumber(param)
+	if not i or not x then return false end
+	if input == "setspringlength" then E.setnum(i, "cspring_length", x) return true end
+	if input == "setspringconstant" then E.setnum(i, "cspring_constant", x) return true end
+	if input == "setspringdamping" then E.setnum(i, "cspring_damping", x * (s.cmred or 1)) return true end
+	return false
+end
 local base_accept = __lemni_accept_input
 function __lemni_accept_input(idx, input, param, activator, caller, direct)
 	local e = wrap(idx)
+	if IsValid(e) and CLASSES[e] == "phys_spring" and __lemni_cspring(e, string.lower(tostring(input)), param) then return true end
 	if IsValid(e) and CLASSES[e] == "logic_collision_pair" then
 		local l = string.lower(tostring(input))
 		local s = state(e)

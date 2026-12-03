@@ -29,6 +29,8 @@ pub struct PhysState {
     pub mshadows: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
     pub held: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
     pub owner_nc: HashMap<usize, (usize, BodyId, BodyId)>,
+    pub user_off: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
+    pub ns_applied: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
 }
 
 pub fn load_surface_props(vfs: Option<&vfs::Vfs>) -> SurfaceProps {
@@ -151,6 +153,8 @@ impl PhysState {
             mshadows: Default::default(),
             held: Default::default(),
             owner_nc: HashMap::default(),
+            user_off: Default::default(),
+            ns_applied: Default::default(),
         }
     }
 }
@@ -273,6 +277,8 @@ impl Game {
             if let Some((b, _)) = p.bodies.remove(&idx) {
                 p.world.remove_body(b);
             }
+            p.ns_applied.remove(&idx);
+            p.user_off.remove(&idx);
             if let Some((c, _)) = p.constraints.remove(&idx) {
                 p.world.remove_constraint(c);
             }
@@ -569,6 +575,40 @@ impl Game {
                 p.world.remove_constraint(c);
             }
         }
+        {
+            let mut changes: Vec<(usize, BodyId, bool)> = Vec::new();
+            let mut gone: Vec<usize> = Vec::new();
+            for &i in nosolid.iter() {
+                if p.ns_applied.contains(&i) || p.mshadows.contains(&i) || p.shadows.contains(&i) || p.ragdolls.contains_key(&i) {
+                    continue;
+                }
+                if let Some(&(b, _)) = p.bodies.get(&i) {
+                    changes.push((i, b, false));
+                }
+            }
+            for &i in p.ns_applied.iter() {
+                if nosolid.contains(&i) {
+                    continue;
+                }
+                match p.bodies.get(&i) {
+                    Some(&(b, _)) => changes.push((i, b, !p.user_off.contains(&i))),
+                    None => gone.push(i),
+                }
+            }
+            for i in gone {
+                p.ns_applied.remove(&i);
+                p.user_off.remove(&i);
+            }
+            for (i, b, on) in changes {
+                if on || !nosolid.contains(&i) {
+                    p.ns_applied.remove(&i);
+                    p.world.enable_collisions(b, on);
+                } else {
+                    p.ns_applied.insert(i);
+                    p.world.enable_collisions(b, false);
+                }
+            }
+        }
         if !p.mshadows.is_empty() {
             let solid: Vec<(BodyId, bool)> = p
                 .mshadows
@@ -637,6 +677,8 @@ impl Game {
             "rope" => p.world.add_rope(ba, bb, params.local_a, params.local_b, params.length, params.rigid, cp),
             "hinge" => p.world.add_hinge(ba, bb, params.world_a, params.axis, cp),
             "slider" => p.world.add_slider(ba, bb, params.world_a, params.world_b, cp),
+            "ragdoll" => p.world.add_ragdoll_constraint(ba, bb, params.world_a, params.ang, params.limits, params.only_rotation, cp),
+            "spring" => p.world.add_spring(ba, bb, params.local_a, params.local_b, params.length, params.constant, params.damping, cp),
             "nocollide" => {
                 p.world.add_nocollide(ba, bb);
                 None
@@ -667,6 +709,11 @@ pub struct ConstraintArgs {
     pub rigid: bool,
     pub bone_a: usize,
     pub bone_b: usize,
+    pub limits: [[f32; 2]; 3],
+    pub only_rotation: bool,
+    pub ang: [f32; 3],
+    pub constant: f32,
+    pub damping: f32,
 }
 
 fn split_bone(key: &str) -> (Option<usize>, String) {
@@ -711,6 +758,7 @@ pub fn phys_get(g: &Game, idx: usize, key: &str) -> Option<gmod::engine::EVal> {
             let (l, a) = body.and_then(|b| p.world.drag_coefficients(b)).unwrap_or((0.0, 0.0));
             EVal::Vec([l, a, 0.0])
         }
+        "phys_stress" => EVal::Float(body.map(|b| p.world.body_stress(b)).unwrap_or(0.0) as f64),
         "phys_energy" => EVal::Float(body.and_then(|b| p.world.get_energy(b)).unwrap_or(0.0) as f64),
         k if g.is_ragdoll(idx) && k != "phys_surfaceprop" && crate::ragdoll::rag_get(g, idx, bone, k).is_some() => return crate::ragdoll::rag_get(g, idx, bone, k),
         "phys_pos" if bone.unwrap_or(0) > 0 => EVal::Vec(body.and_then(|b| p.world.get_pos(b)).unwrap_or([0.0; 3])),
@@ -834,6 +882,17 @@ pub fn phys_set(g: &mut Game, idx: usize, key: &str, v: gmod::engine::EVal) -> b
             g.phys_remove(idx);
             return true;
         }
+        "cspring_length" | "cspring_constant" | "cspring_damping" => {
+            let Some(p) = g.phys.as_mut() else { return false };
+            let Some(&(id, _)) = p.constraints.get(&idx) else { return false };
+            let x = num(&v);
+            match key {
+                "cspring_length" => p.world.set_spring_params(id, Some(x), None, None),
+                "cspring_constant" => p.world.set_spring_params(id, None, Some(x), None),
+                _ => p.world.set_spring_params(id, None, None, Some(x)),
+            }
+            return true;
+        }
         _ => {}
     }
     let (bone, key2) = split_bone(key);
@@ -911,7 +970,25 @@ pub fn phys_set(g: &mut Game, idx: usize, key: &str, v: gmod::engine::EVal) -> b
             }
         }
         "phys_gravity" => p.world.enable_gravity(b, truthy(&v)),
-        "phys_collide" => p.world.enable_collisions(b, truthy(&v)),
+        "phys_motion_lin" => {
+            if let Some(a) = vec(&v) {
+                p.world.add_motion_accel(b, Some(a), None);
+            }
+        }
+        "phys_motion_ang" => {
+            if let Some(a) = vec(&v) {
+                p.world.add_motion_accel(b, None, Some(a));
+            }
+        }
+        "phys_collide" => {
+            let on = truthy(&v);
+            if on {
+                p.user_off.remove(&idx);
+            } else {
+                p.user_off.insert(idx);
+            }
+            p.world.enable_collisions(b, on && !p.ns_applied.contains(&idx));
+        }
         "phys_detach" => p.world.detach_collisions(b),
         "phys_mass" => p.world.set_mass(b, num(&v).clamp(0.001, 50000.0)),
         "phys_damping" => {

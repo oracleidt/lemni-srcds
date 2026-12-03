@@ -16,17 +16,18 @@ pub struct EspCache {
     pub last_check: Vec<u32>,
     pub visible_until: Vec<u32>,
     pub see_through: HashMap<String, bool>,
+    pub bypass: std::collections::HashSet<usize>,
 }
 
-enum Kind {
+pub(crate) enum Kind {
     Body(BodyId),
     Brush(usize, [f32; 3], [f32; 3]),
 }
 
-struct Occluder {
-    lo: [f32; 3],
-    hi: [f32; 3],
-    kind: Kind,
+pub(crate) struct Occluder {
+    pub(crate) lo: [f32; 3],
+    pub(crate) hi: [f32; 3],
+    pub(crate) kind: Kind,
 }
 
 fn tokens(s: &str) -> Vec<String> {
@@ -136,7 +137,7 @@ fn getv(g: &Game, idx: usize, n: &str) -> [f32; 3] {
 }
 
 impl Game {
-    fn esp_occluders(&mut self, np: usize) -> Vec<Occluder> {
+    pub(crate) fn esp_occluders(&mut self, np: usize) -> Vec<Occluder> {
         let mut out = Vec::new();
         let hw = self.world.high_water;
         let mut cache = std::mem::take(&mut self.esp_cache.see_through);
@@ -291,7 +292,7 @@ impl Game {
         let mut hidden = vec![false; n * n];
         let alive = |g: &Self, i: usize| g.players.get(i - 1).is_some_and(|p| p.is_some()) && g.world.ents.get(i).is_some_and(|e| e.is_some());
         let human = |g: &Self, i: usize| g.players.get(i - 1).and_then(|p| p.as_ref()).is_some_and(|p| !p.data.bot);
-        let viewers: Vec<usize> = (1..=np).filter(|&v| alive(self, v) && human(self, v)).collect();
+        let viewers: Vec<usize> = (1..=np).filter(|&v| alive(self, v) && human(self, v) && !self.esp_cache.bypass.contains(&v)).collect();
         if viewers.is_empty() {
             return (n, hidden);
         }

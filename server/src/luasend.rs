@@ -38,11 +38,24 @@ pub fn register_cvars(r: &cvar::Registry) {
     r.register("lemni_entity_streaming_distance", "6000", 0, "Distance in units beyond which entities are not sent to a player when lemni_entity_streaming is 1.");
     r.register("anti_decompress_crash", "1", 0, "Protect util.Decompress against decompression bombs (the decompress crash): output is limited to 64 MB unless the caller passes a larger maximum, the LZMA dictionary memory is limited and nothing is allocated from the size the data claims. 0 = stock behaviour.");
     r.register("anti_esp", "0", 0, "Do not send other players to a client unless they are actually visible from its eyes (line of sight through world brushes and terrain, with movement prediction and a short grace period). Players in plain view are sent at any distance; players behind walls are not, so wallhacks cannot show them.");
+    r.register("lemni_acoustics", "0", 0, "Acoustic voice chat: walls, closed doors, windows, terrain and props between players muffle and lower voices, done in Rust on the voice audio for each listener; inside and outside of buildings count (lemni.ini gameplay acoustics). Lua: ply:GetAcousticVolume(talker), ply:IsIndoors().");
+    r.register_command("lemni_acoustics_test", 0, "Print the acoustic occlusion (loss in dB and resulting voice volume) between every pair of players in range, and who is indoors.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
+    r.register("lemni_voice_capture", "0", 0, "Developer: append received voice packets to data/lemni_voice_capture.bin (up to 4 MB).");
+    r.register("lemni_acoustics_range", "2000", 0, "Maximum distance in units for acoustic voice calculations.");
+    r.register("net_ratelimit", "0", 0, "Maximum net messages a player may send each second (0 = off). Extra messages are dropped before Lua receivers run.");
+    r.register("net_ratelimit_bytes", "0", 0, "Maximum net message bytes a player may send each second (0 = off).");
+    r.register("net_ratelimit_overrides", "", 0, "Per message limits per player and second, e.g. \"DarkRP_spawnProp:5, ulx_cmd:10\". Used even when net_ratelimit is 0.");
+    r.register("addon_permissions", "0", 0, "Addon permissions for HTTP and file writes: 0 off, 1 log (data/lemni_permissions_log.txt), 2 enforce cfg/lemni_permissions.txt.");
     r.register("backdoor_guard", "1", 0, "Runtime backdoor guard: 0 off, 1 report when RunString, CompileString, RunStringEx, RunConsoleCommand or game.ConsoleCommand receives a string that came from a net message or an HTTP body (console and data/lemni_backdoor_guard.txt), 2 report and block the call.");
+    r.register("lemni_workshop_auto_download", "1", 0, "Players automatically download the mounted host_workshop_collection addons that contain models, materials, sounds or maps (applied at the next map load).");
+    r.register("anti_esp_bypass", "superadmin", 0, "Usergroups that always see every player even with anti_esp on (comma separated, inherited groups count).");
     r.register("anti_bhop", "0", 0, "Bunny hopping does not build speed: when a player jumps from the ground, horizontal speed is capped to their current maximum speed (predicted on the client too).");
     r.register("lemni_entity_hibernation", "0", 0, "Scripted entities farther than lemni_entity_hibernation_distance from every player run their Lua Think only every lemni_entity_hibernation_interval seconds (entities keep their state, physics is not affected).");
     r.register("lemni_entity_hibernation_distance", "4000", 0, "Distance in units from the nearest player beyond which lemni_entity_hibernation slows entity Think.");
     r.register("lemni_entity_hibernation_interval", "1", 0, "Seconds between Think calls of hibernated entities.");
+    r.register_command("lemni_netprofile", 0, "Network profiler: lemni_netprofile on | off | report | reset. Bandwidth per net message, addon and player plus all traffic per player; off prints the report and saves data/lemni_netprofile.txt.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
+    r.register_command("lemni_leakprofile", 0, "Leak profiler: lemni_leakprofile on [seconds] | off | report | reset. Samples entities per creating addon, hooks, timers, net receivers, global tables and Lua memory over time and reports what keeps growing (data/lemni_leakprofile.txt).", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
+    r.register_command("lemni", 0, "Lemni SRCDS: lemni -v (version), lemni help (all Lemni commands and options), lemni website.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
     r.register_command("check_backdoors", 0, "Scan addons, workshop content, gamemodes and Lua for known backdoor patterns and write a report to data/lemni_backdoor_report.txt.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
     r.register("sv_lua_bundle", "1", 0, "Pack clientside Lua into a few shared-dictionary bundles (much smaller first join download, per-file caching kept). Applies at map start.");
 }
@@ -78,7 +91,7 @@ impl Entry {
         if let Some(d) = self.data.lock().as_ref() {
             return Some(d.clone());
         }
-        let b = self.blob.get()?.as_ref()?;
+        let b = self.blob.wait().as_ref()?;
         gmod::lzma_decompress(&b[gmod::HASH_LEN..], self.len.max(1) * 2 + 64).ok()
     }
 }

@@ -1,5 +1,10 @@
 local type, tostring, pcall, select, find, rev, sub, gsub, format = type, tostring, pcall, select, string.find, string.reverse, string.sub, string.gsub, string.format
 local GCN = GetConVarNumber
+local RAWGI = __lemni_dgetinfo or debug.getinfo
+local function internal_caller()
+	local ok, i = pcall(RAWGI, 3, "S")
+	return ok and i and type(i.source) == "string" and i.source:sub(1, 6) == "=lemni"
+end
 local MODE = 0
 pcall(function() MODE = GCN("backdoor_guard") or 0 end)
 
@@ -161,7 +166,7 @@ local function wrap_sink(tbl, key, blocked_ret)
 	local f = tbl and tbl[key]
 	if type(f) ~= "function" then return end
 	tbl[key] = function(code, ...)
-		if MODE > 0 then
+		if MODE > 0 and not internal_caller() then
 			local src = tainted(code)
 			if src and report(key, src, code) then return blocked_ret(...) end
 		end
@@ -182,7 +187,7 @@ wrap_sink(game, "ConsoleCommand", function() end)
 if type(RunConsoleCommand) == "function" then
 	local f = RunConsoleCommand
 	RunConsoleCommand = function(...)
-		if MODE > 0 then
+		if MODE > 0 and not internal_caller() then
 			local n = select("#", ...)
 			for i = 1, n do
 				local v = select(i, ...)

@@ -11,6 +11,10 @@ use crate::{INCHES_TO_METERS, METERS_TO_INCHES};
 
 const DEG: f32 = std::f32::consts::PI / 180.0;
 const MAX_SUBSTEP: f32 = 1.0 / 60.0 + 1e-4;
+const JOINT_EXTRA_ITERATIONS: usize = 4;
+const JOINT_SUBSTEPS: usize = 3;
+const JOINT_SUBSTEPS_FAST: usize = 8;
+const JOINT_FAST_SPEED: f32 = 500.0;
 const VEHICLE_SUBSTEPS: usize = 3;
 const SLICK_WALL_FRICTION: f32 = 0.2;
 pub(crate) const WHEEL_GROUND_DOT: f32 = 0.5;
@@ -168,6 +172,9 @@ struct BodyExtra {
     pre_ang: Vector,
     pre_stamp: u32,
     friction_scale: f32,
+    motion_lin: Vector,
+    motion_ang: Vector,
+    motion_on: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -285,6 +292,7 @@ pub struct PhysWorld {
     player_ignore: HashSet<RigidBodyHandle>,
     wheels: HashMap<RigidBodyHandle, RigidBodyHandle>,
     slick: HashSet<RigidBodyHandle>,
+    motion_bodies: Vec<RigidBodyHandle>,
     world: PhysicsWorld,
     world_body: RigidBodyHandle,
     bodies: HashMap<RigidBodyHandle, BodyState>,
@@ -333,6 +341,7 @@ impl PhysWorld {
             player_ignore: HashSet::default(),
             wheels: HashMap::default(),
             slick: HashSet::default(),
+            motion_bodies: Vec::new(),
             world,
             world_body,
             bodies,
@@ -796,6 +805,25 @@ impl PhysWorld {
     pub fn set_velocity(&mut self, id: BodyId, vel: [f32; 3]) {
         if let Some(b) = self.world.bodies.get_mut(id.0) {
             b.set_linvel(to_m(vel), true);
+        }
+    }
+
+    pub fn add_motion_accel(&mut self, id: BodyId, lin: Option<[f32; 3]>, ang_local_deg: Option<[f32; 3]>) {
+        let i = hidx(id.0);
+        if self.extra.len() <= i {
+            self.extra.resize(i + 1, BodyExtra::default());
+        }
+        let e = &mut self.extra[i];
+        if let Some(l) = lin {
+            e.motion_lin += to_m(l);
+        }
+        if let Some(a) = ang_local_deg {
+            e.motion_ang += rad3(a);
+        }
+        e.motion_on = true;
+        self.motion_bodies.push(id.0);
+        if let Some(b) = self.world.bodies.get_mut(id.0) {
+            b.wake_up(true);
         }
     }
 
@@ -1361,6 +1389,13 @@ impl PhysWorld {
             return None;
         }
         joint.set_contacts_enabled(!params.nocollide);
+        for id in [a.0, b.0] {
+            if let Some(body) = self.world.bodies.get_mut(id) {
+                if body.is_dynamic() && body.additional_solver_iterations() < JOINT_EXTRA_ITERATIONS {
+                    body.set_additional_solver_iterations(JOINT_EXTRA_ITERATIONS);
+                }
+            }
+        }
         let h = self.world.impulse_joints.insert(a.0, b.0, joint, true);
         self.constraints.insert(
             h,
@@ -1426,6 +1461,39 @@ impl PhysWorld {
             .local_anchor2(to_m(local_b))
             .build();
         self.insert_joint(ConstraintKind::Spring, a, b, joint.data, params)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_ragdoll_constraint(&mut self, a: BodyId, b: BodyId, world_pos: [f32; 3], world_ang: [f32; 3], limits: [[f32; 2]; 3], only_rotation: bool, params: ConstraintParams) -> Option<ConstraintId> {
+        let frame = make_pose(world_pos, world_ang);
+        let mut locked = if only_rotation { JointAxesMask::empty() } else { JointAxesMask::LIN_AXES };
+        let axes = [(JointAxis::AngX, JointAxesMask::ANG_X), (JointAxis::AngY, JointAxesMask::ANG_Y), (JointAxis::AngZ, JointAxesMask::ANG_Z)];
+        let mut ranged = Vec::new();
+        for (k, (ax, mask)) in axes.iter().enumerate() {
+            let lo = limits[k][0].min(limits[k][1]);
+            let hi = limits[k][0].max(limits[k][1]);
+            if hi - lo < 0.01 {
+                locked |= *mask;
+            } else if hi - lo < 359.9 {
+                ranged.push((*ax, lo, hi));
+            }
+        }
+        let mut joint = GenericJointBuilder::new(locked)
+            .local_frame1(self.pose_of(a.0).inverse() * frame)
+            .local_frame2(self.pose_of(b.0).inverse() * frame)
+            .build();
+        for (ax, lo, hi) in ranged {
+            joint.set_limits(ax, [lo * DEG, hi * DEG]);
+        }
+        self.insert_joint(ConstraintKind::BallSocket, a, b, joint, params)
+    }
+
+    pub fn set_spring_params(&mut self, id: ConstraintId, rest_length: Option<f32>, stiffness: Option<f32>, damping: Option<f32>) {
+        if let Some(j) = self.world.impulse_joints.get_mut(id.0, true) {
+            let Some(m) = j.data.motor(JointAxis::LinX).copied() else { return };
+            let target = rest_length.map(|l| l.max(0.0) * INCHES_TO_METERS).unwrap_or(m.target_pos);
+            j.data.set_motor_position(JointAxis::LinX, target, stiffness.unwrap_or(m.stiffness), damping.unwrap_or(m.damping));
+        }
     }
 
     pub fn add_hinge(&mut self, a: BodyId, b: BodyId, world_pivot: [f32; 3], world_axis: [f32; 3], params: ConstraintParams) -> Option<ConstraintId> {
@@ -1504,6 +1572,28 @@ impl PhysWorld {
         }
     }
 
+    pub fn body_stress(&self, id: BodyId) -> f32 {
+        let Some(b) = self.world.bodies.get(id.0) else { return 0.0 };
+        let dt = self.substep_dt.max(1e-4);
+        let g = self.world.gravity.length().max(1e-3);
+        let mut total = 0.0f32;
+        for &c in b.colliders() {
+            for pair in self.world.narrow_phase.contact_pairs_with(c) {
+                let Some(rigid) = pair.rigid() else { continue };
+                if !rigid.has_any_active_contact() {
+                    continue;
+                }
+                let solved = if rigid.solver_clusters.is_empty() { &rigid.manifolds } else { &rigid.solver_clusters };
+                for m in solved {
+                    for pt in &m.points {
+                        total += pt.data.impulse.abs();
+                    }
+                }
+            }
+        }
+        total / dt / g
+    }
+
     pub fn body_contacts(&self, id: BodyId) -> Vec<BodyContact> {
         let mut out = Vec::new();
         let Some(b) = self.world.bodies.get(id.0) else { return out };
@@ -1570,8 +1660,27 @@ impl PhysWorld {
         if dt <= 0.0 {
             return;
         }
-        let driving = self.wheels.keys().any(|h| self.world.bodies.get(*h).map(|b| !b.is_sleeping() && b.linvel().length() > VEHICLE_SUBSTEP_SPEED * INCHES_TO_METERS).unwrap_or(false));
-        let n = (dt / MAX_SUBSTEP).ceil().max(1.0) as usize * if driving { VEHICLE_SUBSTEPS } else { 1 };
+        let fast = |b: &RigidBody| !b.is_sleeping() && b.linvel().length() > VEHICLE_SUBSTEP_SPEED * INCHES_TO_METERS;
+        let driving = self.wheels.keys().any(|h| self.world.bodies.get(*h).is_some_and(fast));
+        let jointed_speed = if driving {
+            0.0
+        } else {
+            self.world
+                .islands
+                .active_bodies()
+                .filter_map(|h| self.world.bodies.get(h))
+                .filter(|b| b.is_dynamic() && b.additional_solver_iterations() >= JOINT_EXTRA_ITERATIONS && !b.is_sleeping())
+                .map(|b| b.linvel().length())
+                .fold(0.0f32, f32::max)
+        };
+        let joint_steps = if jointed_speed > JOINT_FAST_SPEED * INCHES_TO_METERS {
+            JOINT_SUBSTEPS_FAST
+        } else if jointed_speed > VEHICLE_SUBSTEP_SPEED * INCHES_TO_METERS {
+            JOINT_SUBSTEPS
+        } else {
+            1
+        };
+        let n = (dt / MAX_SUBSTEP).ceil().max(1.0) as usize * if driving { VEHICLE_SUBSTEPS } else { joint_steps };
         let sub = dt / n as f32;
         self.world.integration_parameters.dt = sub;
         self.substep_dt = sub;
@@ -1601,6 +1710,13 @@ impl PhysWorld {
             self.detect_impacts(sub);
             self.step_id = self.step_id.wrapping_add(1).max(1);
         }
+        for h in std::mem::take(&mut self.motion_bodies) {
+            if let Some(e) = self.extra.get_mut(hidx(h)) {
+                e.motion_on = false;
+                e.motion_lin = Vector::ZERO;
+                e.motion_ang = Vector::ZERO;
+            }
+        }
         if self.pairs.len() > 4096 {
             let now = self.sim_time;
             self.pairs.retain(|_, s| now - s.last_time < 5.0);
@@ -1623,6 +1739,13 @@ impl PhysWorld {
             let mut v = b.linvel();
             let mut w = b.angvel();
             let mut changed = false;
+            if let Some(e) = extra.get(i) {
+                if e.motion_on {
+                    v += e.motion_lin * dt;
+                    w += b.rotation() * (e.motion_ang * dt);
+                    changed = true;
+                }
+            }
             if let Some(e) = extra.get(i) {
                 if e.drag_enabled && rho > 0.0 {
                     let inv = b.rotation().inverse();
@@ -1911,15 +2034,9 @@ fn mesh_shape(v: &[[f32; 3]], i: Vec<[u32; 3]>, flags: TriMeshFlags) -> Option<S
 }
 
 fn set_rope(joint: &mut GenericJoint, len: f32, rigid: bool) {
-    joint.set_limits(JointAxis::LinX, [0.0, len]);
-    if rigid {
-        joint.set_motor_model(JointAxis::LinX, MotorModel::AccelerationBased);
-        joint.set_motor_position(JointAxis::LinX, len, 4.0e4, 400.0);
-        joint.set_motor_max_force(JointAxis::LinX, Real::MAX);
-    } else {
-        joint.set_motor_position(JointAxis::LinX, 0.0, 0.0, 0.0);
-        joint.set_motor_max_force(JointAxis::LinX, 0.0);
-    }
+    joint.set_limits(JointAxis::LinX, [if rigid { len } else { 0.0 }, len]);
+    joint.set_motor_position(JointAxis::LinX, 0.0, 0.0, 0.0);
+    joint.set_motor_max_force(JointAxis::LinX, 0.0);
 }
 
 fn hidx(h: RigidBodyHandle) -> usize {

@@ -26,7 +26,7 @@ pub struct Transmit {
     pub eyes: Vec<[f32; 3]>,
     pub spec: Vec<u16>,
     pub stream_dist2: f32,
-    pub stream_box: Vec<Option<([f32; 3], [f32; 3])>>,
+    pub stream_box: Vec<Option<([f32; 3], [f32; 3], f32)>>,
     pub esp_np: usize,
     pub esp_hidden: Vec<bool>,
 }
@@ -295,9 +295,10 @@ impl Game {
                 }
             }
         }
-        let mut stream_box: Vec<Option<([f32; 3], [f32; 3])>> = Vec::new();
+        let mut stream_box: Vec<Option<([f32; 3], [f32; 3], f32)>> = Vec::new();
         let sd = self.stream_distance;
-        if sd > 0.0 {
+        let policy = crate::napi_host::STREAM_POLICY.lock().clone().filter(|m| !m.is_empty());
+        if sd > 0.0 || policy.is_some() {
             stream_box = vec![None; hw];
             let mut player_root = vec![false; hw];
             for p in 1..=np.min(hw.saturating_sub(1)) {
@@ -316,7 +317,15 @@ impl Game {
                 if mi > 0 && self.tables.tables.get(TABLE_MODELPRECACHE).and_then(|t| t.get(mi as usize)).is_some_and(|m| m.string.starts_with('*')) {
                     continue;
                 }
-                stream_box[idx] = Some(self.entity_world_box(idx, np));
+                let dist = match policy.as_ref().and_then(|m| m.get(&idx)) {
+                    Some(&(d, ser)) if ser == e.serial => d,
+                    _ => sd,
+                };
+                if dist <= 0.0 {
+                    continue;
+                }
+                let (lo, hi) = self.entity_world_box(idx, np);
+                stream_box[idx] = Some((lo, hi, dist * dist));
             }
         }
         let (esp_np, esp_hidden) = if self.anti_esp { self.esp_visibility(np, &eyes, &spec) } else { (0, Vec::new()) };
@@ -390,15 +399,15 @@ impl Transmit {
                 if r != idx && self.mode.get(r).is_some_and(|&rm| rm != TRANSMIT_PVS) {
                     return self.visible(r, viewer, row);
                 }
-                if self.stream_dist2 > 0.0 {
-                    if let Some(Some((lo, hi))) = self.stream_box.get(r) {
+                if !self.stream_box.is_empty() {
+                    if let Some(Some((lo, hi, max2))) = self.stream_box.get(r) {
                         let eye = self.eyes.get(viewer).copied().unwrap_or([0.0; 3]);
                         let mut d2 = 0.0f32;
                         for k in 0..3 {
                             let c = eye[k].clamp(lo[k], hi[k]);
                             d2 += (eye[k] - c) * (eye[k] - c);
                         }
-                        if d2 > self.stream_dist2 {
+                        if d2 > *max2 {
                             return false;
                         }
                     }

@@ -193,9 +193,47 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 flags: t.get("flags").unwrap_or(0),
                 dsp: t.get("dsp").unwrap_or(0),
                 targets: ttargets(&t),
+                patch: t.get("patch").unwrap_or(false),
             };
             ctx(lua).engine.lock().command(EngineCmd::Sound(cmd));
             Ok(())
+        })?,
+    )?;
+    e.set("lemni_version", lua.create_function(|_, ()| Ok(crate::native::api::version()))?)?;
+    e.set(
+        "lemni_traffic",
+        lua.create_function(|_, slot: usize| {
+            let t = crate::native::api::HOST.get().and_then(|h| (h.traffic)(slot.saturating_sub(1)));
+            Ok(t.map(|t| vec![t[0] as f64, t[1] as f64, t[2] as f64, t[3] as f64]).map(mlua::Variadic::from_iter).unwrap_or_default())
+        })?,
+    )?;
+    e.set(
+        "lemni_stream",
+        lua.create_function(|_, (idx, d): (usize, f32)| Ok(d.is_finite() && crate::native::api::HOST.get().is_some_and(|h| (h.stream_policy)(idx, d))))?,
+    )?;
+    e.set(
+        "lemni_voice_set",
+        lua.create_function(|_, (l, t, lv): (usize, usize, i32)| Ok(l >= 1 && t >= 1 && crate::native::api::HOST.get().is_some_and(|h| (h.voice_set_level)(l - 1, t - 1, lv.clamp(-1, 6)))))?,
+    )?;
+    e.set(
+        "lemni_voice_get",
+        lua.create_function(|_, (l, t): (usize, usize)| Ok(if l >= 1 && t >= 1 { crate::native::api::HOST.get().map(|h| (h.voice_get_level)(l - 1, t - 1)).unwrap_or(0) } else { 0 }))?,
+    )?;
+    e.set(
+        "lemni_acoustic_loss",
+        lua.create_function(|_, (a0, a1, a2, b0, b1, b2): (f32, f32, f32, f32, f32, f32)| {
+            let a = [a0, a1, a2, b0, b1, b2];
+            if !a.iter().all(|x| x.is_finite()) {
+                return Ok(None);
+            }
+            Ok(crate::native::api::HOST.get().and_then(|h| (h.acoustic_loss)([a[0], a[1], a[2]], [a[3], a[4], a[5]])))
+        })?,
+    )?;
+    e.set(
+        "addon_of",
+        lua.create_function(|lua, p: String| {
+            let v = ctx(lua).shared.lock().vfs.clone();
+            Ok(v.locate(&p, vfs::PathId::Game).and_then(|(m, _)| matches!(m.tag, vfs::Tag::Addon | vfs::Tag::Workshop).then(|| m.name.clone())))
         })?,
     )?;
     e.set(

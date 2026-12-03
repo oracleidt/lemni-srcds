@@ -150,6 +150,19 @@ impl Runtime {
         self.shared.lock().ext.downloads.clone()
     }
 
+    pub fn add_workshop(&self, id: &str) -> bool {
+        let mut sh = self.shared.lock();
+        let entry = format!("{id}.gma");
+        if sh.ext.download_set.insert(entry.clone()) {
+            sh.ext.downloads.push(entry);
+        }
+        if sh.ext.workshop.iter().any(|w| w == id) {
+            return false;
+        }
+        sh.ext.workshop.push(id.to_string());
+        true
+    }
+
     pub fn workshop_downloads(&self) -> Vec<String> {
         self.shared.lock().ext.workshop.clone()
     }

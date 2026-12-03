@@ -877,9 +877,9 @@ SPRING.cont = function(e, s, t, dt)
 	if pha then pha:ApplyForceOffset(imp, pa) pha:Wake() end
 	if phb then phb:ApplyForceOffset(-imp, pb) phb:Wake() end
 end
-SPRING.input.setspringconstant = function(e, s, p) s.constant = tonumber(p) or s.constant end
-SPRING.input.setspringdamping = function(e, s, p) s.damping = tonumber(p) or s.damping end
-SPRING.input.setspringlength = function(e, s, p) s.length = tonumber(p) or s.length end
+SPRING.input.setspringconstant = function(e, s, p) s.constant = tonumber(p) or s.constant if __lemni_cspring then __lemni_cspring(e, "setspringconstant", p) end end
+SPRING.input.setspringdamping = function(e, s, p) s.damping = tonumber(p) or s.damping if __lemni_cspring then __lemni_cspring(e, "setspringdamping", p) end end
+SPRING.input.setspringlength = function(e, s, p) s.length = tonumber(p) or s.length if __lemni_cspring then __lemni_cspring(e, "setspringlength", p) end end
 MC.phys_spring = SPRING
 
 local MAGNET = { input = {} }

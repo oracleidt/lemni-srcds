@@ -45,6 +45,7 @@ pub struct Client {
     pub snapshot_max_entries: u32,
     pub send_table_crc: Option<u32>,
     pub split_seq: i32,
+    pub traffic: [u64; 4],
     pub pending_events: Vec<ClientEvent>,
     pub user_id: i32,
     pub frames: world::ClientFrames,
@@ -113,6 +114,7 @@ impl Client {
             snapshot_max_entries: 0,
             send_table_crc: None,
             split_seq: 1,
+            traffic: [0; 4],
             pending_events: Vec::new(),
             user_id: 0,
             frames: world::ClientFrames::default(),
@@ -143,6 +145,8 @@ impl Client {
     }
 
     pub fn process_packet(&mut self, data: &[u8]) -> Result<(), netchan::NetError> {
+        self.traffic[2] += data.len() as u64 + 28;
+        self.traffic[3] += 1;
         let inc = self.chan.process(data)?;
         self.last_packet = Instant::now();
         for r in &inc.reliable {
@@ -211,6 +215,8 @@ impl Client {
 
     pub fn transmit(&mut self, net: &NetHandle, unreliable: Option<&BitWriter>) -> usize {
         let pkt = self.chan.transmit(unreliable);
+        self.traffic[0] += pkt.len() as u64 + 28;
+        self.traffic[1] += 1;
         send_framed(net, self.addr, &pkt, &mut self.split_seq);
         pkt.len()
     }

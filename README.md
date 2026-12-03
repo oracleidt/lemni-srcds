@@ -29,6 +29,8 @@
 - [Peer to peer (P2P)](#peer-to-peer-p2p)
 - [Superadmins as host](#superadmins-as-host)
 - [Binary modules](#binary-modules)
+- [Acoustic voice chat](#acoustic-voice-chat)
+- [Extending Lemni](#extending-lemni)
 - [Steam authentication](#steam-authentication)
 - [Automatic updates](#automatic-updates)
 - [Console commands](#console-commands)
@@ -98,6 +100,7 @@ Options that map to a console variable only change its default value, so `server
 | Option | Default | Description |
 | --- | --- | --- |
 | `fast_join` | `true` | Send clientside Lua as a few compressed packs instead of hundreds of files. See [Fast join](#fast-join). |
+| `workshop_auto_download` | `true` | Players automatically download the `host_workshop_collection` addons the server mounts when they contain models, materials, sounds or maps, so no `resource.AddWorkshop` file is needed. Lua only addons are skipped (`lemni_workshop_auto_download`). |
 | `auto_restart` | `true` | Restart the server automatically when it crashes. See [Anti-crash](#anti-crash). |
 | `p2p` | `false` | Let players join through Steam peer to peer, without port forwarding. Same as the `-p2p` launch option. See [Peer to peer (P2P)](#peer-to-peer-p2p). |
 
@@ -118,6 +121,7 @@ Options that map to a console variable only change its default value, so `server
 | `colors` | `true` | Colored console output. Turn it off if your host panel shows odd characters. |
 | `verbose` | `false` | Show detailed technical logs (performance stats, loading details, connection steps). Off keeps the console like a normal server: warnings, errors, Lua output, joins and leaves. |
 | `show_ip` | `false` | Show the IP address of players when they connect. |
+| `clock` | `auto` | Clock of the console timestamps (server local time): `auto` follows the regional settings of the machine, `12` uses a 12 hour clock with AM/PM, `24` a 24 hour clock. |
 
 ### [gameplay]
 
@@ -126,6 +130,8 @@ Options that map to a console variable only change its default value, so `server
 | `smooth_vehicles` | `true` | Smoother vehicle handling than stock. See [Smooth vehicles](#smooth-vehicles). `false` gives the stock Source handling. |
 | `bot_wander` | `true` | Bots added with the `bot` command walk around on their own and turn at walls, like on a stock server. `false` keeps them standing still. |
 | `superadmin_host` | `false` | Superadmins count as the listen server host. See [Superadmins as host](#superadmins-as-host). |
+| `acoustics` | `false` | Acoustic voice chat: walls, doors and buildings muffle and lower voices (`lemni_acoustics`), see [Acoustic voice chat](#acoustic-voice-chat). |
+| `acoustics_range` | `2000` | Maximum distance in units for acoustic voice calculations (`lemni_acoustics_range`). |
 
 ### [performance]
 
@@ -149,8 +155,13 @@ Options that map to a console variable only change its default value, so `server
 | `lua_obfuscate` | `3` | Clientside Lua obfuscation level (`sv_lua_obfuscate`), see [Security settings](#security-settings). |
 | `anti_decompress_crash` | `true` | Protect `util.Decompress` against decompression bombs (`anti_decompress_crash`). |
 | `anti_esp` | `false` | Only send other players to a client when they are visible from its eyes (`anti_esp`). |
+| `anti_esp_bypass` | `superadmin` | Usergroups that always see every player even with `anti_esp` on, so staff tools (spectate, admin modes) keep working. Comma separated; groups that inherit one of them count too (`anti_esp_bypass`). |
 | `anti_bhop` | `false` | Bunny hopping does not build speed (`anti_bhop`). |
 | `backdoor_guard` | `1` | Runtime backdoor guard: `0` off, `1` log, `2` log and block (`backdoor_guard`), see [Runtime backdoor guard](#runtime-backdoor-guard). |
+| `net_ratelimit` | `0` | Maximum net messages a player may send each second, `0` = off (`net_ratelimit`), see [Net message rate limits](#net-message-rate-limits). |
+| `net_ratelimit_bytes` | `0` | Maximum net message bytes a player may send each second, `0` = off (`net_ratelimit_bytes`). |
+| `net_ratelimit_overrides` | empty | Limits for single messages per player and second, for example `DarkRP_spawnProp:5, ulx_cmd:10` (`net_ratelimit_overrides`). |
+| `addon_permissions` | `0` | Addon permissions for HTTP and file writes: `0` off, `1` log, `2` enforce (`addon_permissions`), see [Addon permissions](#addon-permissions). |
 
 `lemni.ini` is the main configuration of Lemni SRCDS: every option above is read from it at startup and it wins over `cfg/server.cfg`. Each option also has a console variable, so you can change it live in the console or over rcon; a live change stays until the next restart, then the value from `lemni.ini` is used again. New options are added to your `lemni.ini` automatically with their default value when you update, your values are never changed.
 
@@ -159,6 +170,7 @@ Options that map to a console variable only change its default value, so `server
 ```ini
 [general]
 fast_join = true
+workshop_auto_download = true
 auto_restart = true
 p2p = false
 
@@ -172,11 +184,14 @@ banner = true
 colors = true
 verbose = false
 show_ip = false
+clock = auto
 
 [gameplay]
 smooth_vehicles = true
 bot_wander = true
 superadmin_host = false
+acoustics = false
+acoustics_range = 2000
 
 [performance]
 perf_report = false
@@ -194,8 +209,13 @@ cpu_cores =
 lua_obfuscate = 3
 anti_decompress_crash = true
 anti_esp = false
+anti_esp_bypass = superadmin
 anti_bhop = false
 backdoor_guard = 1
+net_ratelimit = 0
+net_ratelimit_bytes = 0
+net_ratelimit_overrides =
+addon_permissions = 0
 ```
 
 ## Fast join
@@ -289,6 +309,12 @@ Every Lemni command and setting below works in the server console, over rcon and
 | `lemni_purge` | Frees memory that is no longer used without a restart: Lua garbage, data of removed entities, models and physics shapes that nothing uses anymore. Prints what was freed. |
 | `lemni_stringtables` | Shows how full every string table is (model, sound and decal precache, network strings, downloads) with a warning when one is almost full. |
 | `lemni_stringtables <table> [filter]` | Lists the entries of one table, for example `lemni_stringtables modelprecache weapons`. |
+| `lemni -v` | Shows the Lemni SRCDS version and build. |
+| `lemni help` | Lists every Lemni command and option with its current value. |
+| `lemni website` | Shows the Lemni SRCDS website. |
+| `lemni_netprofile on` / `off` / `report` / `reset` | Network profiler: bandwidth per net message (with the addon and the file and line that sends or receives it), per addon and per player, `SendLua` and usermessages, plus all traffic per player (snapshots, sounds, voice, files). `off` prints the report and saves it to `garrysmod/data/lemni_netprofile.txt`. Nothing is measured while it is off. |
+| `lemni_leakprofile on [seconds]` / `off` / `report` / `reset` | Leak profiler: samples entities alive per creating addon, hooks, named timers, net receivers, global tables and Lua memory every N seconds (30 by default) and reports what keeps growing, to `garrysmod/data/lemni_leakprofile.txt`. Let it run an hour or more with players for useful results. |
+| `lemni_acoustics_test` | Prints the acoustic loss in dB and the resulting voice volume between every pair of players in range, and who is indoors. |
 
 ### Performance settings
 
@@ -313,8 +339,14 @@ Every Lemni command and setting below works in the server console, over rcon and
 | `sv_lua_obfuscate` | `3` | Obfuscates clientside and shared Lua from addons and custom gamemodes before it is sent. `3`: locals renamed, every string literal, field name and table key moved into a per-file encrypted string table, numbers encoded, each file packed on one line and compiled under a scrambled name, so Lua dumpers such as glua-steal save unreadable files with no folder structure (client Lua errors are still shown with the real file names on the server). `2`: locals renamed. `1`: comments and whitespace removed. `0`: off. Files that cannot be transformed safely use the next level down. A client always has to receive the code it runs, so this makes dumped code unreadable rather than impossible to dump. |
 | `anti_decompress_crash` | `1` | Protects `util.Decompress` against decompression bombs (the "decompress crash" where a client sends a tiny compressed net message that expands to gigabytes and crashes the server). Output is limited to 64 MB unless the addon asks for more, the decoder memory is limited and nothing is allocated from the size the data claims. `0` = stock behaviour. |
 | `anti_esp` | `0` | `1` sends another player to a client only when that player is actually visible from the client's eyes. Visibility is tested in Rust against world brushes, terrain, closed doors and opaque props anyone placed (glass, fences and translucent props do not hide anyone). If any part of the player shows, even a hand, a foot or the weapon they hold, they are visible, at any distance. Movement is predicted so players do not pop in late when they come around a corner. Wallhacks and ESP cheats get nothing to draw for players behind walls. |
+| `anti_esp_bypass` | `superadmin` | Usergroups that always see every player even with `anti_esp` on (comma separated, inherited groups count). |
+| `lemni_workshop_auto_download` | `1` | Send mounted workshop addons with content to players automatically (applied at the next map load). |
 | `anti_bhop` | `0` | `1` stops bunny hopping from building speed: when a player jumps from the ground, their horizontal speed is capped to their current maximum speed. The same rule runs on the client, so movement stays smooth. Speed given by addons (slides, dashes) is not affected. |
 | `backdoor_guard` | `1` | Watches strings that arrive from net messages and HTTP bodies. When one of them reaches `RunString`, `CompileString`, `RunStringEx`, `RunConsoleCommand` or `game.ConsoleCommand`, `1` prints a warning with the source (net message name and the player who sent it, or the URL) and the file and line of the call, and appends it to `garrysmod/data/lemni_backdoor_guard.txt`. `2` does the same and blocks the call. `0` = off. |
+| `net_ratelimit` | `0` | Maximum net messages a player may send each second. Extra messages are dropped before any Lua receiver runs and the console names the player (once every 5 seconds per player). `0` = off. |
+| `net_ratelimit_bytes` | `0` | Maximum net message bytes a player may send each second. `0` = off. |
+| `net_ratelimit_overrides` | empty | Limits for single messages per player and second, for example `DarkRP_spawnProp:5, ulx_cmd:10`. Used even when `net_ratelimit` is `0`; a message listed here uses only its own limit. |
+| `addon_permissions` | `0` | `1` logs every web request and file write each addon makes to `garrysmod/data/lemni_permissions_log.txt`, with a ready to paste line for the allowlist. `2` blocks what `cfg/lemni_permissions.txt` does not allow. `0` = off. |
 
 ### Gameplay settings
 
@@ -322,6 +354,8 @@ Every Lemni command and setting below works in the server console, over rcon and
 | --- | --- | --- |
 | `lemni_bot_wander` | `1` | Bots walk around on their own like stock bots (lemni.ini `bot_wander`). |
 | `lemni_superadmin_host` | `0` | Superadmins count as the listen server host (lemni.ini `superadmin_host`). |
+| `lemni_acoustics` | `0` | `1` turns on acoustic voice chat. See [Acoustic voice chat](#acoustic-voice-chat). |
+| `lemni_acoustics_range` | `2000` | Maximum distance in units for acoustic voice calculations. |
 
 All stock srcds commands and console variables are available as usual.
 
@@ -364,6 +398,147 @@ A scanner only sees code that is on disk. Many backdoors download their real cod
 ```
 
 For net messages it shows the message name and the player who sent it. Each warning is also appended to `garrysmod/data/lemni_backdoor_guard.txt`. With `backdoor_guard 2` the call is blocked as well (`RunString` and `CompileString` act as if the code failed to compile, console commands are not run). Some paid addons load their code over HTTP on purpose (DRM loaders): check the log for those before you switch to `2`. The guard costs nothing measurable and can be changed live.
+
+### Net message rate limits
+
+Clients can flood a server with net messages, either to crash it or to abuse an addon that does heavy work per message. `net_ratelimit` limits how many net messages each player may send per second and `net_ratelimit_bytes` how many bytes. The check runs in Rust when the message arrives, before `net.Receive` callbacks, so dropped messages cost almost nothing. Single messages can get their own limit with `net_ratelimit_overrides`, which works even with the global limits off:
+
+```ini
+[security]
+net_ratelimit = 200
+net_ratelimit_bytes = 65536
+net_ratelimit_overrides = DarkRP_spawnProp:5, ulx_cmd:10
+```
+
+When a player goes over, the console prints the player, the message and how many were dropped. All three are off by default.
+
+### Addon permissions
+
+`addon_permissions` controls which addons may make web requests (`http.Fetch`, `http.Post`, `HTTP`) and write or delete files (`file.Write`, `file.Append`, `file.Delete`, `file.Rename`, `file.CreateDir` and `file.Open` in a write mode). Each call is attributed to the addon whose code made it, folder addons and workshop `.gma` addons alike. Loose Lua files, gamemodes and the base game are always allowed.
+
+1. Set `addon_permissions = 1` and play normally for a while. Every access is written once to `garrysmod/data/lemni_permissions_log.txt` with a suggested line.
+2. Copy the lines you agree with into `garrysmod/cfg/lemni_permissions.txt`.
+3. Set `addon_permissions = 2`. Anything else is blocked: web requests fail with the error `blocked by addon_permissions` and file writes return nothing.
+
+```
+; <addon> http=<hosts> file=<write|none>
+; hosts are separated by commas, * allows every host, .example.com allows example.com and its subdomains
+lvs_base http=raw.githubusercontent.com
+darkrpmodification http=none file=write
+myaddon http=api.example.com,.steampowered.com file=write
+* http=none file=none
+```
+
+The `*` line applies to addons that have no line of their own. The file is reloaded automatically when it changes.
+
+## Acoustic voice chat
+
+With `acoustics = true` (in `[gameplay]`, or `lemni_acoustics 1`), voice chat follows the map. For each talker and each listener in range, Lemni traces several paths between their heads in Rust, five times per second:
+
+- walls lower and muffle the voice according to their real thickness,
+- closed doors and other brush entities muffle less than walls, windows and glass very little,
+- terrain and large props between the players count too,
+- being inside a building while the other player is outside adds the building envelope.
+
+The result is applied to the voice audio itself on the server: Lemni decodes each talker's voice once, filters it (less treble, lower volume) at one of five levels for the listeners who need it, re-encodes it and sends each listener their version. Clients need nothing and no Lua runs. Players behind very thick walls are not sent the voice at all, which also saves bandwidth. The work runs on its own thread at 16 and 8 kHz with a fast encoder setting, about 0.2 to 0.3 % of one core per player who is talking. `lemni_acoustics_test` prints the current values between all players.
+
+Addons can read the result with `ply:GetAcousticVolume(talker)` and `ply:IsIndoors()`, override it with `lemni.SetVoiceLevel` and process the voice audio from a binary module, see [Extending Lemni](#extending-lemni).
+
+## Extending Lemni
+
+Lemni SRCDS can be extended without changing its source code, from Lua with the `lemni` library and from binary modules with the Lemni native API. Both only exist on the server, nothing is sent to clients, and neither gives access to passwords or to anything outside the server process.
+
+### Lua API
+
+| Function | Description |
+| --- | --- |
+| `lemni.Version()` | Lemni SRCDS version, for example `"1.1.2"`. |
+| `lemni.Website()` | `"https://lemnisrcds.com"`. |
+| `lemni.Info()` | Table with `version`, `map`, `tick`, `tickrate`, `curtime`, `uptime`, `players`, `maxplayers`, `entities` and `lua_memory_kb`. |
+| `lemni.Traffic(ply)` | Table with `out_bytes`, `out_packets`, `in_bytes` and `in_packets`: everything sent to and received from that player since they connected. |
+| `lemni.SetStreaming(ent, distance)` | Streaming distance for one entity: a distance in units sends it only to players that close (works even when `lemni_entity_streaming` is off), `-1` always sends it, `0` goes back to the server setting. |
+| `lemni.SetHibernation(ent, mode)` | `1` never hibernates this entity, `2` always runs its Think at the hibernation interval, `0` goes back to the server setting. |
+| `lemni.GetHibernation(ent)` | Current mode of the entity (0, 1 or 2). |
+| `lemni.SetClassHibernation(class, mode)` | Same as `SetHibernation` for every entity of a class, for example `lemni.SetClassHibernation("npc_vj_zombie", 2)`. |
+| `lemni.SetVoiceLevel(listener, talker, level)` | Forces how `listener` hears `talker`: `0` clear, `1` to `5` more and more muffled, `6` not sent at all, `nil` removes the override. Works with or without `acoustics`. |
+| `lemni.GetVoiceLevel(listener, talker)` | Current level (override or acoustic result). |
+| `lemni.AcousticLoss(a, b)` | Acoustic loss in dB between two positions, players or entities. |
+| `lemni.IsIndoors(ply)` | `true` when the player is inside a building (acoustics on). |
+| `lemni.GetSetting(name)` / `lemni.SetSetting(name, value)` / `lemni.Settings()` | Read and change Lemni options (`backdoor_guard`, `anti_esp`, `net_ratelimit`, `lemni_acoustics` and the other Lemni variables). Stock and password variables are refused. |
+| `lemni.SetNetLimit(name, limit)` | Adds, changes or removes (`nil`) the limit of one net message in `net_ratelimit_overrides`. Applied on the next tick. |
+| `lemni.ScanBackdoors()` | Starts `check_backdoors`. |
+| `lemni.Profile(kind, action)` | Runs a profiler: `kind` is `"lua"`, `"net"` or `"leak"`, `action` is `"on"`, `"off"`, `"report"` or `"reset"`. |
+
+```lua
+hook.Add("PlayerSay", "radio", function(ply, text)
+    if text == "/radio" then
+        for _, other in ipairs(player.GetHumans()) do
+            if other ~= ply then lemni.SetVoiceLevel(other, ply, 0) end
+        end
+    end
+end)
+```
+
+### Native API for binary modules
+
+A binary module (`gmsv_<name>_win64.dll` or `gmsv_<name>_linux64.dll`) that exports `lemni_open` receives the Lemni API table when it is loaded, before `gmod13_open`. The same module still works on a stock server, where `lemni_open` is simply never called. Include [`sdk/lemni_api.h`](sdk/lemni_api.h):
+
+```c
+#include "lemni_api.h"
+
+static const LemniApi *L;
+static unsigned long long ticks;
+
+static void on_tick(void *user) { ticks++; }
+
+static void on_status(int argc, const char *const *argv, void *user) {
+    LemniServerInfo info;
+    char text[128];
+    if (L->server_info(&info) == LEMNI_OK) {
+        snprintf(text, sizeof text, "tick %llu, %d/%d players, %d entities\n", info.tick, info.players, info.max_players, info.entities);
+        L->print(text);
+    }
+}
+
+static void on_voice(int talker, float *pcm, int samples, int rate, void *user) {
+    for (int i = 0; i < samples; i++) pcm[i] *= 0.8f;
+}
+
+LEMNI_EXPORT int lemni_open(const LemniApi *api) {
+    if (api->version < LEMNI_API_VERSION || api->size < sizeof(LemniApi)) return -1;
+    L = api;
+    L->register_tick(on_tick, 0);
+    L->register_command("mymodule_status", "Prints server status", on_status, 0);
+    L->voice_set_hook(on_voice, 0);
+    return 0;
+}
+```
+
+| Function | Description |
+| --- | --- |
+| `version_string()` | Lemni SRCDS version. |
+| `print(text)` | Prints to the server console. |
+| `server_info(out)` | Tick, curtime, tick interval, player and entity counts. |
+| `cvar_get(name, buf, len)` / `cvar_set(name, value)` | Reads and sets console variables. `rcon_password`, `sv_password` and the Steam account token are refused with `LEMNI_ERR_DENIED`. |
+| `ent_exists(index)`, `ent_serial(index)`, `ent_class(index, buf, len)` | Entity checks. Keep the serial with an index to detect that a slot was reused. |
+| `ent_count()`, `ent_list(out, max)` | Entity count and indexes. |
+| `ent_get(index, key, out)` / `ent_set(index, key, value)` | Reads and writes any engine value of an entity through a typed `LemniValue`. Keys: `origin`, `angles`, `velocity`, `health`, `model`, any network variable as `prop:<name>` (for example `prop:m_iHealth`), physics values (`phys_vel`, `phys_angvel`, `phys_mass`, `phys_motion`, `phys_collide`, `phys_gravity`, `phys_damping`, `phys_inertia`, `phys_material`, `phys_asleep`, `phys_wake`, `phys_sleep`, `phys_impulse`, `phys_torque` and more) and vehicle values (`veh_speed`, `veh_throttle`, `veh_steering`, `veh_engine`, `veh_gear`, `veh_rpm` and more). For string results set `s` and `s_len` to your buffer. |
+| `trace(start, end, mask, ignore_entity, out)` | World and entity trace (`mask 0` = solid). |
+| `player_traffic(player_index, out4)` | Bytes and packets sent and received for a player. |
+| `register_tick(fn, user)` / `unregister_tick(fn, user)` | Called once per server tick on the main thread, after Lua. |
+| `register_command(name, help, fn, user)` | Adds a console command (letters, digits and `_`; names that already exist are refused). |
+| `set_stream_policy(index, distance)` | Same as `lemni.SetStreaming`. |
+| `set_hibernation(index, mode)` | Same as `lemni.SetHibernation`. |
+| `acoustic_loss(a, b, out_db)` | Acoustic loss in dB between two positions. |
+| `voice_set_level(listener, talker, level)` / `voice_get_level(listener, talker)` | Same as the Lua functions (`level -1` removes the override). |
+| `voice_set_hook(fn, user)` | Receives the decoded audio of every talker (16 kHz mono floats, 20 ms frames) and can change it in place before it is sent. Runs on the voice thread, so it must be fast and must not call other API functions. `NULL` removes the hook. |
+
+Rules:
+
+- Every function returns `LEMNI_OK` (0) or a negative error: `LEMNI_ERR_ARG` (bad argument), `LEMNI_ERR_THREAD` (called outside the main thread), `LEMNI_ERR_NOT_FOUND`, `LEMNI_ERR_DENIED`, `LEMNI_ERR_BUFFER` (string cut to fit your buffer), `LEMNI_ERR_UNAVAILABLE`. Functions that read text return the length on success.
+- Call the API from the main thread only: from `lemni_open`, from your Lua functions, from tick and command callbacks. The voice hook is the only callback on another thread.
+- Every pointer and index you pass is checked and no internal pointer is ever returned, so a wrong call returns an error instead of corrupting the server. The `LemniApi` table stays valid for the whole life of the process.
+- New functions are only ever added at the end of `LemniApi` and `version` goes up. Check `version` and `size` in `lemni_open` before using newer functions.
 
 ## Running several servers on one machine
 

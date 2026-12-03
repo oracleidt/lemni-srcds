@@ -74,8 +74,16 @@ impl Server {
             "lemni_entity_hibernation_interval",
             "anti_decompress_crash",
             "anti_esp",
+            "anti_esp_bypass",
+            "lemni_workshop_auto_download",
             "anti_bhop",
             "backdoor_guard",
+            "net_ratelimit",
+            "net_ratelimit_bytes",
+            "net_ratelimit_overrides",
+            "addon_permissions",
+            "lemni_acoustics",
+            "lemni_acoustics_range",
         ];
         let saved: Vec<(&str, String)> = INI_CVARS.iter().map(|k| (*k, self.cvars.string(k))).collect();
         f(self);

@@ -136,6 +136,15 @@ pub fn require(lua: &Lua, name: &str, path: &Path) -> mlua::Result<MultiValue> {
         n.handles.push(handle as usize);
     }
     let open = sys::proc_address(handle, c"gmod13_open").ok_or_else(|| mlua::Error::runtime(format!("Couldn't find module function gmod13_open ({name})")))?;
+    if let Some(lo) = sys::proc_address(handle, c"lemni_open") {
+        super::api::bind(lua);
+        let lo: unsafe extern "C" fn(*const super::api::LemniApi) -> std::ffi::c_int = unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(*const super::api::LemniApi) -> std::ffi::c_int>(lo) };
+        let rc = std::panic::catch_unwind(|| unsafe { lo(super::api::api_ptr()) }).unwrap_or(-1);
+        if rc != 0 {
+            return Err(fail(format!("lemni_open returned {rc}")));
+        }
+        tracing::info!("binary module {name} uses the Lemni native API v{}", super::api::API_VERSION);
+    }
     let close = sys::proc_address(handle, c"gmod13_close");
     let open: lua_CFunction = unsafe { std::mem::transmute::<usize, lua_CFunction>(open) };
     let close: Option<lua_CFunction> = close.map(|c| unsafe { std::mem::transmute::<usize, lua_CFunction>(c) });

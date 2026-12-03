@@ -1791,10 +1791,12 @@ function EntityMeta:AddToMotionController(p)
 	MOTION[self] = m
 	for _, o in ipairs(m.objs) do if o == p then return end end
 	m.objs[#m.objs + 1] = p
+	m.ownt = nil
 end
 function EntityMeta:RemoveFromMotionController(p)
 	local m = MOTION[self]
 	if not m then return end
+	m.ownt = nil
 	for k, o in ipairs(m.objs) do if o == p then table.remove(m.objs, k) return end end
 end
 local function motion_think(dt)
@@ -1805,13 +1807,15 @@ local function motion_think(dt)
 			local t = TABLES[e]
 			local f = t and rawget(t, "PhysicsSimulate")
 			local objs = m.objs
-			if #objs == 0 then
-				local own = e:GetPhysicsObject()
-				if IsValid(own) then
-					local c = m.ownt
-					if not c or c[1] ~= own then c = { own } m.ownt = c end
-					objs = c
+			local own = e:GetPhysicsObject()
+			if IsValid(own) then
+				local c = m.ownt
+				if not c or c[1] ~= own or c.n ~= #objs or c.src ~= objs then
+					c = { own, n = #objs, src = objs }
+					for _, o in ipairs(objs) do if o ~= own then c[#c + 1] = o end end
+					m.ownt = c
 				end
+				objs = c
 			end
 			if type(f) == "function" then
 				for _, p in ipairs(objs) do
@@ -1831,8 +1835,11 @@ local function motion_think(dt)
 								local inertia = p:GetInertia()
 								ang = V(inertia.x > 0 and ang.x / inertia.x or 0, inertia.y > 0 and ang.y / inertia.y or 0, inertia.z > 0 and ang.z / inertia.z or 0)
 							end
-							if lin.x ~= 0 or lin.y ~= 0 or lin.z ~= 0 then p:AddVelocity(lin * dt) end
-							if ang.x ~= 0 or ang.y ~= 0 or ang.z ~= 0 then p:AddAngleVelocity(ang * dt) end
+							local hl, ha = lin.x ~= 0 or lin.y ~= 0 or lin.z ~= 0, ang.x ~= 0 or ang.y ~= 0 or ang.z ~= 0
+							if (hl or ha) and not (__lemni_motion_accel and __lemni_motion_accel(p, hl and lin or nil, ha and ang or nil)) then
+								if hl then p:AddVelocity(lin * dt) end
+								if ha then p:AddAngleVelocity(ang * dt) end
+							end
 						end
 					end
 				end

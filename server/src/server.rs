@@ -68,6 +68,12 @@ pub struct Server {
     pub fphase: [f64; 4],
     pub mapstate: Option<crate::mapents::MapState>,
     pub voice: crate::voice::VoiceState,
+    pub netprof_base: std::collections::HashMap<usize, [u64; 4]>,
+    pub netguard: crate::netguard::NetGuard,
+    pub ac: crate::acoustics::AcState,
+    pub voicefx: Option<crate::voicefx::Worker>,
+    pub auto_workshop: Vec<u64>,
+    pub netprof_t0: std::time::Instant,
     cmd_cv: Option<(u64, CmdCv)>,
     cmd_fns: Option<(u64, mlua::Function, mlua::Function, usize)>,
     near_buf: Vec<movement::Solid>,
@@ -255,6 +261,12 @@ impl Server {
             fphase: [0.0; 4],
             mapstate: None,
             voice: Default::default(),
+            netprof_base: Default::default(),
+            netguard: Default::default(),
+            ac: Default::default(),
+            voicefx: None,
+            auto_workshop: Vec::new(),
+            netprof_t0: std::time::Instant::now(),
             cmd_cv: None,
             cmd_fns: None,
             near_buf: Vec::new(),
@@ -552,6 +564,7 @@ impl Server {
         self.log_printf(&format!("\"{}<{}><{}><>\" disconnected (reason \"{}\")", c.name, c.user_id, steam::render_steam2(c.steam_id), reason));
         crate::steam::end_auth(slot);
         self.voice_forget(slot);
+        self.net_rate_forget(slot);
         if let Some(rt) = &self.lua {
             use gmod::EventValue as Ev;
             rt.fire_game_event("player_disconnect", &[("userid", Ev::Int(c.user_id as i64)), ("reason", Ev::Str(reason.to_string())), ("name", Ev::Str(c.name.clone())), ("networkid", Ev::Str(crate::userinfo::steam_guid(c.steam_id))), ("bot", Ev::Int(0))]);
@@ -1808,8 +1821,10 @@ impl Server {
                 let ty = b.data.first().copied().unwrap_or(255);
                 match ty {
                     0 => {
-                        if let Some(rt) = &self.lua {
-                            rt.net_incoming(slot as u32 + 1, b.data.clone(), b.bits);
+                        if self.net_rate_ok(slot, &b.data, b.bits) {
+                            if let Some(rt) = &self.lua {
+                                rt.net_incoming(slot as u32 + 1, b.data.clone(), b.bits);
+                            }
                         }
                     }
                     2 => {
@@ -2343,6 +2358,7 @@ impl Server {
                     w.write_u8(0);
                     self.send_to(&Target::All, &[Msg::UserMessage { msg_type: 3, data: Bits::from_writer(&w) }]);
                 }
+                _ if gmod::native::api::run_command(&lc, &toks[1..]) => {}
                 _ if self.lua_stock_cmd(None, &lc, &toks[1..]) => {}
                 _ if !self.cvars.command(&lc).is_some_and(|c| c.flags & cvar::flags::LUA_SERVER != 0) && self.static_command(&lc) => {}
                 _ => {
@@ -2977,6 +2993,7 @@ impl Server {
         let errors = rt.shared.lock().errors;
         info!("lua boot {} in {:?} ({} errors)", if ok { "ok" } else { "failed" }, t.elapsed(), errors);
         self.lua = Some(rt);
+        crate::workshop::register_auto_downloads(self);
         self.spawn_map_entities();
         if let Some(rt) = &self.lua {
             rt.hook_call("InitPostEntity", ());
@@ -3087,6 +3104,10 @@ impl Server {
             self.dispatch_vehicle_events();
             lap(7, &mut pd);
             self.run_touches();
+            self.acoustics_tick();
+            self.voicefx_pump();
+            self.traffic_publish();
+            gmod::native::api::run_ticks();
             lap(8, &mut pd);
             {
                 let mut g = self.game.lock();

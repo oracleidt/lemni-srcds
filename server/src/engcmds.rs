@@ -175,9 +175,13 @@ impl Server {
             "stats" => self.cmd_stats(),
             "lemni_purge" => self.cmd_lemni_purge(),
             "lemni_profile" => self.cmd_lemni_profile(&rest),
+            "lemni_netprofile" => self.cmd_lemni_netprofile(&rest),
+            "lemni_leakprofile" => self.cmd_lemni_leakprofile(&rest),
+            "lemni_acoustics_test" => self.cmd_acoustics_test(),
             "lemni_stringtables" => self.cmd_lemni_stringtables(&rest),
             "check_backdoors" => crate::backdoor::start(self.cfg.game_dir.clone(), crate::workshop::steam_cache_dir(self)),
             "version" => self.cmd_version(),
+            "lemni" => self.cmd_lemni(&rest),
             "net_status" => self.cmd_net_status(),
             "net_start" => {
                 let a = self.net.local_addr();
@@ -443,6 +447,79 @@ impl Server {
         let fps = self.cfg.tickrate as f64;
         crate::conln!("CPU    In_(KB/s)  Out_(KB/s)  Uptime  Map_changes  FPS      Players  Connects");
         crate::conln!("{:<6.2} {:<10.2} {:<11.2} {:<7} {:<12} {:<8.2} {:<8} {:<8}", self.eng.busy * 100.0, bin / 1024.0, bout / 1024.0, uptime, self.eng.map_changes, fps, self.player_count(), self.eng.connects);
+    }
+
+    fn cmd_lemni(&mut self, rest: &str) {
+        let blue = |s: &str| gmod::colored((79, 163, 255), s);
+        let white = |s: &str| gmod::colored((235, 240, 255), s);
+        let gray = |s: &str| gmod::colored((130, 136, 150), s);
+        let green = |s: &str| gmod::colored((110, 220, 140), s);
+        let arg = rest.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+        match arg.as_str() {
+            "-v" | "--version" | "v" | "version" => {
+                let bt = env!("LEMNI_BUILD_TIME").parse::<i64>().ok().and_then(|t| chrono::DateTime::from_timestamp(t, 0)).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
+                let os = if cfg!(windows) { "Windows" } else { "Linux" };
+                crate::conln!("{} {}  {}", blue("Lemni SRCDS"), white(crate::updater::VERSION), gray(&format!("({os} x64, build {}, {bt})", env!("LEMNI_GIT"))));
+            }
+            "website" | "web" | "site" => {
+                crate::conln!("{} {}", blue("Lemni SRCDS website:"), white("https://lemnisrcds.com"));
+            }
+            "help" | "" | "-h" | "--help" | "?" => {
+                let rule = gray(&"-".repeat(64));
+                crate::conln!("");
+                crate::conln!("  {}  {}  {}", blue("Lemni SRCDS"), white(crate::updater::VERSION), gray("|  lemnisrcds.com"));
+                crate::conln!("  {rule}");
+                crate::conln!("  {}", white("Commands"));
+                let cmds: [(&str, &str); 9] = [
+                    ("lemni -v", "Show the Lemni SRCDS version"),
+                    ("lemni help", "Show this list"),
+                    ("lemni website", "Show the Lemni SRCDS website"),
+                    ("check_backdoors", "Scan addons, workshop and Lua for backdoors"),
+                    ("lemni_profile on|off|report", "Lua profiler per addon, hook and timer"),
+                    ("lemni_netprofile on|off|report", "Bandwidth per net message, addon and player"),
+                    ("lemni_leakprofile on|off|report", "Find addons whose entities, hooks or tables keep growing"),
+                    ("lemni_purge", "Free memory that is no longer used"),
+                    ("lemni_stringtables [table]", "String table usage and precache limits"),
+                ];
+                for (c, d) in cmds {
+                    crate::conln!("    {}{}{}", blue(c), " ".repeat(30usize.saturating_sub(c.len())), d);
+                }
+                crate::conln!("");
+                crate::conln!("  {}  {}", white("Options"), gray("(set in lemni.ini, change live in the console)"));
+                let opts: [(&str, &str); 20] = [
+                    ("backdoor_guard", "Runtime backdoor guard: 0 off, 1 log, 2 block"),
+                    ("net_ratelimit", "Max net messages per player per second (0 off)"),
+                    ("net_ratelimit_bytes", "Max net bytes per player per second (0 off)"),
+                    ("addon_permissions", "Addon HTTP and file access: 0 off, 1 log, 2 enforce"),
+                    ("anti_esp", "Hide players behind walls from cheats"),
+                    ("anti_esp_bypass", "Usergroups that always see everyone"),
+                    ("anti_bhop", "Bunny hopping does not build speed"),
+                    ("anti_decompress_crash", "Protect util.Decompress against bombs"),
+                    ("sv_lua_obfuscate", "Clientside Lua obfuscation level 0-3"),
+                    ("lemni_entity_streaming", "Do not send far entities to players"),
+                    ("lemni_entity_streaming_distance", "Streaming distance in units"),
+                    ("lemni_entity_hibernation", "Slow Lua Think of entities far from players"),
+                    ("lemni_entity_hibernation_distance", "Hibernation distance in units"),
+                    ("lemni_auto_purge", "Run lemni_purge every N minutes (0 off)"),
+                    ("lemni_trim_memory", "Give unused memory back to the system"),
+                    ("lemni_lua_gc_pause", "Lua garbage collector pause in percent"),
+                    ("lemni_bot_wander", "Bots walk around on their own"),
+                    ("lemni_acoustics", "Walls, doors and buildings muffle voice chat"),
+                    ("lemni_workshop_auto_download", "Players download mounted workshop content automatically"),
+                    ("lemni_perf", "Print a frame time breakdown every 10 s"),
+                ];
+                for (c, d) in opts {
+                    let v = self.cvars.string(c);
+                    let val = if v == "0" { gray(&format!("{v:<5}")) } else { green(&format!("{v:<5}")) };
+                    crate::conln!("    {}{}{} {}", blue(c), " ".repeat(36usize.saturating_sub(c.len())), val, d);
+                }
+                crate::conln!("  {rule}");
+                crate::conln!("");
+            }
+            other => {
+                crate::conln!("Unknown lemni option \"{other}\". Try: lemni help");
+            }
+        }
     }
 
     fn cmd_version(&mut self) {
@@ -925,6 +1002,84 @@ impl Server {
                 }
             }
             Err(e) => crate::conln!("lemni_profile: {}", e),
+        }
+    }
+
+    pub fn cmd_lemni_leakprofile(&mut self, arg: &str) {
+        let Some(rt) = self.lua.as_ref() else {
+            crate::conln!("lemni_leakprofile: Lua is not running.");
+            return;
+        };
+        let f: mlua::Result<mlua::Function> = match rt.lua.named_registry_value::<mlua::Function>("lemni_leakprofile_fn") {
+            Ok(f) => Ok(f),
+            Err(_) => rt.lua.load(include_str!("leakprofile.lua")).set_name("=lemni_leakprofile").call::<mlua::Function>(()).inspect(|f| {
+                let _ = rt.lua.set_named_registry_value("lemni_leakprofile_fn", f.clone());
+            }),
+        };
+        match f.and_then(|f| f.call::<(String, bool)>(arg.trim().to_string())) {
+            Ok((text, save)) => {
+                for l in text.lines() {
+                    crate::conln!("{}", l);
+                }
+                if save {
+                    let path = self.cfg.game_dir.join("data").join("lemni_leakprofile.txt");
+                    let _ = std::fs::create_dir_all(self.cfg.game_dir.join("data"));
+                    if std::fs::write(&path, text.as_bytes()).is_ok() {
+                        crate::conln!("lemni_leakprofile: report written to garrysmod/data/lemni_leakprofile.txt");
+                    }
+                }
+            }
+            Err(e) => crate::conln!("lemni_leakprofile: {}", e),
+        }
+    }
+
+    pub fn cmd_lemni_netprofile(&mut self, arg: &str) {
+        let Some(rt) = self.lua.as_ref() else {
+            crate::conln!("lemni_netprofile: Lua is not running.");
+            return;
+        };
+        let a = arg.trim().to_ascii_lowercase();
+        if matches!(a.as_str(), "on" | "1" | "start") || (matches!(a.as_str(), "reset") && gmod::NETPROF.load(std::sync::atomic::Ordering::Relaxed)) {
+            self.netprof_base = self.clients.iter().flatten().map(|c| (c.slot, c.traffic)).collect();
+            self.netprof_t0 = std::time::Instant::now();
+        }
+        let wall = self.netprof_t0.elapsed().as_secs_f64().max(0.001);
+        let mut rows: Vec<(u64, String)> = Vec::new();
+        for c in self.clients.iter().flatten() {
+            let base = self.netprof_base.get(&c.slot).copied().unwrap_or([0; 4]);
+            let d: Vec<u64> = (0..4).map(|i| c.traffic[i].saturating_sub(base[i])).collect();
+            let name = self.slot_info(c.slot).map(|(n, _, sid, bot, _)| format!("{} {}", n, if bot { "BOT".to_string() } else { steam::render_steam2(sid) })).unwrap_or_default();
+            rows.push((d[0] + d[2], format!("{:>10.1} {:>8.1} {:>8} {:>10.1} {:>8.1} {:>8}  {}", d[0] as f64 / 1024.0, d[0] as f64 / 1024.0 / wall, d[1], d[2] as f64 / 1024.0, d[2] as f64 / 1024.0 / wall, d[3], name)));
+        }
+        rows.sort_by(|a, b| b.0.cmp(&a.0));
+        let mut totals = format!("{:>10} {:>8} {:>8} {:>10} {:>8} {:>8}  {}
+", "out KB", "KB/s", "packets", "in KB", "KB/s", "packets", "player");
+        for (_, r) in rows {
+            totals.push_str(&r);
+            totals.push('\n');
+        }
+        let f: mlua::Result<mlua::Function> = match rt.lua.named_registry_value::<mlua::Function>("lemni_netprofile_fn") {
+            Ok(f) => Ok(f),
+            Err(_) => rt.lua.load(include_str!("netprofile.lua")).set_name("=lemni_netprofile").call::<mlua::Function>(()).inspect(|f| {
+                let _ = rt.lua.set_named_registry_value("lemni_netprofile_fn", f.clone());
+            }),
+        };
+        let r = f.and_then(|f| f.call::<(String, bool, bool)>((arg.trim().to_string(), totals)));
+        match r {
+            Ok((text, save, on)) => {
+                gmod::NETPROF.store(on, std::sync::atomic::Ordering::Relaxed);
+                for l in text.lines() {
+                    crate::conln!("{}", l);
+                }
+                if save {
+                    let path = self.cfg.game_dir.join("data").join("lemni_netprofile.txt");
+                    let _ = std::fs::create_dir_all(self.cfg.game_dir.join("data"));
+                    if std::fs::write(&path, text.as_bytes()).is_ok() {
+                        crate::conln!("lemni_netprofile: report written to garrysmod/data/lemni_netprofile.txt");
+                    }
+                }
+            }
+            Err(e) => crate::conln!("lemni_netprofile: {}", e),
         }
     }
 

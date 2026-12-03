@@ -115,6 +115,7 @@ pub struct Game {
     pub sound_durations: HashMap<String, f32>,
     pub wav_loops: HashMap<String, bool>,
     pub loop_sounds: HashMap<usize, Vec<(u32, u32)>>,
+    pub patch_waves: HashMap<(i32, String), (String, i32, f32, f32)>,
     pub pending_sound_stops: Vec<(usize, u32, u32)>,
     pub actor_genders: HashMap<String, String>,
     pub hitboxes: crate::hitbox::HitboxCache,
@@ -196,6 +197,7 @@ impl Game {
             sound_seq: 0,
             wav_loops: HashMap::new(),
             loop_sounds: HashMap::new(),
+            patch_waves: HashMap::new(),
             pending_sound_stops: Vec::new(),
             decal_names: crate::sound::decal_defaults().into_iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
             phys: None,
@@ -1289,6 +1291,16 @@ impl Engine for GameEngine {
     }
 
     fn set(&mut self, index: u32, key: &str, v: EVal) -> bool {
+        if key == "esp_bypass" {
+            let on = matches!(v, EVal::Bool(true)) || matches!(v, EVal::Int(i) if i != 0);
+            let mut g = self.0.lock();
+            if on {
+                g.esp_cache.bypass.insert(index as usize);
+            } else {
+                g.esp_cache.bypass.remove(&(index as usize));
+            }
+            return true;
+        }
         self.set_inner(index, key, v)
     }
 
@@ -1344,6 +1356,7 @@ impl Engine for GameEngine {
             }
         }
         g.phys_remove(idx);
+        g.patch_waves.retain(|k, _| k.0 != idx as i32);
         if let Some(list) = g.loop_sounds.remove(&idx) {
             for (snd, ch) in list {
                 g.pending_sound_stops.push((idx, ch, snd));
@@ -1464,6 +1477,11 @@ impl Engine for GameEngine {
             rigid: f(19) != 0.0,
             bone_a: f(20) as usize,
             bone_b: f(21) as usize,
+            limits: [[f(22), f(23)], [f(24), f(25)], [f(26), f(27)]],
+            only_rotation: f(28) != 0.0,
+            ang: v(29),
+            constant: f(32),
+            damping: f(33),
         };
         self.0.lock().phys_constraint(cidx as usize, kind, a as usize, b as usize, &ca)
     }
@@ -1925,6 +1943,7 @@ impl Game {
             self.ent_fields.remove(&i);
             self.ent_pos.remove(&i);
             self.loop_sounds.remove(&i);
+            self.patch_waves.retain(|k, _| k.0 != i as i32);
         }
         self.hull_cache.lock().unwrap().retain(|i, _| self.world.ents.get(*i).is_some_and(|e| e.is_some()));
         self.pignore_cache.lock().unwrap().retain(|i, _| self.world.ents.get(*i).is_some_and(|e| e.is_some()));

@@ -1,5 +1,10 @@
 mod banner;
 mod bdlex;
+mod netguard;
+mod acoustics;
+mod voicefx;
+mod napi_host;
+mod lineedit;
 mod crashlog;
 mod config;
 mod matsys;
@@ -113,6 +118,7 @@ fn main() -> Result<()> {
     sampler::start();
     enable_vt();
     banner::set_color(lemni.console_colors);
+    console::set_clock(lemni.console_clock);
     if lemni.console_banner {
         banner::print(lemni);
     }
@@ -131,13 +137,14 @@ fn main() -> Result<()> {
                 "warn,lemni::steam=info,lemni::workshop=info,lemni::updater=info".into()
             }
         }))
-        .with_target(false)
-        .with_ansi(banner::color())
+        .with_ansi(false)
+        .event_format(console::LogFmt)
         .init();
     if let Err(e) = native_alias {
         tracing::warn!("binary modules that look up lua_shared by path may fail: {e}");
     }
     tracing::info!("Lemni SRCDS {} build {} (built {})", updater::VERSION, env!("LEMNI_GIT"), env!("LEMNI_BUILD_TIME"));
+    gmod::native::api::set_version(updater::VERSION);
     if let Some(msg) = settings::apply_main_affinity(lemni) {
         tracing::info!("{msg}");
     }
@@ -177,8 +184,16 @@ fn main() -> Result<()> {
     cvars.set("lemni_entity_hibernation_interval", &lemni.entity_hibernation_interval.to_string());
     cvars.set("anti_decompress_crash", if lemni.anti_decompress_crash { "1" } else { "0" });
     cvars.set("anti_esp", if lemni.anti_esp { "1" } else { "0" });
+    cvars.set("anti_esp_bypass", &lemni.anti_esp_bypass);
+    cvars.set("lemni_workshop_auto_download", if lemni.workshop_auto_download { "1" } else { "0" });
     cvars.set("anti_bhop", if lemni.anti_bhop { "1" } else { "0" });
     cvars.set("backdoor_guard", &lemni.backdoor_guard.to_string());
+    cvars.set("net_ratelimit", &lemni.net_ratelimit.to_string());
+    cvars.set("net_ratelimit_bytes", &lemni.net_ratelimit_bytes.to_string());
+    cvars.set("net_ratelimit_overrides", &lemni.net_ratelimit_overrides);
+    cvars.set("addon_permissions", &lemni.addon_permissions.to_string());
+    cvars.set("lemni_acoustics", if lemni.acoustics { "1" } else { "0" });
+    cvars.set("lemni_acoustics_range", &lemni.acoustics_range.to_string());
     if lemni.perf_report {
         cvars.set("lemni_perf", "1");
     }
@@ -195,6 +210,9 @@ fn main() -> Result<()> {
     std::thread::Builder::new()
         .name("console".into())
         .spawn(move || {
+            if lineedit::interactive() && lineedit::run(console_tx.clone()) {
+                return;
+            }
             let stdin = std::io::stdin();
             for line in stdin.lock().lines().map_while(Result::ok) {
                 if console_tx.send(line).is_err() {
@@ -219,6 +237,7 @@ fn main() -> Result<()> {
     tracing::info!("mounted {} content sources in {:?}", mounted.len(), t.elapsed());
     let rcon_addr = SocketAddr::new(cfg.ip, cfg.port);
     let mut srv = server::Server::new(cfg, cvars, handle, inbound, query, console_rx, tables, vfs);
+    napi_host::install(srv.game.clone(), srv.cfg.max_players as usize);
     match rcon::spawn(rcon_addr, srv.cvars.clone()) {
         Ok(rx) => srv.rcon_rx = Some(rx),
         Err(e) => tracing::warn!("rcon listener failed on {rcon_addr}: {e}"),

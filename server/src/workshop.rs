@@ -291,6 +291,34 @@ fn gma_for(srv: &Server, id: u64, folder: &Path) -> Option<PathBuf> {
     }
 }
 
+const CONTENT_DIRS: &[&str] = &["materials/", "models/", "sound/", "resource/", "particles/", "maps/", "scenes/"];
+
+fn has_client_content(gma: &Path) -> bool {
+    match vfs::Gma::open(gma) {
+        Ok(g) => g.order.iter().any(|n| {
+            let l = n.to_ascii_lowercase();
+            CONTENT_DIRS.iter().any(|d| l.starts_with(d))
+        }),
+        Err(_) => true,
+    }
+}
+
+pub fn register_auto_downloads(srv: &Server) {
+    if srv.cvars.int("lemni_workshop_auto_download") <= 0 || srv.auto_workshop.is_empty() {
+        return;
+    }
+    let Some(rt) = &srv.lua else { return };
+    let mut n = 0;
+    for id in &srv.auto_workshop {
+        if rt.add_workshop(&id.to_string()) {
+            n += 1;
+        }
+    }
+    if n > 0 {
+        info!("Workshop: {n} mounted workshop addons with models, materials or sounds are sent to players automatically (lemni.ini workshop_auto_download)");
+    }
+}
+
 fn mount(srv: &mut Server, gs: Option<&GameServer>, id: u64, title: &str) -> Option<String> {
     let folder = gs
         .and_then(|g| g.ugc_install_info(id))
@@ -308,6 +336,9 @@ fn mount(srv: &mut Server, gs: Option<&GameServer>, id: u64, title: &str) -> Opt
     match srv.vfs.mount_workshop_gma(&gma, id) {
         Ok(t) => {
             info!("Workshop: mounted {id} \"{t}\"");
+            if has_client_content(&gma) && !srv.auto_workshop.contains(&id) {
+                srv.auto_workshop.push(id);
+            }
             Some(t)
         }
         Err(e) => {

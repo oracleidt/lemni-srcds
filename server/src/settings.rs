@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 pub struct Settings {
     pub path: PathBuf,
     pub fast_join: bool,
+    pub workshop_auto_download: bool,
     pub auto_restart: bool,
     pub p2p: bool,
     pub auto_update: bool,
@@ -15,6 +16,7 @@ pub struct Settings {
     pub console_colors: bool,
     pub console_verbose: bool,
     pub console_show_ip: bool,
+    pub console_clock: u8,
     pub perf_report: bool,
     pub trim_memory: bool,
     pub lua_gc_pause: i32,
@@ -31,8 +33,15 @@ pub struct Settings {
     pub entity_hibernation_interval: f32,
     pub anti_decompress_crash: bool,
     pub anti_esp: bool,
+    pub anti_esp_bypass: String,
     pub anti_bhop: bool,
     pub backdoor_guard: i32,
+    pub net_ratelimit: i32,
+    pub net_ratelimit_bytes: i32,
+    pub net_ratelimit_overrides: String,
+    pub addon_permissions: i32,
+    pub acoustics: bool,
+    pub acoustics_range: i32,
 }
 
 impl Default for Settings {
@@ -40,6 +49,7 @@ impl Default for Settings {
         Self {
             path: PathBuf::from("lemni.ini"),
             fast_join: true,
+            workshop_auto_download: true,
             auto_restart: true,
             p2p: false,
             auto_update: true,
@@ -50,6 +60,7 @@ impl Default for Settings {
             console_colors: true,
             console_verbose: false,
             console_show_ip: false,
+            console_clock: 0,
             perf_report: false,
             trim_memory: true,
             lua_gc_pause: 200,
@@ -66,8 +77,15 @@ impl Default for Settings {
             entity_hibernation_interval: 1.0,
             anti_decompress_crash: true,
             anti_esp: false,
+            anti_esp_bypass: "superadmin".into(),
             anti_bhop: false,
             backdoor_guard: 1,
+            net_ratelimit: 0,
+            net_ratelimit_bytes: 0,
+            net_ratelimit_overrides: String::new(),
+            addon_permissions: 0,
+            acoustics: false,
+            acoustics_range: 2000,
         }
     }
 }
@@ -81,6 +99,10 @@ const TEMPLATE: &str = "; Lemni SRCDS configuration
 ; Faster first join: clientside Lua is sent as a few compressed bundles and
 ; more data is packed per packet while a player downloads it.
 fast_join = true
+; Players automatically download the workshop addons the server mounts from
+; host_workshop_collection when those addons have models, materials, sounds or maps
+; (no resource.AddWorkshop file needed). Lua only addons are skipped.
+workshop_auto_download = true
 ; Anti-crash: restart the server automatically if it crashes or stops unexpectedly.
 ; Stopping it on purpose (quit, Ctrl+C, panel stop) is not restarted.
 auto_restart = true
@@ -109,6 +131,9 @@ colors = true
 verbose = false
 ; Show the IP address of players when they connect.
 show_ip = false
+; Clock used for console timestamps (server local time): auto follows the
+; regional settings of the machine, 12 = 12 hour clock with AM/PM, 24 = 24 hour clock.
+clock = auto
 
 [gameplay]
 ; Smoother vehicle handling than stock Source: progressive steering, eased throttle
@@ -121,6 +146,12 @@ bot_wander = true
 ; and the host only options (NPCs menu: Disable Thinking, Ignore Players, Keep Corpses...)
 ; work for them. Off = stock dedicated server behaviour (nobody is the host).
 superadmin_host = false
+; Acoustic voice chat: walls, closed doors, windows, terrain and props between two players
+; lower how loud they hear each other, and being inside or outside a building counts too.
+; Computed in Rust a few times per second; players behind thick walls are not sent at all.
+acoustics = false
+; Maximum distance in units for acoustic voice calculations.
+acoustics_range = 2000
 
 [performance]
 ; Print a frame time breakdown every 10 seconds (console variable lemni_perf).
@@ -156,6 +187,9 @@ anti_decompress_crash = true
 ; Only send other players to a client when they are actually visible from its eyes,
 ; so wallhacks and ESP cannot show players behind walls and props.
 anti_esp = false
+; Usergroups that always see every player even with anti_esp on (staff tools, spectate,
+; admin modes). Comma separated, groups that inherit one of them count too.
+anti_esp_bypass = superadmin
 ; Bunny hopping does not build speed: horizontal speed is capped when jumping from the ground.
 anti_bhop = false
 ; Runtime backdoor guard: watches strings that arrive from net messages and HTTP
@@ -163,6 +197,17 @@ anti_bhop = false
 ; is given one of them (remote code execution). 0 off, 1 log to the console and
 ; data/lemni_backdoor_guard.txt, 2 log and block the call.
 backdoor_guard = 1
+; Per player limit of net messages a client may send each second (0 = off).
+; Extra messages are dropped before any Lua receiver runs and the console names the player.
+net_ratelimit = 0
+; Per player limit of net message bytes each second (0 = off).
+net_ratelimit_bytes = 0
+; Limits for single messages, per player and second, used even when net_ratelimit is 0.
+; Example: net_ratelimit_overrides = DarkRP_spawnProp:5, ulx_cmd:10
+net_ratelimit_overrides =
+; Addon permissions for HTTP and file writes: 0 off, 1 log what every addon does
+; (data/lemni_permissions_log.txt), 2 enforce the allowlist in cfg/lemni_permissions.txt.
+addon_permissions = 0
 ";
 
 pub fn parse_cores(v: &str) -> Vec<usize> {
@@ -230,6 +275,7 @@ impl Settings {
         let n = val.trim().parse::<i64>().ok();
         match (section, key) {
             ("general", "fast_join") => self.fast_join = b.unwrap_or(self.fast_join),
+            ("general", "workshop_auto_download") => self.workshop_auto_download = b.unwrap_or(self.workshop_auto_download),
             ("general", "auto_restart") => self.auto_restart = b.unwrap_or(self.auto_restart),
             ("general", "p2p") => self.p2p = b.unwrap_or(self.p2p),
             ("updates", "auto_update") => self.auto_update = b.unwrap_or(self.auto_update),
@@ -240,6 +286,13 @@ impl Settings {
             ("console", "colors") => self.console_colors = b.unwrap_or(self.console_colors),
             ("console", "verbose") => self.console_verbose = b.unwrap_or(self.console_verbose),
             ("console", "show_ip") => self.console_show_ip = b.unwrap_or(self.console_show_ip),
+            ("console", "clock") => {
+                self.console_clock = match val.trim().to_ascii_lowercase().as_str() {
+                    "12" | "12h" => 12,
+                    "24" | "24h" => 24,
+                    _ => 0,
+                }
+            }
             ("performance", "perf_report") => self.perf_report = b.unwrap_or(self.perf_report),
             ("performance", "trim_memory") => self.trim_memory = b.unwrap_or(self.trim_memory),
             ("performance", "cpu_cores") => self.cpu_cores = parse_cores(val),
@@ -255,7 +308,14 @@ impl Settings {
             ("performance", "entity_hibernation_interval") => self.entity_hibernation_interval = val.trim().parse::<f32>().ok().map(|v| v.clamp(0.1, 60.0)).unwrap_or(self.entity_hibernation_interval),
             ("security", "anti_decompress_crash") => self.anti_decompress_crash = b.unwrap_or(self.anti_decompress_crash),
             ("security", "anti_esp") => self.anti_esp = b.unwrap_or(self.anti_esp),
+            ("security", "anti_esp_bypass") => self.anti_esp_bypass = val.trim().to_string(),
             ("security", "anti_bhop") => self.anti_bhop = b.unwrap_or(self.anti_bhop),
+            ("gameplay", "acoustics") => self.acoustics = b.unwrap_or(self.acoustics),
+            ("gameplay", "acoustics_range") => self.acoustics_range = n.map(|v| v.clamp(100, 100000) as i32).unwrap_or(self.acoustics_range),
+            ("security", "net_ratelimit") => self.net_ratelimit = n.map(|v| v.clamp(0, 100000) as i32).unwrap_or(self.net_ratelimit),
+            ("security", "net_ratelimit_bytes") => self.net_ratelimit_bytes = n.map(|v| v.clamp(0, 1 << 30) as i32).unwrap_or(self.net_ratelimit_bytes),
+            ("security", "net_ratelimit_overrides") => self.net_ratelimit_overrides = val.trim().to_string(),
+            ("security", "addon_permissions") => self.addon_permissions = n.map(|v| v.clamp(0, 2) as i32).unwrap_or(self.addon_permissions),
             ("security", "backdoor_guard") => self.backdoor_guard = n.map(|v| v.clamp(0, 2) as i32).unwrap_or(self.backdoor_guard),
             ("security", "lua_obfuscate") => self.lua_obfuscate = n.map(|v| v.clamp(0, 3) as i32).unwrap_or(self.lua_obfuscate),
             _ => {}

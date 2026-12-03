@@ -241,24 +241,32 @@ impl<N: ScalarType> JointConstraintHelper<N> {
             }
         }
 
-        // FIXME: handle min limit too.
-
         let dist = lin_jac.simd_length();
         let inv_dist = crate::utils::simd_inv(dist);
         lin_jac *= inv_dist;
         ang_jac1 *= inv_dist;
         ang_jac2 *= inv_dist;
 
-        let rhs_wo_bias = (dist - limits[1]).simd_min(zero) * N::splat(params.inv_dt());
+        let min_enabled = dist.simd_le(limits[0]);
+        let max_enabled = limits[1].simd_le(dist);
+        let near_min = (dist + dist).simd_lt(limits[0] + limits[1]);
+        let rhs_wo_bias = (dist - limits[0])
+            .simd_max(zero)
+            .select(near_min, (dist - limits[1]).simd_min(zero))
+            * N::splat(params.inv_dt());
 
         let ii_ang_jac1 = body1.ii.transform_vector(ang_jac1);
         let ii_ang_jac2 = body2.ii.transform_vector(ang_jac2);
 
         let max_bias = N::splat(params.max_corrective_velocity());
-        let rhs_bias =
-            ((dist - limits[1]).simd_max(zero) * erp_inv_dt).simd_clamp(-max_bias, max_bias);
+        let rhs_bias = (((dist - limits[1]).simd_max(zero) - (limits[0] - dist).simd_max(zero))
+            * erp_inv_dt)
+            .simd_clamp(-max_bias, max_bias);
         let rhs = rhs_wo_bias + rhs_bias;
-        let impulse_bounds = [N::zero(), N::splat(Real::INFINITY)];
+        let impulse_bounds = [
+            N::splat(-Real::INFINITY).select(min_enabled, zero),
+            N::splat(Real::INFINITY).select(max_enabled | (dist + dist).simd_ge(limits[0] + limits[1]), zero),
+        ];
 
         JointConstraint {
             joint_id,

@@ -265,7 +265,11 @@ fn init(srv: &mut Server) {
             true
         }
         None => {
-            info!("No account token specified; logging into anonymous game server account.  (Use sv_setsteamaccount to login to a persistent account.)");
+            static TOLD: std::sync::Once = std::sync::Once::new();
+            TOLD.call_once(|| {
+                crate::conln!("{}", gmod::colored((255, 85, 85), "No account token specified; logging into anonymous game server account.  (Use sv_setsteamaccount to login to a persistent account.)"));
+                crate::conln!("{}", gmod::colored((255, 85, 85), "Server ranking in server browser will be negatively impacted due to sv_setsteamaccount not being set."));
+            });
             gs.log_on_anonymous();
             false
         }

@@ -1,5 +1,7 @@
 #![allow(non_snake_case)]
 
+pub mod api;
+
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub mod elf;
 #[cfg(any(windows, target_os = "linux"))]
