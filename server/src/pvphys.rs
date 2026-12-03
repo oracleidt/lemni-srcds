@@ -119,7 +119,7 @@ impl Game {
         if self.phys.is_none() {
             return;
         }
-        let ignore: Vec<(BodyId, bool)> = {
+        let ignore: Vec<(BodyId, bool, i32)> = {
             let ph = self.phys.as_ref().unwrap();
             let mut cache = self.pignore_cache.lock().unwrap();
             let mut out = Vec::new();
@@ -136,13 +136,14 @@ impl Game {
                 let flags = geti(self, *i, "m_usSolidFlags");
                 let ig = ignores_players(cg) || solid == 0 || flags & 4 != 0 || held;
                 cache.insert(*i, (serial, lc, held, *b));
-                out.push((*b, ig));
+                out.push((*b, ig, cg));
             }
             out
         };
         if let Some(ph) = self.phys.as_mut() {
-            for (b, ig) in ignore {
+            for (b, ig, cg) in ignore {
                 ph.world.set_player_ignore(b, ig);
+                ph.world.set_collision_group(b, cg);
             }
         }
         let np = self.players.len();

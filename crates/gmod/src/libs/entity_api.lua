@@ -2141,6 +2141,7 @@ function WeaponMeta:DefaultReload(act)
 	if RELOADING[self] then return false end
 	local id = self:GetPrimaryAmmoType()
 	local have = o:GetAmmoCount(id)
+	if have <= 0 then return false end
 	local max1, clip1 = self:GetMaxClip1(), self:Clip1()
 	local max2, clip2 = self:GetMaxClip2(), self:Clip2()
 	local need1 = max1 > 0 and clip1 < max1 and have > 0
@@ -2153,10 +2154,19 @@ function WeaponMeta:DefaultReload(act)
 	if IsValid(vm) then dur = vm:SequenceDuration() end
 	if dur <= 0 then dur = 1 end
 	local finish = CurTime() + dur
+	local oi = o:EntIndex()
+	if oi > 0 then E.setnum(oi, "prop:m_flNextAttack", finish) end
 	self:SetNextPrimaryFire(finish)
 	self:SetNextSecondaryFire(finish)
 	RELOADING[self] = finish
 	return true
+end
+function __lemni_check_reload(w, now)
+	if RELOADING[w] and w:GetNextPrimaryFire() <= now then
+		__lemni_finish_reload(w)
+		w:SetNextPrimaryFire(now)
+		w:SetNextSecondaryFire(now)
+	end
 end
 function WeaponMeta:GetInReload() return RELOADING[self] ~= nil end
 local function finish_reload(w)
@@ -2176,14 +2186,14 @@ local function finish_reload(w)
 		if take > 0 then w:SetClip2(math.max(clip2, 0) + take) o:RemoveAmmo(take, id) end
 	end
 end
+__lemni_finish_reload = finish_reload
 local function reload_think(now)
 	for w, t in pairs(RELOADING) do
 		if not IsValid(w) then
 			RELOADING[w] = nil
 		else
 			local o = w:GetOwner()
-			if not IsValid(o) or not o:IsPlayer() or o:GetActiveWeapon() ~= w then RELOADING[w] = nil
-			elseif now >= t then finish_reload(w) end
+			if not IsValid(o) or not o:IsPlayer() or o:GetActiveWeapon() ~= w then RELOADING[w] = nil end
 		end
 	end
 end

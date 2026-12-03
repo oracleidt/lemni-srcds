@@ -21,6 +21,56 @@ pub use rapier3d;
 pub const METERS_TO_INCHES: f32 = 39.3701;
 pub const INCHES_TO_METERS: f32 = 1.0 / METERS_TO_INCHES;
 
+pub fn groups_collide(a: i32, b: i32) -> bool {
+    let (g0, g1) = if a > b { (b, a) } else { (a, b) };
+    if g1 == 20 {
+        return false;
+    }
+    if (g0 == 5 || g0 == 8) && g1 == 17 {
+        return false;
+    }
+    if g0 == 1 && g1 == 17 {
+        return true;
+    }
+    if g0 == 10 || g1 == 10 {
+        return false;
+    }
+    if g1 == 14 && g0 != 9 {
+        return false;
+    }
+    if g0 == 5 && g1 == 15 {
+        return false;
+    }
+    if g0 == 1 || g0 == 2 {
+        return false;
+    }
+    if (g0 == 16 || g1 == 16) && g0 != 0 {
+        return false;
+    }
+    if g0 == 3 && g1 == 3 {
+        return false;
+    }
+    if g0 == 3 && (g1 == 8 || g1 == 5) {
+        return false;
+    }
+    if g0 == 6 && g1 == 6 {
+        return false;
+    }
+    if g1 == 4 && g0 != 0 {
+        return false;
+    }
+    if g1 == 13 && (g0 == 1 || g0 == 11 || g0 == 13) {
+        return false;
+    }
+    if g1 == 11 && (g0 == 7 || g0 == 5 || g0 == 9) {
+        return false;
+    }
+    if g0 == 12 || g1 == 12 {
+        return g0 == 7;
+    }
+    true
+}
+
 pub fn hull_triangles(points: &[[f32; 3]]) -> Vec<[[f32; 3]; 3]> {
     let Some(s) = shape::hull_shape(points) else { return Vec::new() };
     let Some(cp) = s.as_convex_polyhedron() else { return Vec::new() };

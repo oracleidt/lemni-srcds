@@ -477,35 +477,7 @@ fn trace_grid(g: &Game, cands: &std::sync::Arc<Vec<(u32, u32, f32)>>) -> std::sy
 }
 
 fn should_collide(a: i32, b: i32) -> bool {
-    let (g0, g1) = if a > b { (b, a) } else { (a, b) };
-    if (g0 == 5 || g0 == 8) && g1 == 17 {
-        return false;
-    }
-    if g0 == 1 && g1 == 17 {
-        return true;
-    }
-    if g0 == 10 || g1 == 10 {
-        return false;
-    }
-    if g1 == 14 && g0 != 9 {
-        return false;
-    }
-    if g0 == 5 && g1 == 15 {
-        return false;
-    }
-    if g0 == 1 || g0 == 2 {
-        return false;
-    }
-    if g0 == 3 && g1 == 3 {
-        return false;
-    }
-    if g0 == 6 && g1 == 6 {
-        return false;
-    }
-    if g1 == 12 && g0 != 7 {
-        return false;
-    }
-    true
+    physics::groups_collide(a, b)
 }
 
 fn tex_disp() -> std::sync::Arc<str> {

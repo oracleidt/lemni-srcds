@@ -629,7 +629,15 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         Ok(())
     })?)?;
     res.set("AddSingleFile", lua.create_function(|lua, path: String| {
-        ctx(lua).shared.lock().ext.add_download(&path);
+        let c = ctx(lua);
+        let p = vfs::normalize(&path);
+        let exists = !p.is_empty() && c.shared.lock().vfs.exists(&p, PathId::Game);
+        if !exists {
+            c.print(&format!("Warning: resource.AddSingleFile( \"{path}\" ) - File doesn't exist!
+"));
+            return Ok(());
+        }
+        c.shared.lock().ext.add_download(&path);
         Ok(())
     })?)?;
     res.set("AddWorkshop", lua.create_function(|lua, id: Value| {

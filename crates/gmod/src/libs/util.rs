@@ -154,7 +154,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     )?;
     u.set(
         "NetworkStringToID",
-        lua.create_function(|lua, name: String| Ok(ctx(lua).shared.lock().net_lookup.get(&name.to_ascii_lowercase()).copied().unwrap_or(0)))?,
+        lua.create_function(|lua, name: mlua::String| Ok(match name.to_str() { Ok(n) => ctx(lua).shared.lock().net_lookup.get(&n.to_ascii_lowercase()).copied().unwrap_or(0), Err(_) => 0 }))?,
     )?;
     u.set(
         "NetworkIDToString",

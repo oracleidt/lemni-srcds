@@ -222,6 +222,7 @@ struct ConstraintState {
 
 struct Hooks<'a> {
     pairs: &'a HashSet<(RigidBodyHandle, RigidBodyHandle)>,
+    cgroup: &'a HashMap<RigidBodyHandle, i32>,
     players: &'a HashMap<RigidBodyHandle, PlayerCtl>,
     player_ignore: &'a HashSet<RigidBodyHandle>,
     wheels: &'a HashMap<RigidBodyHandle, RigidBodyHandle>,
@@ -236,6 +237,13 @@ impl PhysicsHooks for Hooks<'_> {
             }
             let pa = self.players.get(&a);
             let pb = self.players.get(&b);
+            if pa.is_none() && pb.is_none() {
+                if let (Some(ga), Some(gb)) = (self.cgroup.get(&a), self.cgroup.get(&b)) {
+                    if !crate::groups_collide(*ga, *gb) {
+                        return None;
+                    }
+                }
+            }
             if pa.is_some() || pb.is_some() {
                 if pa.is_some() && pb.is_some() {
                     return None;
@@ -290,6 +298,7 @@ pub struct PhysWorld {
     shadows: HashMap<RigidBodyHandle, (ShadowParams, f32)>,
     players: HashMap<RigidBodyHandle, PlayerCtl>,
     player_ignore: HashSet<RigidBodyHandle>,
+    cgroup: HashMap<RigidBodyHandle, i32>,
     wheels: HashMap<RigidBodyHandle, RigidBodyHandle>,
     slick: HashSet<RigidBodyHandle>,
     motion_bodies: Vec<RigidBodyHandle>,
@@ -339,6 +348,7 @@ impl PhysWorld {
             shadows: HashMap::default(),
             players: HashMap::default(),
             player_ignore: HashSet::default(),
+            cgroup: HashMap::default(),
             wheels: HashMap::default(),
             slick: HashSet::default(),
             motion_bodies: Vec::new(),
@@ -671,12 +681,26 @@ impl PhysWorld {
         self.shadows.remove(&id.0);
         self.players.remove(&id.0);
         self.player_ignore.remove(&id.0);
+        self.cgroup.remove(&id.0);
         self.wheels.remove(&id.0);
         self.slick.remove(&id.0);
         if let Some(e) = self.extra.get_mut(hidx(id.0)) {
             *e = BodyExtra::default();
         }
         self.world.remove_body(id.0).is_some()
+    }
+
+    pub fn set_collision_group(&mut self, id: BodyId, group: i32) {
+        if !self.bodies.contains_key(&id.0) {
+            return;
+        }
+        let prev = self.cgroup.insert(id.0, group);
+        if prev != Some(group) && (group != 0 || prev.is_some_and(|p| p != 0)) {
+            if group != 0 {
+                self.set_filter_hook(id.0);
+            }
+            self.world.wake_up(id.0, true);
+        }
     }
 
     pub fn is_valid(&self, id: BodyId) -> bool {
@@ -1688,7 +1712,7 @@ impl PhysWorld {
             self.apply_shadows(sub);
             self.apply_players(sub);
             self.pre_substep(sub);
-            let hooks = Hooks { pairs: &self.nocollide, players: &self.players, player_ignore: &self.player_ignore, wheels: &self.wheels, slick: &self.slick };
+            let hooks = Hooks { pairs: &self.nocollide, cgroup: &self.cgroup, players: &self.players, player_ignore: &self.player_ignore, wheels: &self.wheels, slick: &self.slick };
             self.world.physics_pipeline.step(
                 self.world.gravity,
                 &self.world.integration_parameters,

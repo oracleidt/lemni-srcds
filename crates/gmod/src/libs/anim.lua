@@ -382,12 +382,24 @@ function EntityMeta:ResetSequence(seq)
 	end
 	return base_resetseq(self, seq)
 end
+local VMC = setmetatable({}, { __mode = "k" })
+local function is_vm(self)
+	local v = VMC[self]
+	if v == nil then
+		local c = self:GetClass()
+		v = c == "predicted_viewmodel" or c == "viewmodel"
+		VMC[self] = v
+	end
+	return v
+end
 function EntityMeta:GetCycle()
 	if self:IsPlayer() then local i = pidx(self) return i and aget(i, "anim:cycle") or 0 end
+	if is_vm(self) then local i = self:EntIndex() return i > 0 and aget(i, "anim:cycle") or 0 end
 	return base_getcycle(self)
 end
 function EntityMeta:SetCycle(c)
 	if self:IsPlayer() then local i = pidx(self) if i then aset(i, "anim:cycle", tonumber(c) or 0) end return end
+	if is_vm(self) then local i = self:EntIndex() if i > 0 then aset(i, "anim:cycle", math.Clamp(tonumber(c) or 0, 0, 1)) end return end
 	return base_setcycle(self, c)
 end
 function EntityMeta:GetPlaybackRate()

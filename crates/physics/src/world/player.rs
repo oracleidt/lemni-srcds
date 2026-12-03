@@ -323,7 +323,7 @@ impl PhysWorld {
         }
     }
 
-    fn set_filter_hook(&mut self, h: RigidBodyHandle) {
+    pub(super) fn set_filter_hook(&mut self, h: RigidBodyHandle) {
         let cs: Vec<ColliderHandle> = self.world.bodies.get(h).map(|b| b.colliders().to_vec()).unwrap_or_default();
         for c in cs {
             if let Some(co) = self.world.colliders.get_mut(c) {

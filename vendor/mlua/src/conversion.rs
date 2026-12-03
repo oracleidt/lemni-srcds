@@ -520,8 +520,7 @@ impl FromLua for StdString {
                 to: Self::type_name(),
                 message: Some("expected string or number".to_string()),
             })?
-            .to_str()?
-            .to_owned())
+            .to_string_lossy())
     }
 
     #[inline]
@@ -532,13 +531,7 @@ impl FromLua for StdString {
             let mut size = 0;
             let data = ffi::lua_tolstring(state, idx, &mut size);
             let bytes = slice::from_raw_parts(data as *const u8, size);
-            return str::from_utf8(bytes)
-                .map(|s| s.to_owned())
-                .map_err(|e| Error::FromLuaConversionError {
-                    from: "string",
-                    to: Self::type_name(),
-                    message: Some(e.to_string()),
-                });
+            return Ok(StdString::from_utf8_lossy(bytes).into_owned());
         }
         // Fallback to default
         Self::from_lua(lua.stack_value(idx, Some(type_id)), lua.lua())

@@ -3073,6 +3073,12 @@ impl Server {
                 g.tick = self.tick;
                 g.curtime = self.net_tick as f64 * self.cfg.interval() as f64;
                 g.world.time = g.curtime;
+                let vms: Vec<usize> = g.players.iter().flatten().flat_map(|p| p.viewmodels).filter(|&v| v > 0).collect();
+                for vm in vms {
+                    if g.world.ents.get(vm).is_some_and(|e| e.is_some()) {
+                        g.anim_frame_advance(vm);
+                    }
+                }
             }
             self.frame_time = self.cfg.interval();
             let t0 = Instant::now();

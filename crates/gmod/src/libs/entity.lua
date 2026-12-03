@@ -1931,7 +1931,27 @@ function PlayerMeta:DropWeapon(w, target, vel)
 	if not IsValid(w) then return end
 	E.setint(IDX[self], "strip", IDX[w])
 	call_ent(w, "OnDrop")
+	if not IsValid(w) then return end
 	w:SetPos(self:GetShootPos() + self:GetAimVector() * 32)
+	w:SetCollisionGroup(COLLISION_GROUP_WEAPON or 11)
+	w:PhysicsInit(SOLID_VPHYSICS or 6)
+	local v
+	if vel then
+		v = Vector(vel)
+		if v:Length() > 400 then v = v:GetNormalized() * 400 end
+	elseif target then
+		v = (target - w:WorldSpaceCenter()):GetNormalized() * 400
+	else
+		v = self:GetAimVector() * 400
+	end
+	local ph = w:GetPhysicsObject()
+	if IsValid(ph) then
+		ph:Wake()
+		ph:AddVelocity(v)
+		ph:AddAngleVelocity(Vector(200, 200, 200))
+	else
+		w:SetVelocity(v)
+	end
 	if not IsValid(self:GetActiveWeapon()) then self:SwitchToDefaultWeapon() end
 end
 function PlayerMeta:DropNamedWeapon(class) self:DropWeapon(self:GetWeapon(class)) end
@@ -2292,7 +2312,7 @@ local function vm_send(vm, seq, rate, w)
 	if not i then return end
 	E.setint(i, "prop:m_nSequence", seq)
 	E.setint(i, "prop:m_nAnimationParity", (num(vm, "prop:m_nAnimationParity") + 1) % 8)
-	E.setnum(i, "prop:m_flCycle", 0)
+	E.setnum(i, "anim:restartmain", 0)
 	E.setint(i, "prop:m_nNewSequenceParity", (num(vm, "prop:m_nNewSequenceParity") + 1) % 8)
 	E.setint(i, "prop:m_nResetEventsParity", (num(vm, "prop:m_nResetEventsParity") + 1) % 8)
 	E.setnum(i, "prop:m_flPlaybackRate", rate or 1)
@@ -2744,21 +2764,27 @@ local function weapon_frame(ply, idx, buttons, old)
 	call_ent(w, "Think")
 	if not IsValid(w) or ply:GetActiveWeapon() ~= w then return end
 	local now = CurTime()
-	local pressed = bit.band(buttons, bit.bnot(old))
-	if bit.band(pressed, IN_RELOAD) ~= 0 then call_ent(w, "Reload") end
-	if bit.band(buttons, IN_ATTACK) ~= 0 then
-		local auto = t.Primary and t.Primary.Automatic
-		if (auto or bit.band(pressed, IN_ATTACK) ~= 0) and now >= w:GetNextPrimaryFire() then
-			call_ent(w, "PrimaryAttack")
+	local busy = now < (__lemni_hprop(idx, "m_flNextAttack") or 0)
+	if not busy then
+		if __lemni_check_reload then __lemni_check_reload(w, now) end
+		local pressed = bit.band(buttons, bit.bnot(old))
+		local fired = false
+		if bit.band(buttons, IN_ATTACK2) ~= 0 then
+			local auto = t.Secondary and t.Secondary.Automatic
+			if (auto or bit.band(pressed, IN_ATTACK2) ~= 0) and now >= w:GetNextSecondaryFire() then
+				fired = true
+				call_ent(w, "SecondaryAttack")
+			end
 		end
-	end
-	if bit.band(buttons, IN_ATTACK2) ~= 0 then
-		local auto = t.Secondary and t.Secondary.Automatic
-		if (auto or bit.band(pressed, IN_ATTACK2) ~= 0) and now >= w:GetNextSecondaryFire() then
-			call_ent(w, "SecondaryAttack")
+		if not fired and IsValid(w) and bit.band(buttons, IN_ATTACK) ~= 0 then
+			local auto = t.Primary and t.Primary.Automatic
+			if (auto or bit.band(pressed, IN_ATTACK) ~= 0) and now >= w:GetNextPrimaryFire() then
+				call_ent(w, "PrimaryAttack")
+			end
 		end
+		if IsValid(w) and bit.band(buttons, IN_RELOAD) ~= 0 and not (w.GetInReload and w:GetInReload()) then call_ent(w, "Reload") end
 	end
-	if rawget(t, "Tick") then call_ent(w, "Tick") end
+	if IsValid(w) and rawget(t, "Tick") then call_ent(w, "Tick") end
 end
 
 function __lemni_cmd_pre(idx)
