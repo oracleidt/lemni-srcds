@@ -6,7 +6,7 @@ use proto::gmod;
 use proto::msg::{Bits, Msg};
 use rayon::prelude::*;
 use sha2::Digest;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 use tracing::{debug, info, warn};
@@ -55,6 +55,7 @@ pub fn register_cvars(r: &cvar::Registry) {
     r.register("lemni_entity_hibernation_interval", "1", 0, "Seconds between Think calls of hibernated entities.");
     r.register_command("lemni_netprofile", 0, "Network profiler: lemni_netprofile on | off | report | reset. Bandwidth per net message, addon and player plus all traffic per player; off prints the report and saves data/lemni_netprofile.txt.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
     r.register_command("lemni_leakprofile", 0, "Leak profiler: lemni_leakprofile on [seconds] | off | report | reset. Samples entities per creating addon, hooks, timers, net receivers, global tables and Lua memory over time and reports what keeps growing (data/lemni_leakprofile.txt).", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
+    r.register_command("cls", 0, "Clear the server console.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
     r.register_command("lemni", 0, "Lemni SRCDS: lemni -v (version), lemni help (all Lemni commands and options), lemni website.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
     r.register_command("check_backdoors", 0, "Scan addons, workshop content, gamemodes and Lua for known backdoor patterns and write a report to data/lemni_backdoor_report.txt.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
     r.register("sv_lua_bundle", "1", 0, "Pack clientside Lua into a few shared-dictionary bundles (much smaller first join download, per-file caching kept). Applies at map start.");
@@ -127,6 +128,7 @@ struct Slot {
     epoch: Option<Instant>,
     allowance: u32,
     saved_frags: Option<u32>,
+    served: HashSet<u16>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -372,18 +374,22 @@ impl Server {
         let Some((epoch, name, nopack)) = self.clients.get(slot).and_then(|c| c.as_ref()).map(|c| (c.connected_at, c.name.clone(), c.nopack)) else { return };
         let level = self.luasend.settings(&self.cvars).2;
         let Some(s) = self.luasend.sync_slot(slot, epoch) else { return };
-        if s.allowance == 0 {
-            warn!("{name}: ignoring unsolicited Lua file request");
-            return;
-        }
-        s.allowance -= 1;
-        let indices = match gmod::decode_file_request(b) {
+        let mut indices = match gmod::decode_file_request(b) {
             Ok(v) => v,
             Err(e) => {
                 debug!("{name}: bad Lua file request: {e}");
                 return;
             }
         };
+        if s.allowance > 0 {
+            s.allowance -= 1;
+        } else {
+            indices.retain(|i| !s.served.contains(i));
+            if indices.is_empty() {
+                warn!("{name}: ignoring repeated Lua file request");
+                return;
+            }
+        }
         let wanted: Vec<(u16, String, Option<Hash>)> = {
             let g = self.game.lock();
             let main = g.tables.tables.get(TABLE_CLIENT_LUA_FILES);
@@ -417,6 +423,9 @@ impl Server {
                 None => (*i, String::new(), None),
             })
             .collect();
+        if let Some(s) = self.luasend.sync_slot(slot, epoch) {
+            s.served.extend(blobs.iter().filter(|(_, _, b)| b.is_some()).map(|(i, _, _)| *i));
+        }
         let mut msgs = Vec::with_capacity(blobs.len());
         let mut bytes = 0usize;
         for ((i, path, blob), (_, wpath, _)) in blobs.iter().zip(wanted.iter()) {

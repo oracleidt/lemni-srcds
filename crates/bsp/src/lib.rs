@@ -331,6 +331,42 @@ impl Bsp {
         self.lump(LUMP_PAKFILE)
     }
 
+    pub fn static_props(&self) -> Vec<StaticProp> {
+        let Some(g) = self.game_lumps().into_iter().find(|g| g.id == u32::from_be_bytes(*b"sprp")) else { return Vec::new() };
+        let d = g.data;
+        let rd = |o: usize| -> Option<i32> { d.get(o..o + 4).map(|b| i32::from_le_bytes(b.try_into().unwrap())) };
+        let mut o = 0usize;
+        let Some(nd) = rd(o).filter(|n| (0..65536).contains(n)) else { return Vec::new() };
+        o += 4;
+        let mut names = Vec::with_capacity(nd as usize);
+        for _ in 0..nd {
+            let Some(raw) = d.get(o..o + 128) else { return Vec::new() };
+            let end = raw.iter().position(|&c| c == 0).unwrap_or(128);
+            names.push(String::from_utf8_lossy(&raw[..end]).replace('\\', "/").to_ascii_lowercase());
+            o += 128;
+        }
+        let Some(nl) = rd(o).filter(|n| *n >= 0) else { return Vec::new() };
+        o += 4 + nl as usize * 2;
+        let Some(np) = rd(o).filter(|n| *n > 0) else { return Vec::new() };
+        o += 4;
+        let size = d.len().saturating_sub(o) / np as usize;
+        if size < 31 {
+            return Vec::new();
+        }
+        let f = |b: usize| f32::from_le_bytes(d[b..b + 4].try_into().unwrap());
+        let mut out = Vec::with_capacity(np as usize);
+        for k in 0..np as usize {
+            let b = o + k * size;
+            if b + 31 > d.len() {
+                break;
+            }
+            let mi = u16le(d, b + 24) as usize;
+            let Some(model) = names.get(mi) else { continue };
+            out.push(StaticProp { origin: [f(b), f(b + 4), f(b + 8)], angles: [f(b + 12), f(b + 16), f(b + 20)], model: model.clone(), solid: d[b + 30] });
+        }
+        out
+    }
+
     pub fn game_lumps(&self) -> Vec<GameLump<'_>> {
         let raw = self.raw_lump(LUMP_GAME_LUMP);
         let base = self.lumps[LUMP_GAME_LUMP].offset as usize;
@@ -368,6 +404,13 @@ pub struct BrushFace {
     pub flags: i32,
     pub material: String,
     pub displacement: bool,
+}
+
+pub struct StaticProp {
+    pub origin: [f32; 3],
+    pub angles: [f32; 3],
+    pub model: String,
+    pub solid: u8,
 }
 
 pub struct GameLump<'a> {

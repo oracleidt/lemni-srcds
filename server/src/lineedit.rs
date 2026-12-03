@@ -19,6 +19,9 @@ pub fn active() -> bool {
 pub fn prompt_line() -> String {
     let e = ED.lock();
     let mut s = String::with_capacity(e.buf.len() + 16);
+    if crate::banner::color() {
+        s.push_str("\x1b[0m");
+    }
     s.push_str("> ");
     s.extend(e.buf.iter());
     let back = e.buf.len() - e.cur;

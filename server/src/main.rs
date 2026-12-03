@@ -37,6 +37,7 @@ mod anim;
 mod lagcomp;
 mod pvs;
 mod voice;
+mod staticprops;
 mod sound;
 mod phys;
 mod pvphys;
@@ -292,6 +293,9 @@ fn main() -> Result<()> {
     let restart = updater::RESTART_FOR_UPDATE.load(std::sync::atomic::Ordering::Relaxed);
     drop(srv);
     console::flush_output();
+    if !restart {
+        watchdog::finish_close();
+    }
     if restart {
         updater::apply_staged_and_relaunch();
     }

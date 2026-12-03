@@ -552,7 +552,7 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                         best.entity = 0;
                         best.contents = CONTENTS_SOLID;
                         best.surface_flags = 0;
-                        best.texture = tex_disp();
+                        best.texture = if h.studio { tex_studio() } else { tex_disp() };
                     }
                 }
             }

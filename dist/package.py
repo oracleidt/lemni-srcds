@@ -44,6 +44,7 @@ def build(skip):
 def add(z, path, name, executable=False):
     info = zipfile.ZipInfo(name)
     info.compress_type = zipfile.ZIP_DEFLATED
+    info.create_system = 3
     info.external_attr = ((0o755 if executable else 0o644) | 0o100000) << 16
     with open(path, 'rb') as f:
         z.writestr(info, f.read(), compresslevel=9)

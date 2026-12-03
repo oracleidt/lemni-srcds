@@ -1828,9 +1828,10 @@ impl Server {
                         }
                     }
                     2 => {
-                        let mut r = b.reader();
-                        let _ = r.read_u8();
-                        let mut err = r.read_cstr(4096).unwrap_or_default();
+                        let end = (b.bits / 8).min(b.data.len()).min(4097);
+                        let body = b.data.get(1..end).unwrap_or(&[]);
+                        let body = &body[..body.iter().position(|&c| c == 0).unwrap_or(body.len())];
+                        let mut err = String::from_utf8_lossy(body).trim().to_string();
                         if !self.scramble_names.is_empty() && err.contains("lemni/") {
                             let mut out = String::with_capacity(err.len());
                             let mut rest = err.as_str();
@@ -2536,7 +2537,13 @@ impl Server {
                     g.vis = b.visibility().map(Arc::new);
                     g.vfs = Some(self.vfs.clone());
                     g.phys = Some(crate::phys::PhysState::new(&b, self.cvars.float("sv_gravity"), Some(&self.vfs)));
-                    g.dispcol = crate::dispcol::DispCollision::build(&b).map(Arc::new);
+                    let props = crate::staticprops::load(&b, &self.vfs);
+                    if let Some(p) = g.phys.as_mut() {
+                        for sp in &props {
+                            p.world.add_static(&sp.model.shape, sp.origin, sp.angles, 0);
+                        }
+                    }
+                    g.dispcol = crate::dispcol::DispCollision::build_with(&b, &crate::staticprops::world_triangles(&props)).map(Arc::new);
                     g.nav_bsp_size = std::fs::metadata(&path).map(|m| m.len() as u32).unwrap_or(0);
                     g.nav_path = Some(self.cfg.game_dir.join("maps").join(format!("{map}.nav")));
                     g.nav_seeds.clear();
@@ -3011,7 +3018,7 @@ impl Server {
         }
         let tick_interval = Duration::from_secs_f64(1.0 / self.cfg.tickrate as f64);
         let mut next = Instant::now();
-        while !self.quit {
+        while !self.quit && !crate::watchdog::close_requested() {
             crate::steam::frame(self);
             while let Ok(line) = self.console_rx.try_recv() {
                 self.exec(&line);

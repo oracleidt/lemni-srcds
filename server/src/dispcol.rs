@@ -1,15 +1,12 @@
 const DIST_EPSILON: f32 = 0.03125;
 const CELL: f32 = 64.0;
+const PROP_CELL: f32 = 256.0;
 const BLOCK: i32 = 8;
 const SUPER: i32 = 8;
-const ICELL: f32 = 1.0 / CELL;
 
 struct Tri {
     v: [[f32; 3]; 3],
-    e1: [f32; 3],
-    e2: [f32; 3],
     n: [f32; 3],
-    d: f32,
     lo: [f32; 3],
     hi: [f32; 3],
 }
@@ -23,7 +20,6 @@ struct TriRef {
 
 pub struct DispCollision {
     tris: Vec<Tri>,
-    cells: Vec<Vec<u32>>,
     cell_start: Vec<u32>,
     refs: Vec<TriRef>,
     czlo: Vec<f32>,
@@ -38,6 +34,9 @@ pub struct DispCollision {
     gh: i32,
     lo: [f32; 3],
     hi: [f32; 3],
+    cell: f32,
+    icell: f32,
+    props: Option<Box<DispCollision>>,
 }
 
 #[inline]
@@ -105,49 +104,69 @@ pub struct DispHit {
     pub normal: [f32; 3],
     pub startsolid: bool,
     pub allsolid: bool,
+    pub studio: bool,
 }
 
 impl DispCollision {
     pub fn build(b: &bsp::Bsp) -> Option<Self> {
+        Self::build_with(b, &[])
+    }
+
+    pub fn build_with(b: &bsp::Bsp, extra: &[[[f32; 3]; 3]]) -> Option<Self> {
         let col = physics::BspCollision::build(b).ok()?;
-        let mut tris = Vec::new();
-        let mut lo = [f32::MAX; 3];
-        let mut hi = [f32::MIN; 3];
+        let mut disp = Vec::new();
         for d in &col.displacements {
             for t in &d.indices {
-                let v = [d.vertices[t[0] as usize], d.vertices[t[2] as usize], d.vertices[t[1] as usize]];
-                let n = cross(sub(v[1], v[0]), sub(v[2], v[0]));
-                let len = dot(n, n).sqrt();
-                if len < 1e-9 {
-                    continue;
-                }
-                let n = [n[0] / len, n[1] / len, n[2] / len];
-                let mut tlo = [f32::MAX; 3];
-                let mut thi = [f32::MIN; 3];
-                for p in &v {
-                    for k in 0..3 {
-                        tlo[k] = tlo[k].min(p[k]);
-                        thi[k] = thi[k].max(p[k]);
-                        lo[k] = lo[k].min(p[k]);
-                        hi[k] = hi[k].max(p[k]);
-                    }
-                }
-                tris.push(Tri { v, e1: sub(v[1], v[0]), e2: sub(v[2], v[0]), n, d: dot(n, v[0]), lo: tlo, hi: thi });
+                disp.push([d.vertices[t[0] as usize], d.vertices[t[2] as usize], d.vertices[t[1] as usize]]);
             }
+        }
+        let props = Self::from_tris(extra, PROP_CELL).map(Box::new);
+        let mut main = Self::from_tris(&disp, CELL).or_else(|| props.as_ref().map(|_| Self::empty()))?;
+        main.props = props;
+        Some(main)
+    }
+
+    fn empty() -> Self {
+        Self { tris: Vec::new(), cell_start: vec![0], refs: Vec::new(), czlo: Vec::new(), czhi: Vec::new(), rzlo: Vec::new(), rzhi: Vec::new(), szlo: Vec::new(), szhi: Vec::new(), gx0: 0, gy0: 0, gw: 0, gh: 0, lo: [f32::MAX; 3], hi: [f32::MIN; 3], cell: CELL, icell: 1.0 / CELL, props: None }
+    }
+
+    fn from_tris(src: &[[[f32; 3]; 3]], cell: f32) -> Option<Self> {
+        let mut tris = Vec::with_capacity(src.len());
+        let mut lo = [f32::MAX; 3];
+        let mut hi = [f32::MIN; 3];
+        for v in src {
+            let v = *v;
+            let n = cross(sub(v[1], v[0]), sub(v[2], v[0]));
+            let len = dot(n, n).sqrt();
+            if len < 1e-9 {
+                continue;
+            }
+            let n = [n[0] / len, n[1] / len, n[2] / len];
+            let mut tlo = [f32::MAX; 3];
+            let mut thi = [f32::MIN; 3];
+            for p in &v {
+                for k in 0..3 {
+                    tlo[k] = tlo[k].min(p[k]);
+                    thi[k] = thi[k].max(p[k]);
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+            }
+            tris.push(Tri { v, n, lo: tlo, hi: thi });
         }
         if tris.is_empty() {
             return None;
         }
-        let gx0 = ffloor(lo[0] / CELL);
-        let gy0 = ffloor(lo[1] / CELL);
-        let gw = ffloor(hi[0] / CELL) - gx0 + 1;
-        let gh = ffloor(hi[1] / CELL) - gy0 + 1;
+        let gx0 = ffloor(lo[0] / cell);
+        let gy0 = ffloor(lo[1] / cell);
+        let gw = ffloor(hi[0] / cell) - gx0 + 1;
+        let gh = ffloor(hi[1] / cell) - gy0 + 1;
         let mut cells: Vec<Vec<u32>> = vec![Vec::new(); (gw * gh) as usize];
         for (i, t) in tris.iter().enumerate() {
-            let x0 = ffloor(t.lo[0] / CELL);
-            let x1 = ffloor(t.hi[0] / CELL);
-            let y0 = ffloor(t.lo[1] / CELL);
-            let y1 = ffloor(t.hi[1] / CELL);
+            let x0 = ffloor(t.lo[0] / cell);
+            let x1 = ffloor(t.hi[0] / cell);
+            let y0 = ffloor(t.lo[1] / cell);
+            let y1 = ffloor(t.hi[1] / cell);
             for x in x0..=x1 {
                 for y in y0..=y1 {
                     cells[((x - gx0) * gh + (y - gy0)) as usize].push(i as u32);
@@ -195,21 +214,22 @@ impl DispCollision {
             }
         }
         cell_start.push(refs.len() as u32);
-        Some(Self { tris, cells, cell_start, refs, czlo, czhi, rzlo, rzhi, szlo, szhi, gx0, gy0, gw, gh, lo, hi })
+        drop(cells);
+        Some(Self { tris, cell_start, refs, czlo, czhi, rzlo, rzhi, szlo, szhi, gx0, gy0, gw, gh, lo, hi, cell, icell: 1.0 / cell, props: None })
     }
 
     fn candidates(&self, start: [f32; 3], end: [f32; 3], plo: [f32; 2], phi: [f32; 2], lo: [f32; 3], hi: [f32; 3], out: &mut Vec<u32>, stamp: &mut Vec<u32>, gen: u32) {
         if stamp.len() < self.tris.len() {
             stamp.resize(self.tris.len(), 0);
         }
-        let x0 = (ffloor(lo[0] / CELL)).max(self.gx0);
-        let x1 = (ffloor(hi[0] / CELL)).min(self.gx0 + self.gw - 1);
+        let x0 = (ffloor(lo[0] / self.cell)).max(self.gx0);
+        let x1 = (ffloor(hi[0] / self.cell)).min(self.gx0 + self.gw - 1);
         let gy1 = self.gy0 + self.gh - 1;
         let dx = end[0] - start[0];
         let dy = end[1] - start[1];
         for x in x0..=x1 {
-            let cx0 = x as f32 * CELL;
-            let cx1 = cx0 + CELL;
+            let cx0 = x as f32 * self.cell;
+            let cx1 = cx0 + self.cell;
             let (mut ta, mut tb) = (0.0f32, 1.0f32);
             if dx.abs() > 1e-6 {
                 let t0 = (cx0 - phi[0] - start[0]) / dx;
@@ -225,8 +245,8 @@ impl DispCollision {
             let yb = start[1] + dy * tb;
             let ylo = (ya.min(yb) + plo[1]).max(lo[1]);
             let yhi = (ya.max(yb) + phi[1]).min(hi[1]);
-            let y0 = (ffloor(ylo / CELL)).max(self.gy0);
-            let y1 = (ffloor(yhi / CELL)).min(gy1);
+            let y0 = (ffloor(ylo / self.cell)).max(self.gy0);
+            let y1 = (ffloor(yhi / self.cell)).min(gy1);
             for y in y0..=y1 {
                 let ci = ((x - self.gx0) * self.gh + (y - self.gy0)) as usize;
                 if self.czhi[ci] < lo[2] || self.czlo[ci] > hi[2] {
@@ -248,8 +268,8 @@ impl DispCollision {
     }
 
     fn ray_tri(t: &Tri, start: [f32; 3], delta: [f32; 3]) -> Option<f32> {
-        let e1 = t.e1;
-        let e2 = t.e2;
+        let e1 = sub(t.v[1], t.v[0]);
+        let e2 = sub(t.v[2], t.v[0]);
         let dn = dot(delta, t.n);
         if dn >= 0.0 {
             return None;
@@ -362,8 +382,8 @@ impl DispCollision {
         let delta = sub(ce, cs);
         let plo = [mins[0] - 1.0, mins[1] - 1.0];
         let phi = [maxs[0] + 1.0, maxs[1] + 1.0];
-        let x0 = (ffloor(blo[0]  * ICELL)).max(self.gx0);
-        let x1 = (ffloor(bhi[0]  * ICELL)).min(self.gx0 + self.gw - 1);
+        let x0 = (ffloor(blo[0]  * self.icell)).max(self.gx0);
+        let x1 = (ffloor(bhi[0]  * self.icell)).min(self.gx0 + self.gw - 1);
         if x0 > x1 {
             return None;
         }
@@ -400,8 +420,8 @@ impl DispCollision {
                     let sxb = (self.gx0 + gb * BLOCK + BLOCK - 1).min(x1);
                     let (mut ta, mut tb) = (0.0f32, 1.0f32);
                     if dx.abs() > 1e-6 {
-                        let t0 = (sxa as f32 * CELL - phi[0] - start[0]) * idx;
-                        let t1 = ((sxb + 1) as f32 * CELL - plo[0] - start[0]) * idx;
+                        let t0 = (sxa as f32 * self.cell - phi[0] - start[0]) * idx;
+                        let t1 = ((sxb + 1) as f32 * self.cell - plo[0] - start[0]) * idx;
                         ta = t0.min(t1).max(0.0);
                         tb = t0.max(t1).min(1.0);
                         if ta > tb {
@@ -418,8 +438,8 @@ impl DispCollision {
                     let yb = start[1] + dy * tb;
                     let ylo = (ya.min(yb) + plo[1]).max(blo[1]);
                     let yhi = (ya.max(yb) + phi[1]).min(bhi[1]);
-                    let y0 = ffloor(ylo * ICELL).max(self.gy0);
-                    let y1 = ffloor(yhi * ICELL).min(gy1);
+                    let y0 = ffloor(ylo * self.icell).max(self.gy0);
+                    let y1 = ffloor(yhi * self.icell).min(gy1);
                     let za = start[2] + dz * ta;
                     let zb = start[2] + dz * tb;
                     let zmin = za.min(zb) + mins[2] - 1.0;
@@ -443,8 +463,8 @@ impl DispCollision {
             }
             let cxa = (self.gx0 + bx * BLOCK).max(x0);
             let cxb = (self.gx0 + bx * BLOCK + BLOCK - 1).min(x1);
-            let bcx0 = cxa as f32 * CELL;
-            let bcx1 = (cxb + 1) as f32 * CELL;
+            let bcx0 = cxa as f32 * self.cell;
+            let bcx1 = (cxb + 1) as f32 * self.cell;
             let (mut ta, mut tb) = (0.0f32, 1.0f32);
             if dx.abs() > 1e-6 {
                 let t0 = (bcx0 - phi[0] - start[0]) * idx;
@@ -465,8 +485,8 @@ impl DispCollision {
             let yb = start[1] + dy * tb;
             let ylo = (ya.min(yb) + plo[1]).max(blo[1]);
             let yhi = (ya.max(yb) + phi[1]).min(bhi[1]);
-            let y0 = ffloor(ylo * ICELL).max(self.gy0);
-            let y1 = ffloor(yhi * ICELL).min(gy1);
+            let y0 = ffloor(ylo * self.icell).max(self.gy0);
+            let y1 = ffloor(yhi * self.icell).min(gy1);
             if y0 > y1 {
                 continue 'blocks;
             }
@@ -482,9 +502,9 @@ impl DispCollision {
                 }
                 let (mut ra, mut rbb) = (ta, tb);
                 if dy.abs() > 1e-6 {
-                    let cy0 = y as f32 * CELL;
+                    let cy0 = y as f32 * self.cell;
                     let t0 = (cy0 - phi[1] - start[1]) * idy;
-                    let t1 = (cy0 + CELL - plo[1] - start[1]) * idy;
+                    let t1 = (cy0 + self.cell - plo[1] - start[1]) * idy;
                     ra = ra.max(t0.min(t1));
                     rbb = rbb.min(t0.max(t1));
                     if ra > rbb {
@@ -495,8 +515,8 @@ impl DispCollision {
                 let xb = start[0] + dx * rbb;
                 let rxlo = (xa.min(xb) + plo[0]).max(blo[0]);
                 let rxhi = (xa.max(xb) + phi[0]).min(bhi[0]);
-                let cx0 = ffloor(rxlo * ICELL).max(cxa);
-                let cx1 = ffloor(rxhi * ICELL).min(cxb);
+                let cx0 = ffloor(rxlo * self.icell).max(cxa);
+                let cx1 = ffloor(rxhi * self.icell).min(cxb);
                 if cx0 > cx1 {
                     continue;
                 }
@@ -513,7 +533,8 @@ impl DispCollision {
                     if self.czhi[ci] < zmin || self.czlo[ci] > zmax {
                         continue;
                     }
-                    for &i in &self.cells[ci] {
+                    for r in &self.refs[self.cell_start[ci] as usize..self.cell_start[ci + 1] as usize] {
+                        let i = r.i;
                         let t = &self.tris[i as usize];
                         if t.hi[0] < slo[0] || t.lo[0] > shi[0] || t.hi[1] < slo[1] || t.lo[1] > shi[1] || t.hi[2] < slo[2] || t.lo[2] > shi[2] {
                             continue;
@@ -531,7 +552,7 @@ impl DispCollision {
                 }
             }
         }
-        best.map(|(f, i)| DispHit { fraction: f, normal: self.tris[i as usize].n, startsolid: false, allsolid: false })
+        best.map(|(f, i)| DispHit { fraction: f, normal: self.tris[i as usize].n, startsolid: false, allsolid: false, studio: false })
     }
 
     pub fn trace(&self, start: [f32; 3], end: [f32; 3], mins: [f32; 3], maxs: [f32; 3]) -> Option<DispHit> {
@@ -539,6 +560,22 @@ impl DispCollision {
     }
 
     pub fn trace_max(&self, start: [f32; 3], end: [f32; 3], mins: [f32; 3], maxs: [f32; 3], maxf: f32) -> Option<DispHit> {
+        let own = self.trace_own(start, end, mins, maxs, maxf);
+        let Some(p) = self.props.as_ref() else { return own };
+        if own.as_ref().is_some_and(|h| h.allsolid) {
+            return own;
+        }
+        let lim = own.as_ref().map(|h| if h.startsolid { maxf } else { h.fraction }).unwrap_or(maxf);
+        let Some(mut ph) = p.trace_own(start, end, mins, maxs, lim) else { return own };
+        ph.studio = true;
+        match own {
+            None => Some(ph),
+            Some(h) if ph.allsolid || (ph.startsolid && !h.startsolid) || (ph.startsolid == h.startsolid && ph.fraction < h.fraction) => Some(ph),
+            Some(h) => Some(h),
+        }
+    }
+
+    fn trace_own(&self, start: [f32; 3], end: [f32; 3], mins: [f32; 3], maxs: [f32; 3], maxf: f32) -> Option<DispHit> {
         let mut blo = [0.0f32; 3];
         let mut bhi = [0.0f32; 3];
         for k in 0..3 {
@@ -594,7 +631,7 @@ impl DispCollision {
             if is_ray {
                 if let Some(f) = Self::ray_tri(t, cs, delta) {
                     if best.as_ref().map(|b| f < b.fraction || (f == b.fraction && i < best_i)).unwrap_or(true) {
-                        best = Some(DispHit { fraction: f, normal: t.n, startsolid: false, allsolid: false });
+                        best = Some(DispHit { fraction: f, normal: t.n, startsolid: false, allsolid: false, studio: false });
                         best_i = i;
                     }
                 }
@@ -606,7 +643,7 @@ impl DispCollision {
                     continue;
                 }
                 if best.as_ref().map(|b| !b.startsolid && (0.0 < b.fraction || (0.0 == b.fraction && i < best_i))).unwrap_or(true) {
-                    best = Some(DispHit { fraction: 0.0, normal: t.n, startsolid: false, allsolid: false });
+                    best = Some(DispHit { fraction: 0.0, normal: t.n, startsolid: false, allsolid: false, studio: false });
                     best_i = i;
                 }
                 continue;
@@ -616,14 +653,14 @@ impl DispCollision {
                 let rn = if all { 0u8 } else { 1 };
                 let keep = best.as_ref().map(|b| rn < rank(b) || (rn == rank(b) && i < best_i)).unwrap_or(true);
                 if keep {
-                    best = Some(DispHit { fraction: 0.0, normal: [0.0; 3], startsolid: true, allsolid: all });
+                    best = Some(DispHit { fraction: 0.0, normal: [0.0; 3], startsolid: true, allsolid: all, studio: false });
                     best_i = i;
                 }
                 continue;
             }
             let f = sw.start_frac.max(0.0);
             if best.as_ref().map(|b| !b.startsolid && (f < b.fraction || (f == b.fraction && i < best_i))).unwrap_or(true) {
-                best = Some(DispHit { fraction: f, normal: sw.normal, startsolid: false, allsolid: false });
+                best = Some(DispHit { fraction: f, normal: sw.normal, startsolid: false, allsolid: false, studio: false });
                 best_i = i;
             }
         }
@@ -680,20 +717,20 @@ mod tests {
             let moving = cs != ce;
             if sw.start_frac < 0.0 && moving {
                 if sw.startout && best.as_ref().map(|b| !b.startsolid && 0.0 < b.fraction).unwrap_or(true) {
-                    best = Some(DispHit { fraction: 0.0, normal: t.n, startsolid: false, allsolid: false });
+                    best = Some(DispHit { fraction: 0.0, normal: t.n, startsolid: false, allsolid: false, studio: false });
                 }
                 continue;
             }
             if sw.start_frac < 0.0 {
                 let all = sw.end_frac >= 1.0;
                 if best.as_ref().map(|b| !b.startsolid || (all && !b.allsolid)).unwrap_or(true) {
-                    best = Some(DispHit { fraction: 0.0, normal: t.n, startsolid: true, allsolid: all });
+                    best = Some(DispHit { fraction: 0.0, normal: t.n, startsolid: true, allsolid: all, studio: false });
                 }
                 continue;
             }
             let f = sw.start_frac.max(0.0);
             if best.as_ref().map(|b| !b.startsolid && f < b.fraction).unwrap_or(true) {
-                best = Some(DispHit { fraction: f, normal: sw.normal, startsolid: false, allsolid: false });
+                best = Some(DispHit { fraction: f, normal: sw.normal, startsolid: false, allsolid: false, studio: false });
             }
         }
         best
@@ -736,7 +773,7 @@ mod tests {
                     }
                 }
             }
-            let r = rb.map(|(f, i)| DispHit { fraction: f, normal: d.tris[i].n, startsolid: false, allsolid: false });
+            let r = rb.map(|(f, i)| DispHit { fraction: f, normal: d.tris[i].n, startsolid: false, allsolid: false, studio: false });
             match (&a, &r) {
                 (None, None) => {}
                 (Some(x), Some(y)) => {

@@ -182,6 +182,7 @@ impl Server {
             "check_backdoors" => crate::backdoor::start(self.cfg.game_dir.clone(), crate::workshop::steam_cache_dir(self)),
             "version" => self.cmd_version(),
             "lemni" => self.cmd_lemni(&rest),
+            "cls" | "clear" => crate::console::clear(),
             "net_status" => self.cmd_net_status(),
             "net_start" => {
                 let a = self.net.local_addr();
@@ -470,7 +471,7 @@ impl Server {
                 crate::conln!("  {}  {}  {}", blue("Lemni SRCDS"), white(crate::updater::VERSION), gray("|  lemnisrcds.com"));
                 crate::conln!("  {rule}");
                 crate::conln!("  {}", white("Commands"));
-                let cmds: [(&str, &str); 9] = [
+                let cmds: [(&str, &str); 10] = [
                     ("lemni -v", "Show the Lemni SRCDS version"),
                     ("lemni help", "Show this list"),
                     ("lemni website", "Show the Lemni SRCDS website"),
@@ -480,6 +481,7 @@ impl Server {
                     ("lemni_leakprofile on|off|report", "Find addons whose entities, hooks or tables keep growing"),
                     ("lemni_purge", "Free memory that is no longer used"),
                     ("lemni_stringtables [table]", "String table usage and precache limits"),
+                    ("cls", "Clear the console"),
                 ];
                 for (c, d) in cmds {
                     crate::conln!("    {}{}{}", blue(c), " ".repeat(30usize.saturating_sub(c.len())), d);

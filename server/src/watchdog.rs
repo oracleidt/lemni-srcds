@@ -43,9 +43,25 @@ fn describe(status: &ExitStatus) -> String {
     }
 }
 
+static CLOSE_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn close_requested() -> bool {
+    CLOSE_REQUESTED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn finish_close() {
+    if close_requested() {
+        crate::console::flush_output();
+        #[cfg(windows)]
+        win::terminate_self();
+    }
+}
+
 pub fn child_setup() {
     #[cfg(target_os = "linux")]
     unix::die_with_parent();
+    #[cfg(windows)]
+    win::close_handler();
 }
 
 pub fn run_if_enabled(enabled: bool) {
@@ -105,9 +121,42 @@ mod win {
     use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
     use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE};
 
+    const CLOSE_EVENTS: [u32; 3] = [2, 5, 6];
+    const CLOSE_WAIT_MS: u64 = 4800;
+
+    unsafe extern "system" fn parent_ctrl(ev: u32) -> i32 {
+        if CLOSE_EVENTS.contains(&ev) {
+            std::thread::sleep(std::time::Duration::from_millis(CLOSE_WAIT_MS));
+        }
+        1
+    }
+
+    unsafe extern "system" fn child_ctrl(ev: u32) -> i32 {
+        if !CLOSE_EVENTS.contains(&ev) {
+            return 0;
+        }
+        super::CLOSE_REQUESTED.store(true, std::sync::atomic::Ordering::Relaxed);
+        std::thread::sleep(std::time::Duration::from_millis(CLOSE_WAIT_MS - 300));
+        terminate_self();
+        1
+    }
+
+    pub fn close_handler() {
+        unsafe {
+            SetConsoleCtrlHandler(Some(child_ctrl), 1);
+        }
+    }
+
+    pub fn terminate_self() {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+        unsafe {
+            TerminateProcess(GetCurrentProcess(), 0);
+        }
+    }
+
     pub fn setup() -> HANDLE {
         unsafe {
-            SetConsoleCtrlHandler(None, 1);
+            SetConsoleCtrlHandler(Some(parent_ctrl), 1);
             let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
             if !job.is_null() {
                 let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();

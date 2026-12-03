@@ -574,6 +574,9 @@ impl<'a> Parser<'a> {
                     let n = self.name_at()?;
                     self.i += 1;
                     self.declare(n);
+                    if let Some(d) = self.decls.last_mut() {
+                        d.keep = true;
+                    }
                     if self.op(",") {
                         self.i += 1;
                     } else {
@@ -1173,6 +1176,16 @@ return table.concat({ M.add(1, 2), M:scaled(2), t.helper, t[2], t.nested.x, t[1]
             assert_eq!(equivalent(SAMPLE, &out), Some(true), "{out}");
         }
         assert_ne!(minify(SAMPLE, Level::Rename, 1), minify(SAMPLE, Level::Rename, 2));
+    }
+
+    #[test]
+    fn parameter_names_kept_for_debug_getlocal() {
+        let src = "local function f(ply, key) local tmp = ply return tmp + key end return f(1, 2)";
+        for level in [Level::Rename, Level::Strong] {
+            let out = if level == Level::Strong { obfuscate_strong(src, 5).unwrap() } else { minify(src, level, 5).unwrap() };
+            assert!(out.contains("ply") && out.contains("key") && !out.contains("tmp"), "{out}");
+            assert_eq!(run(&out), run(src));
+        }
     }
 
     #[test]

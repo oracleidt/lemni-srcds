@@ -38,6 +38,9 @@ fn ansi(s: &str) -> std::borrow::Cow<'_, str> {
             out.push(c);
         }
     }
+    if !out.ends_with("\x1b[0m") {
+        out.push_str("\x1b[0m");
+    }
     std::borrow::Cow::Owned(out)
 }
 
@@ -45,6 +48,23 @@ enum OutMsg {
     Text(String),
     Flush(crossbeam_channel::Sender<()>),
     Redraw,
+    Clear,
+}
+
+pub fn clear() {
+    if !crate::banner::color() {
+        return;
+    }
+    match OUT.get() {
+        Some(tx) => {
+            let _ = tx.send(OutMsg::Clear);
+        }
+        None => {
+            let mut o = std::io::stdout().lock();
+            let _ = o.write_all(b"\x1b[2J\x1b[3J\x1b[H");
+            let _ = o.flush();
+        }
+    }
 }
 
 pub fn redraw() {
@@ -85,6 +105,11 @@ pub fn start_writer() {
                 OutMsg::Text(t) => buf.push_str(&t),
                 OutMsg::Flush(a) => acks.push(a),
                 OutMsg::Redraw => *redraw = true,
+                OutMsg::Clear => {
+                    buf.clear();
+                    buf.push_str("\x1b[2J\x1b[3J\x1b[H");
+                    *redraw = true;
+                }
             };
             if let Some(m) = first {
                 take(m, &mut buf, &mut acks, &mut redraw);
