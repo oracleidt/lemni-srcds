@@ -145,17 +145,17 @@ local ZMELEE = function(dmgcv, dmgdef, range, snd) return { range = range or 55,
 DEFS = {
 	npc_citizen = { model = citizen_model, hull = 0, hp = { "sk_citizen_health", 40 }, cls = 2, blood = 0, brain = "human", weapons = true, prof = 1, eye = 64, die = "npc_citizen.die", unarmed = "flee", ally = true },
 	npc_alyx = { model = "models/alyx.mdl", hull = 0, hp = { "sk_alyx_health", 80 }, cls = 3, brain = "human", weapons = true, prof = 3, eye = 64, unarmed = "flee", ally = true },
-	npc_barney = { model = "models/barney.mdl", hull = 0, hp = { "sk_barney_health", 35 }, cls = 3, brain = "human", weapons = true, prof = 2, eye = 64, unarmed = "flee", ally = true },
+	npc_barney = { model = "models/barney.mdl", hull = 0, hp = 80, cls = 3, brain = "human", weapons = true, prof = 2, eye = 64, unarmed = "flee", ally = true },
 	npc_monk = { model = "models/monk.mdl", hull = 0, hp = 100, cls = 3, brain = "human", weapons = true, prof = 3, eye = 64, unarmed = "flee", ally = true },
 	npc_kleiner = { model = "models/kleiner.mdl", hull = 0, hp = 8, cls = 3, brain = "human", weapons = true, eye = 64, unarmed = "flee", ally = true },
 	npc_eli = { model = "models/eli.mdl", hull = 0, hp = 8, cls = 3, brain = "human", weapons = true, eye = 64, unarmed = "flee", ally = true },
 	npc_mossman = { model = "models/mossman.mdl", hull = 0, hp = 8, cls = 3, brain = "human", weapons = true, eye = 64, unarmed = "flee", ally = true },
 	npc_magnusson = { model = "models/magnusson.mdl", hull = 0, hp = 8, cls = 3, brain = "human", weapons = true, eye = 64, unarmed = "flee", ally = true },
 	npc_breen = { model = "models/breen.mdl", hull = 0, hp = 8, cls = 0, brain = "human", weapons = true, eye = 64, unarmed = "flee" },
-	npc_gman = { model = "models/gman.mdl", hull = 0, hp = 8, cls = 0, brain = "static", eye = 64 },
+	npc_gman = { model = "models/gman.mdl", hull = 0, hp = 8, cls = 3, brain = "static", eye = 64 },
 	npc_fisherman = { model = "models/lostcoast/fisherman/fisherman.mdl", hull = 0, hp = 8, cls = 3, brain = "human", weapons = true, eye = 64, unarmed = "flee", ally = true },
 	npc_dog = { model = "models/dog.mdl", hull = 2, hp = 999, cls = 3, brain = "static", eye = 70, blood = 3 },
-	npc_vortigaunt = { model = "models/vortigaunt.mdl", hull = 2, hp = { "sk_vortigaunt_health", 100 }, cls = 18, blood = 2, brain = "human", eye = 64, ally = true,
+	npc_vortigaunt = { model = "models/vortigaunt.mdl", hull = 2, bounds = { -13, -13, 0, 13, 13, 72 }, hp = { "sk_vortigaunt_health", 100 }, cls = 18, blood = 2, brain = "human", eye = 64, ally = true,
 		melee = { range = 60, dmg = { "sk_vortigaunt_dmg_claw", 10 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_Vortigaunt.Swing", hit = "NPC_Vortigaunt.Claw", hitfrac = 0.4, cooldown = 0.8 },
 		zap = { range = 800, dmg = { "sk_vortigaunt_dmg_zap", 25 }, dmgtype = DMG_SHOCK, act = "zap", sound = "NPC_Vortigaunt.ZapPowerup", hit = "NPC_Vortigaunt.Shoot", hitfrac = 0.65, cooldown = 3 } },
 	npc_combine_s = { model = "models/combine_soldier.mdl", hull = 0, hp = { "sk_combine_s_health", 50 }, cls = 9, brain = "human", weapons = true, prof = 2, eye = 64, unarmed = "melee",
@@ -171,20 +171,20 @@ DEFS = {
 	npc_fastzombie_torso = { model = "models/zombie/fast_torso.mdl", hull = 3, hp = { "sk_fastzombie_health", 50 }, cls = 19, blood = 5, brain = "human", eye = 16, headcrab = { 1 },
 		snd = { idle = "NPC_FastZombie.Idle", alert = "NPC_FastZombie.AlertNear", pain = "NPC_FastZombie.Pain", die = "NPC_FastZombie.Die" },
 		melee = { range = 40, dmg = { "sk_fastzombie_dmg_slash", 3 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_FastZombie.Attack", hit = "NPC_FastZombie.AttackHit", miss = "NPC_FastZombie.AttackMiss", hitfrac = 0.3, cooldown = 0.2 } },
-	npc_poisonzombie = { model = "models/zombie/poison.mdl", hull = 2, hp = { "sk_zombie_poison_health", 175 }, cls = 19, blood = 5, brain = "human", eye = 64, norun = true, headcrab = { 1, 2, 3, 4, 5 },
+	npc_poisonzombie = { model = "models/zombie/poison.mdl", hull = 0, hp = { "sk_zombie_poison_health", 175 }, cls = 19, blood = 5, brain = "human", eye = 64, norun = true, headcrab = { 1, 2, 3, 4, 5 },
 		snd = { idle = "NPC_PoisonZombie.Idle", alert = "NPC_PoisonZombie.Alert", pain = "NPC_PoisonZombie.Pain", die = "NPC_PoisonZombie.Die" },
 		melee = { range = 60, dmg = { "sk_zombie_poison_dmg_spit", 20 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_PoisonZombie.Attack", hit = "Zombie.AttackHit", miss = "Zombie.AttackMiss", hitfrac = 0.5, cooldown = 1 } },
 	npc_zombine = { model = "models/zombie/zombie_soldier.mdl", fallback = "models/zombie/classic.mdl", hull = 0, hp = { "sk_zombie_soldier_health", 100 }, cls = 19, blood = 5, brain = "human", eye = 64, snd = SND_ZOMBIE, headcrab = { 1 }, melee = ZMELEE("sk_zombie_dmg_one_slash", 15) },
-	npc_headcrab = { model = "models/headcrabclassic.mdl", hull = 3, hp = { "sk_headcrab_health", 10 }, cls = 12, blood = 1, brain = "human", eye = 10,
+	npc_headcrab = { model = "models/headcrabclassic.mdl", hull = 3, collision = 28, hp = { "sk_headcrab_health", 10 }, cls = 12, blood = 1, brain = "human", eye = 10,
 		snd = { idle = "NPC_HeadCrab.Idle", alert = "NPC_HeadCrab.Alert", pain = "NPC_HeadCrab.Pain", die = "NPC_HeadCrab.Die" },
 		leap = { min = 0, max = 200, dmg = { "sk_headcrab_melee_dmg", 5 }, dmgtype = DMG_SLASH, act = "leap", sound = "NPC_Headcrab.Attack", hit = "NPC_HeadCrab.Bite", windup = 0.5, cooldown = 1.2, t = 0.5 } },
-	npc_headcrab_fast = { model = "models/headcrab.mdl", hull = 3, hp = { "sk_headcrab_fast_health", 10 }, cls = 12, blood = 1, brain = "human", eye = 10,
+	npc_headcrab_fast = { model = "models/headcrab.mdl", hull = 3, collision = 28, hp = { "sk_headcrab_fast_health", 10 }, cls = 12, blood = 1, brain = "human", eye = 10,
 		snd = { idle = "NPC_FastHeadcrab.Idle", alert = "NPC_FastHeadcrab.Alert", pain = "NPC_FastHeadcrab.Pain", die = "NPC_FastHeadcrab.Die" },
 		leap = { min = 0, max = 250, dmg = { "sk_headcrab_melee_dmg", 5 }, dmgtype = DMG_SLASH, act = "leap", sound = "NPC_FastHeadcrab.Attack", hit = "NPC_FastHeadcrab.Bite", windup = 0.25, cooldown = 0.8, t = 0.4 } },
-	npc_headcrab_black = { model = "models/headcrabblack.mdl", hull = 3, hp = { "sk_headcrab_poison_health", 35 }, cls = 12, blood = 1, brain = "human", eye = 10,
+	npc_headcrab_black = { model = "models/headcrabblack.mdl", hull = 3, collision = 28, hp = { "sk_headcrab_poison_health", 35 }, cls = 12, blood = 1, brain = "human", eye = 10,
 		snd = { idle = "NPC_BlackHeadcrab.Idle", alert = "NPC_BlackHeadcrab.Alert", pain = "NPC_BlackHeadcrab.Pain", die = "NPC_BlackHeadcrab.Die" },
 		leap = { min = 0, max = 200, poison = true, dmg = { "sk_headcrab_poison_npc_damage", 20 }, dmgtype = DMG_POISON, act = "leap", sound = "NPC_BlackHeadcrab.Attack", hit = "NPC_BlackHeadcrab.Bite", windup = 0.6, cooldown = 1.5, t = 0.55 } },
-	npc_antlion = { model = "models/antlion.mdl", hull = 5, hp = { "sk_antlion_health", 30 }, cls = 4, blood = 4, brain = "human", eye = 30, skins = 4,
+	npc_antlion = { model = "models/antlion.mdl", hull = 5, collision = 31, hp = { "sk_antlion_health", 30 }, cls = 4, blood = 4, brain = "human", eye = 30, skins = 4,
 		snd = { idle = "NPC_Antlion.Idle", pain = "NPC_Antlion.Pain", die = "NPC_Antlion.Pain" },
 		melee = { range = 50, dmg = { "sk_antlion_swipe_damage", 5 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_Antlion.MeleeAttackSingle", hitfrac = 0.45, cooldown = 0.3 } },
 	npc_antlion_worker = { model = "models/antlion_worker.mdl", hull = 5, hp = { "sk_antlion_worker_health", 60 }, cls = 4, blood = 6, brain = "human", eye = 30,
@@ -193,19 +193,19 @@ DEFS = {
 	npc_antlionguard = { model = "models/antlion_guard.mdl", hull = 7, hp = { "sk_antlionguard_health", 500 }, cls = 4, blood = 4, brain = "human", eye = 80,
 		snd = { idle = "NPC_AntlionGuard.GrowlIdle", alert = "NPC_AntlionGuard.Roar", pain = "NPC_AntlionGuard.Pain_Roar", die = "NPC_AntlionGuard.Die" },
 		melee = { range = 90, dmg = { "sk_antlionguard_dmg_shove", 10 }, dmgtype = DMG_CLUB, act = "melee", sound = "NPC_AntlionGuard.Shove", hit = "NPC_AntlionGuard.HitHard", hitfrac = 0.4, cooldown = 1, knock = 600, knockup = 300 } },
-	npc_hunter = { model = "models/hunter.mdl", hull = 7, hp = { "sk_hunter_health", 210 }, cls = 25, blood = 1, brain = "human", eye = 80,
+	npc_hunter = { model = "models/hunter.mdl", hull = 9, hp = { "sk_hunter_health", 210 }, cls = 25, blood = 1, brain = "human", eye = 80,
 		snd = { idle = "NPC_Hunter.Idle", alert = "NPC_Hunter.Alert", pain = "NPC_Hunter.Pain", die = "NPC_Hunter.Death" },
 		melee = { range = 80, dmg = { "sk_hunter_dmg_one_slash", 20 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_Hunter.MeleeAnnounce", hit = "NPC_Hunter.MeleeHit", hitfrac = 0.4, cooldown = 1, knock = 400 } },
 	npc_stalker = { model = "models/stalker.mdl", hull = 0, hp = { "sk_stalker_health", 50 }, cls = 17, blood = 0, brain = "human", eye = 60,
 		snd = { alert = "NPC_Stalker.Alert", pain = "NPC_Stalker.Pain", die = "NPC_Stalker.Die" },
 		gun = { t = "beam", dmg = 3, rate = 0.15, burst = { 6, 12 }, rest = { 0.8, 1.5 }, spread = 0, sound = "NPC_Stalker.BurnFlesh", range = 600, dmgtype = DMG_BURN, clip = 1000, act = "ACT_RANGE_ATTACK1" } },
-	npc_crow = { model = "models/crow.mdl", bounds = { -6, -6, 0, 6, 6, 12 }, hp = { "sk_crow_health", 1 }, cls = 23, blood = 0, brain = "bird", acts = { fly = { "ACT_FLY" }, land = { "ACT_CROW_LAND", "ACT_LAND", "ACT_IDLE" } }, eye = 8, snd = { idle = "NPC_Crow.Idle", alert = "NPC_Crow.Alert", pain = "NPC_Crow.Pain", die = "NPC_Crow.Die" } },
-	npc_pigeon = { model = "models/pigeon.mdl", bounds = { -6, -6, 0, 6, 6, 12 }, hp = { "sk_crow_health", 1 }, cls = 23, blood = 0, brain = "bird", acts = { fly = { "ACT_FLY" }, land = { "ACT_CROW_LAND", "ACT_LAND", "ACT_IDLE" } }, eye = 8, snd = { idle = "NPC_Pigeon.Idle" } },
-	npc_seagull = { model = "models/seagull.mdl", bounds = { -8, -8, 0, 8, 8, 14 }, hp = { "sk_crow_health", 1 }, cls = 23, blood = 0, brain = "bird", acts = { fly = { "ACT_FLY" }, land = { "ACT_CROW_LAND", "ACT_LAND", "ACT_IDLE" } }, eye = 10, snd = { idle = "NPC_Seagull.Idle", pain = "NPC_Seagull.Pain" } },
-	npc_manhack = { model = "models/manhack.mdl", hull = 6, bounds = { -12, -12, -6, 12, 12, 6 }, hp = { "sk_manhack_health", 25 }, cls = 13, blood = 3, brain = "manhack", eye = 0, fly = true, loop = "NPC_Manhack.EngineSound1", snd = { die = "NPC_Manhack.Die" },
+	npc_crow = { model = "models/crow.mdl", hull = 3, collision = 27, hp = { "sk_crow_health", 1 }, cls = 23, blood = 0, brain = "bird", acts = { fly = { "ACT_FLY" }, land = { "ACT_CROW_LAND", "ACT_LAND", "ACT_IDLE" } }, eye = 8, snd = { idle = "NPC_Crow.Idle", alert = "NPC_Crow.Alert", pain = "NPC_Crow.Pain", die = "NPC_Crow.Die" } },
+	npc_pigeon = { model = "models/pigeon.mdl", hull = 3, collision = 27, hp = { "sk_crow_health", 1 }, cls = 23, blood = 0, brain = "bird", acts = { fly = { "ACT_FLY" }, land = { "ACT_CROW_LAND", "ACT_LAND", "ACT_IDLE" } }, eye = 8, snd = { idle = "NPC_Pigeon.Idle" } },
+	npc_seagull = { model = "models/seagull.mdl", hull = 3, collision = 27, hp = { "sk_crow_health", 1 }, cls = 23, blood = 0, brain = "bird", acts = { fly = { "ACT_FLY" }, land = { "ACT_CROW_LAND", "ACT_LAND", "ACT_IDLE" } }, eye = 10, snd = { idle = "NPC_Seagull.Idle", pain = "NPC_Seagull.Pain" } },
+	npc_manhack = { model = "models/manhack.mdl", hull = 6, collision = 0, movetype = 6, hp = { "sk_manhack_health", 25 }, cls = 13, blood = 3, brain = "manhack", eye = 0, fly = true, loop = "NPC_Manhack.EngineSound1", snd = { die = "NPC_Manhack.Die" },
 		melee = { range = 24, dmg = { "sk_manhack_melee_dmg", 20 }, dmgtype = DMG_SLASH, hit = "NPC_Manhack.Slice", cooldown = 0.6 } },
-	npc_cscanner = { model = "models/combine_scanner.mdl", hull = 6, bounds = { -14, -14, -10, 14, 14, 10 }, hp = { "sk_scanner_health", 30 }, cls = 16, blood = 3, brain = "scanner", eye = 0, fly = true, loop = "NPC_CScanner.FlyLoop", snd = { idle = "NPC_CScanner.Idle", alert = "NPC_CScanner.Alert", pain = "NPC_CScanner.Pain", die = "NPC_CScanner.Die" } },
-	npc_clawscanner = { model = "models/shield_scanner.mdl", hull = 6, bounds = { -14, -14, -10, 14, 14, 10 }, hp = { "sk_scanner_health", 30 }, cls = 16, blood = 3, brain = "scanner", eye = 0, fly = true, loop = "NPC_CScanner.FlyLoop", snd = { idle = "NPC_CScanner.Idle", alert = "NPC_CScanner.Alert", pain = "NPC_CScanner.Pain", die = "NPC_CScanner.Die" } },
+	npc_cscanner = { model = "models/combine_scanner.mdl", hull = 6, movetype = 6, hp = { "sk_scanner_health", 30 }, cls = 16, blood = 3, brain = "scanner", eye = 0, fly = true, loop = "NPC_CScanner.FlyLoop", snd = { idle = "NPC_CScanner.Idle", alert = "NPC_CScanner.Alert", pain = "NPC_CScanner.Pain", die = "NPC_CScanner.Die" } },
+	npc_clawscanner = { model = "models/shield_scanner.mdl", hull = 6, movetype = 6, hp = { "sk_scanner_health", 30 }, cls = 16, blood = 3, brain = "scanner", eye = 0, fly = true, loop = "NPC_CScanner.FlyLoop", snd = { idle = "NPC_CScanner.Idle", alert = "NPC_CScanner.Alert", pain = "NPC_CScanner.Pain", die = "NPC_CScanner.Die" } },
 	npc_rollermine = { model = "models/roller.mdl", bounds = { -12, -12, 0, 12, 12, 24 }, hp = 20, cls = 9, blood = 3, brain = "roller", eye = 12,
 		melee = { range = 30, dmg = { "sk_rollermine_shock", 10 }, dmgtype = DMG_SHOCK, hit = "NPC_RollerMine.Shock", cooldown = 1, knock = 300, knockup = 150 } },
 	npc_turret_floor = { model = "models/combine_turrets/floor_turret.mdl", bounds = { -12, -12, 0, 12, 12, 64 }, hp = 100, cls = 9, blood = 3, brain = "turret", eye = 50,
@@ -213,7 +213,7 @@ DEFS = {
 		acts = { open = { "ACT_FLOOR_TURRET_OPEN" }, openidle = { "ACT_FLOOR_TURRET_OPEN_IDLE" }, fire = { "ACT_FLOOR_TURRET_FIRE" }, close = { "ACT_FLOOR_TURRET_CLOSE" }, closed = { "ACT_FLOOR_TURRET_CLOSED_IDLE", "ACT_IDLE" } } },
 	npc_turret_ceiling = { model = "models/combine_turrets/ceiling_turret.mdl", bounds = { -32, -32, -50, 32, 32, 0 }, hp = 1000, cls = 9, blood = 3, brain = "static", eye = -30 },
 	npc_combine_camera = { model = "models/combine_camera/combine_camera.mdl", bounds = { -12, -12, -30, 12, 12, 0 }, hp = 50, cls = 9, blood = 3, brain = "static", eye = -20 },
-	npc_barnacle = { model = "models/barnacle.mdl", bounds = { -16, -16, -40, 16, 16, 0 }, hp = { "sk_barnacle_health", 35 }, cls = 5, blood = 1, brain = "static", eye = -10 },
+	npc_barnacle = { model = "models/barnacle.mdl", movetype = 7, bounds = { -16, -16, -40, 16, 16, 0 }, hp = { "sk_barnacle_health", 35 }, cls = 5, blood = 1, brain = "static", eye = -10 },
 	npc_antlion_grub = { model = "models/antlion_grub.mdl", bounds = { -16, -16, 0, 16, 16, 16 }, hp = 1, cls = 23, blood = 4, brain = "static", eye = 8 },
 	npc_strider = { model = "models/combine_strider.mdl", bounds = { -64, -64, -500, 64, 64, 0 }, hp = { "sk_strider_health", 350 }, cls = 9, blood = 3, brain = "static", eye = -50, nogravity = true },
 	npc_helicopter = { model = "models/combine_helicopter.mdl", bounds = { -100, -100, -60, 100, 100, 60 }, hp = 600, cls = 9, blood = 3, brain = "static", eye = 0, fly = true },
@@ -1997,6 +1997,7 @@ local function drop_weapon(st, w, vel)
 		st.melee = st.def.melee
 		st.actkey = nil
 	end
+	if __lemni_mark_dropped_weapon then __lemni_mark_dropped_weapon(w, 0) end
 	call_ent(w, "OnDrop")
 end
 
@@ -2219,8 +2220,8 @@ local function apply_hull(st, e)
 	st.radius = max(abs(b[1]), abs(b[4]))
 	e:SetCollisionBounds(mn, mx)
 	e:SetSolid(2)
-	e:SetMoveType(def.fly and 4 or 3)
-	e:SetCollisionGroup(9)
+	e:SetMoveType(def.movetype or (def.fly and 4 or 3))
+	e:SetCollisionGroup(def.collision or 9)
 	E.setint(st.idx, "prop:m_nSurroundType", 0)
 end
 
@@ -3153,7 +3154,7 @@ function NPCMeta:SetStepHeight(h) local st = npc_st(self) if st then st.step = t
 function NPCMeta:GetNavType()
 	local st = npc_st(self)
 	if not st then return NAV_GROUND end
-	if st.fly then return NAV_FLY end
+	if st.fly and st.brain ~= "manhack" then return NAV_FLY end
 	if st.navjump then return NAV_JUMP end
 	if st.climbing then return NAV_CLIMB end
 	return NAV_GROUND
@@ -3181,7 +3182,7 @@ function NPCMeta:IsInViewCone(x)
 end
 
 function NPCMeta:SetHullType(h) local st = npc_st(self) if st then st.hull = tonumber(h) or 0 else state(self).hull = tonumber(h) or 0 end end
-function NPCMeta:GetHullType() local st = npc_st(self) return (st and st.hull) or (STATE[self] and STATE[self].hull) or 0 end
+function NPCMeta:GetHullType() local st = npc_st(self) return (st and (st.hull or st.def.hull)) or (STATE[self] and STATE[self].hull) or 0 end
 function NPCMeta:SetHullSizeNormal()
 	local h = HULLS[self:GetHullType()] or HULLS[0]
 	local mn, mx = V(h[1], h[2], h[3]), V(h[4], h[5], h[6])

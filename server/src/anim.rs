@@ -1,7 +1,7 @@
 use crate::game::Game;
 use gmod::engine::EVal;
 use mdl::math::{Mat, V3};
-use mdl::studio::{Hdr, HdrSource, Layer, SetupInput, Studio, BONE_USED_BY_ATTACHMENT, BONE_USED_BY_HITBOX, MAXSTUDIOPOSEPARAM, MAX_OVERLAYS, STUDIO_LOOPING};
+use mdl::studio::{BoneManipulation, Hdr, HdrSource, Layer, SetupInput, Studio, BONE_USED_BY_ATTACHMENT, BONE_USED_BY_HITBOX, MAXSTUDIOPOSEPARAM, MAX_OVERLAYS, STUDIO_LOOPING};
 use sendtable::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -967,14 +967,14 @@ impl Game {
         }
         let st = self.studio_for(idx)?;
         let t0 = std::time::Instant::now();
-        let bones = Arc::new(self.compute_bones(idx, &st, now));
+        let bones = Arc::new(self.compute_bones(idx, &st, now, BONE_USED_BY_HITBOX | BONE_USED_BY_ATTACHMENT, &[]));
         self.anim.stats_setups.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.anim.stats_ns.fetch_add(t0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
         self.anim.bone_cache.lock().insert(idx, (now, serial, model, bones.clone()));
         Some(bones)
     }
 
-    pub fn compute_bones(&self, idx: usize, st: &Studio, now: f64) -> Vec<Mat> {
+    pub fn compute_bones(&self, idx: usize, st: &Studio, now: f64, mask: i32, manipulations: &[BoneManipulation]) -> Vec<Mat> {
         let pose = self.anim_poses(idx);
         let mut ctl = [0.0f32; 4];
         for (i, c) in ctl.iter_mut().enumerate() {
@@ -992,9 +992,9 @@ impl Game {
             origin,
             angles,
             scale: self.anim_model_scale(idx),
-            mask: BONE_USED_BY_HITBOX | BONE_USED_BY_ATTACHMENT,
+            mask,
         };
-        let mut out = mdl::studio::setup_bones(st, &inp);
+        let mut out = mdl::studio::setup_bones_with_manipulations(st, &inp, manipulations);
         if let Some(p) = self.bone_merge_parent(idx) {
             if let (Some(pst), Some(pb)) = (self.studio_for(p), self.setup_bones(p)) {
                 let own = out.clone();

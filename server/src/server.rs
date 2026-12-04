@@ -44,7 +44,6 @@ pub struct Server {
     empty_ticks: u64,
     pub fixture: Option<crate::fixture::SignonFixture>,
     pub map_md5: [u8; 16],
-    pub sky_name: String,
     pub spawn_count: i32,
     pub net_tick: i32,
     pub frame_time: f32,
@@ -240,7 +239,6 @@ impl Server {
             empty_ticks: 0,
             fixture: None,
             map_md5: [0; 16],
-            sky_name: String::new(),
             spawn_count: 0,
             net_tick: 1,
             frame_time: 0.0,
@@ -635,7 +633,7 @@ impl Server {
             os: if cfg!(windows) { b'w' } else { b'l' },
             game_dir: "garrysmod".into(),
             map_name: self.map.clone(),
-            sky_name: self.sky_name.clone(),
+            sky_name: self.cvars.string("sv_skyname"),
             host_name: self.cvars.string("hostname"),
             loading_url: self.cvars.string("sv_loadingurl"),
             gamemode: self.cvars.string("gamemode"),
@@ -703,6 +701,47 @@ impl Server {
         info!("loaded {} string tables", g.tables.tables.len());
     }
 
+    pub fn register_sky_downloads(&self) {
+        let Some(rt) = &self.lua else { return };
+        let sky = self.cvars.string("sv_skyname");
+        let mut skies = vec![sky.as_str()];
+        if let Some(map) = self.mapstate.as_ref() {
+            for ent in map.ents.iter().filter(|ent| ent.classname == "skybox_swapper") {
+                skies.extend(ent.kv.iter().filter(|(k, _)| k.eq_ignore_ascii_case("skyboxname")).map(|(_, v)| v.as_str()));
+            }
+        }
+        skies.sort_unstable();
+        skies.dedup();
+        let custom = |path: &str| {
+            download_allowed(path) && self.vfs.locate(path, vfs::PathId::Game).is_some_and(|(mount, _)| {
+                matches!(mount.tag, vfs::Tag::Addon | vfs::Tag::Download)
+                    || mount.tag == vfs::Tag::Base && matches!(mount.source, vfs::Source::Dir(_))
+            })
+        };
+        let mut files = Vec::new();
+        for sky in skies.into_iter().filter(|sky| !sky.is_empty()) {
+            for suffix in ["", "_hdr"] {
+                for face in ["bk", "dn", "ft", "lf", "rt", "up"] {
+                    let name = format!("skybox/{sky}{suffix}{face}");
+                    let material = format!("materials/{name}.vmt");
+                    if custom(&material) {
+                        for texture in crate::matsys::vmt_textures(&self.vfs, &name) {
+                            let path = format!("materials/{texture}.vtf");
+                            if custom(&path) {
+                                files.push(path);
+                            }
+                        }
+                        files.push(material);
+                    }
+                }
+            }
+        }
+        let mut sh = rt.shared.lock();
+        for file in files {
+            sh.ext.add_download(&file);
+        }
+    }
+
     pub fn sync_lua_tables(&mut self) {
         let Some(rt) = &self.lua else { return };
         {
@@ -721,6 +760,8 @@ impl Server {
         let mut g = self.game.lock();
         let tick = g.next_stamp();
         if self.lua_synced == (0, 0) {
+            self.clrefresh.reset_manifest();
+            g.lua_plain = None;
             if let Some(t) = g.tables.tables.get_mut(0) {
                 let (max, fixed, filenames, name) = (t.max_entries(), t.userdata_fixed, t.filenames, t.name.clone());
                 *t = stringtable::StringTable::new(0, &name, max, fixed);
@@ -804,10 +845,8 @@ impl Server {
                         info!("clientside Lua pack {name} ({:.1} KB)", data.len() as f64 / 1024.0);
                     }
                 }
-                if !b.packs.is_empty() {
-                    g.lua_plain = g.tables.tables.get(TABLE_CLIENT_LUA_FILES).cloned();
-                    made_plain = true;
-                }
+                g.lua_plain = g.tables.tables.get(TABLE_CLIENT_LUA_FILES).cloned();
+                made_plain = g.lua_plain.is_some();
                 rows = self.luasend.insert_synthetic_all(b.table, level);
                 info!("bundled {} clientside Lua files ({:.1} KB raw) into {} chunks, {} client file entries, in {:?}{}", b.bundled, raw as f64 / 1024.0, b.chunks, entries, t0.elapsed(), if cached { " (cached)" } else { "" });
             }
@@ -1046,7 +1085,6 @@ impl Server {
             crate::mapents::apply_player_map_props(&mut g, st, idx);
         }
         g.ensure_baseline(idx);
-        g.world.set(idx, "m_iHealth", sendtable::Value::Int(100));
         g.world.set(idx, "m_lifeState", sendtable::Value::Int(0));
     }
 
@@ -1415,7 +1453,7 @@ impl Server {
                 let walking = c.buttons & movement::IN_WALK != 0 && !sprint && c.buttons & movement::IN_DUCK == 0;
                 g.world.set(slot + 1, "m_fIsWalking", sendtable::Value::Int(walking as i32));
             }
-            let in_vehicle_now = self.game.lock().vehicle_cmd(slot + 1, c.buttons);
+            let in_vehicle_now = self.game.lock().vehicle_cmd(slot + 1, c.buttons, c.forwardmove);
             if in_vehicle_now {
                 noclip_req = false;
             }
@@ -1683,6 +1721,11 @@ impl Server {
                 info!("{name} signon state {state}");
                 if state == SIGNON_CONNECTED {
                     self.sync_lua_tables();
+                    let has_plain = self.game.lock().lua_plain.is_some();
+                    if let Some(c) = self.clients[slot].as_mut() {
+                        let key = if c.steam_id != 0 { c.steam_id.to_string() } else { c.addr.ip().to_string() };
+                        c.nopack = has_plain && (self.clrefresh.bundle_stale || self.nopack_ids.contains(&key));
+                    }
                 }
                 let blocks: Vec<usize> = match state {
                     SIGNON_CONNECTED => vec![0, 1],
@@ -1720,19 +1763,15 @@ impl Server {
                     if let Some(c) = self.clients[slot].as_ref() {
                         crate::conln!("{} has joined the game", c.name);
                     }
+                    self.game.lock().reset_player_health(slot + 1);
                     self.lua_select_spawn(slot);
                     if let Some(rt) = &self.lua {
                         let ply = rt.entity_value(slot as u32 + 1);
-                        rt.hook_call("PlayerSpawn", ply);
+                        rt.hook_call("PlayerSpawn", (ply, false));
                     }
                     self.game.lock().create_viewmodels_rest(slot);
                     self.fire_pending_created();
                     self.sync_lua_tables();
-                }
-                let has_plain = self.game.lock().lua_plain.is_some();
-                if let Some(c) = self.clients[slot].as_mut() {
-                    let key = if c.steam_id != 0 { c.steam_id.to_string() } else { c.addr.ip().to_string() };
-                    c.nopack = has_plain && self.nopack_ids.contains(&key);
                 }
                 let mut msgs = Vec::new();
                 for b in blocks {
@@ -1758,7 +1797,11 @@ impl Server {
                     let now_tick = g.world.tick;
                     let np = g.players.len();
                     let born_now = |i: usize| i > np && g.world.ents.get(i).and_then(|e| e.as_ref()).is_some_and(|e| e.created == now_tick);
-                    let (m, rec) = g.world.packet_entities_for(None, &world::FrameCache::default(), slot + 1, |i| !born_now(i) && !g.world.is_scripted(i) && tx.visible(i, slot + 1, row.as_deref()));
+                    let (m, rec) = g.world.packet_entities_for(None, &world::FrameCache::default(), slot + 1, |i| {
+                        !born_now(i)
+                            && (!g.world.is_scripted(i) || g.classnames.get(&i).map(String::as_str) == Some("env_skypaint"))
+                            && tx.visible(i, slot + 1, row.as_deref())
+                    });
                     Some((m, rec))
                 } else {
                     None
@@ -2586,14 +2629,12 @@ impl Server {
                     g.bsp = self.bsp.clone();
                     g.brush_faces.clear();
                 }
-                self.sky_name = ents
+                let sky = ents
                     .iter()
                     .find(|e| e.classname() == "worldspawn")
                     .and_then(|e| e.get("skyname"))
-                    .unwrap_or("sky_day01_01")
-                    .to_string();
-                let sky = self.sky_name.clone();
-                self.cvars.set("sv_skyname", &sky);
+                    .unwrap_or("sky_day01_01");
+                self.cvars.set("sv_skyname", sky);
             }
             Err(e) => warn!("failed to load map {map}: {e}"),
         }
@@ -2747,6 +2788,7 @@ impl Server {
         let tables = &g.tables;
         let lua_plain = g.lua_plain.as_ref();
         let world = &g.world;
+        let classnames = &g.classnames;
         let cache = &cache;
         let mut due: Vec<&mut crate::session::Client> = Vec::with_capacity(self.clients.len());
         for c in self.clients.iter_mut().flatten() {
@@ -2823,7 +2865,11 @@ impl Server {
                         }
                         None => c.signon < SIGNON_FULL,
                     };
-                    let (m, rec) = world.packet_entities_ex(base, cache, viewer, |i| !(hold && world.is_scripted(i)) && tx.visible(i, viewer, row.as_deref()), |i| recreate && i > maxp);
+                    let (m, rec) = world.packet_entities_ex(base, cache, viewer, |i| {
+                        let delayed = hold && world.is_scripted(i)
+                            && classnames.get(&i).map(String::as_str) != Some("env_skypaint");
+                        !delayed && tx.visible(i, viewer, row.as_deref())
+                    }, |i| recreate && i > maxp);
                     proto::msg::encode(&m, &mut w);
                     if recreate {
                         c.frames.clear();
@@ -2999,6 +3045,7 @@ impl Server {
             rt.hook_call("InitPostEntity", ());
             let _ = rt.call_global("__lemni_run_map_luarun", ());
         }
+        self.register_sky_downloads();
         self.sync_lua_tables();
         trim_memory();
     }

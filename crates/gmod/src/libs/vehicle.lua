@@ -61,6 +61,12 @@ local function parse_sounds(text)
 	return out
 end
 
+function E.pod_view_limit(i, value)
+	local raw = value and tostring(value):match("^%s*[-+]?%d+")
+	local limited = value == nil or (tonumber(raw) or 0) ~= 0
+	E.setint(i, "prop:m_bLimitView", limited and 1 or 0)
+end
+
 local function init_vehicle(e)
 	local i = eidx(e)
 	if not i then return false end
@@ -76,8 +82,7 @@ local function init_vehicle(e)
 	if e:GetCollisionGroup() == 0 then e:SetCollisionGroup(COLLISION_GROUP_VEHICLE or 7) end
 	local s = state(e)
 	if cls == "prop_vehicle_prisoner_pod" then
-		local lv = kv_get(e, "limitview")
-		E.setint(i, "prop:m_bLimitView", (lv == nil or (tonumber(lv) or 1) ~= 0) and 1 or 0)
+		E.pod_view_limit(i, kv_get(e, "limitview"))
 	end
 	local gun = kv_get(e, "enablegun")
 	if gun and (tonumber(gun) or 0) ~= 0 then s.veh_gun = true end

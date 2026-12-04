@@ -199,6 +199,9 @@ impl Server {
         if names.is_empty() {
             return;
         }
+        if names.iter().any(|name| name.eq_ignore_ascii_case("sv_skyname")) {
+            self.register_sky_downloads();
+        }
         let mut vars: Vec<(String, String)> = Vec::new();
         for n in names.iter() {
             if let Some(c) = self.cvars.get(n) {

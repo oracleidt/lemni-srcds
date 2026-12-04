@@ -560,7 +560,7 @@ impl Game {
         self.vehicles.map.iter().find(|(i, v)| v.driver == Some(player) && self.vehicle_alive(**i, v.serial)).map(|(i, _)| *i)
     }
 
-    pub fn vehicle_cmd(&mut self, player: usize, buttons: i32) -> bool {
+    pub fn vehicle_cmd(&mut self, player: usize, buttons: i32, forward_move: f32) -> bool {
         let Some(vi) = self.vehicle_of_driver(player) else { return false };
         let Some(v) = self.vehicles.map.get_mut(&vi) else { return false };
         let ft = 1.0f32 / 66.0;
@@ -643,6 +643,21 @@ impl Game {
         c.handbrake_right = false;
         c.brakepedal = false;
         let mut throttle_on;
+        let forward_move = if forward_move.is_finite() { forward_move } else { 0.0 };
+        let direction = if forward_move != 0.0 {
+            forward_move.signum()
+        } else if buttons & IN_FORWARD != 0 {
+            1.0
+        } else if buttons & IN_BACK != 0 {
+            -1.0
+        } else {
+            0.0
+        };
+        let throttle_scale = if forward_move == 0.0 {
+            1.0
+        } else {
+            (forward_move.abs() / 400.0).clamp(0.25, 1.0)
+        };
         let reduce = |steer: f32| -> f32 {
             if steer == 0.0 {
                 return 1.0;
@@ -650,13 +665,13 @@ impl Game {
             let r = if car_speed < st.speed_slow { remap(car_speed, 0.0, st.speed_slow, 0.0, st.turn_throttle_reduce_slow) } else { remap(car_speed, st.speed_slow, st.speed_fast, st.turn_throttle_reduce_slow, st.turn_throttle_reduce_fast) };
             (1.0 - r * steer.abs()).max(0.0)
         };
-        if buttons & IN_FORWARD != 0 {
+        if direction > 0.0 {
             throttle_on = true;
             if c.throttle < 0.0 {
                 c.throttle = 0.0;
             }
             let maxt = max_throttle.max(0.1).min(reduce(c.steering));
-            c.throttle = approach(maxt, c.throttle, ft * throttle_rate);
+            c.throttle = approach(maxt * throttle_scale, c.throttle, ft * throttle_rate);
             if car_sign < 0.0 && has_pedal {
                 c.brake = approach(1.0, c.brake, ft * 1.5 * 2.0);
                 c.brakepedal = true;
@@ -665,13 +680,13 @@ impl Game {
             } else {
                 c.brake = 0.0;
             }
-        } else if buttons & IN_BACK != 0 {
+        } else if direction < 0.0 {
             throttle_on = true;
             if c.throttle > 0.0 {
                 c.throttle = 0.0;
             }
             let maxt = max_rev.min(-0.1);
-            c.throttle = approach(maxt, c.throttle, ft * throttle_rate);
+            c.throttle = approach(maxt * throttle_scale, c.throttle, ft * throttle_rate);
             if car_sign > 0.0 && has_pedal {
                 c.brake = approach(1.0, c.brake, ft * 1.5);
                 c.brakepedal = true;

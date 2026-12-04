@@ -51,6 +51,9 @@ use parry::utils::Array2;
 pub struct Collider {
     pub(crate) coll_type: ColliderType,
     pub(crate) shape: ColliderShape,
+    #[cfg(feature = "std")]
+    #[cfg_attr(feature = "serde-serialize", serde(skip))]
+    pub(crate) ccd_sweep_metrics: std::sync::OnceLock<Box<[(Vector, Real)]>>,
     pub(crate) mprops: ColliderMassProps,
     pub(crate) changes: ColliderChanges,
     pub(crate) parent: Option<ColliderParent>,
@@ -95,6 +98,8 @@ impl Collider {
     /// Deforms the shape of a soft-body surface collider in place through `f` without
     /// invalidating the narrow-phase pair workspaces (its topology and identity are unchanged).
     pub(crate) fn deform_shape(&mut self, f: impl FnOnce(&mut dyn Shape)) {
+        #[cfg(feature = "std")]
+        self.ccd_sweep_metrics.take();
         f(self.shape.make_mut());
         self.changes.insert(ColliderChanges::DEFORMED);
     }
@@ -102,6 +107,8 @@ impl Collider {
     /// Replaces the shape of a soft-body surface collider whose topology changed (a tear), as a
     /// deformation: no narrow-phase pair workspace invalidation, no wake-up.
     pub(crate) fn replace_deformed_shape(&mut self, shape: SharedShape) {
+        #[cfg(feature = "std")]
+        self.ccd_sweep_metrics.take();
         self.shape = shape;
         self.changes.insert(ColliderChanges::DEFORMED);
     }
@@ -181,6 +188,8 @@ impl Collider {
             user_data,
             contact_skin,
             deformable_mesh_ref: _soft_mesh, // The soft-body markers belong to the collider's identity.
+            #[cfg(feature = "std")]
+            ccd_sweep_metrics: _,
         } = other;
 
         if self.parent.is_none() {
@@ -188,6 +197,8 @@ impl Collider {
         }
 
         self.coll_type = *coll_type;
+        #[cfg(feature = "std")]
+        self.ccd_sweep_metrics.take();
         self.shape = shape.clone();
         self.mprops = mprops.clone();
         self.material = *material;
@@ -573,12 +584,16 @@ impl Collider {
     /// cloned first so that `self` contains a unique copy of that
     /// shape that you can modify.
     pub fn shape_mut(&mut self) -> &mut dyn Shape {
+        #[cfg(feature = "std")]
+        self.ccd_sweep_metrics.take();
         self.changes.insert(ColliderChanges::SHAPE);
         self.shape.make_mut()
     }
 
     /// Sets the shape of this collider.
     pub fn set_shape(&mut self, shape: SharedShape) {
+        #[cfg(feature = "std")]
+        self.ccd_sweep_metrics.take();
         self.changes.insert(ColliderChanges::SHAPE);
         self.shape = shape;
     }
@@ -1505,6 +1520,8 @@ impl ColliderBuilder {
 
         Collider {
             shape,
+            #[cfg(feature = "std")]
+            ccd_sweep_metrics: Default::default(),
             mprops: self.mass_properties.clone(),
             material,
             parent: None,

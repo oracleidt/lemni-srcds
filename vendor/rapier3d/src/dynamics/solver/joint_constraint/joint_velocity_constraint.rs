@@ -184,6 +184,7 @@ impl JointConstraint<Real, 1> {
             &body1.world_com,
             &body2.world_com,
             locked_axes,
+            (locked_axes | limit_axes | motor_axes) & JointAxesMask::ANG_AXES.bits() != 0,
         );
 
         let start = len;
@@ -417,6 +418,7 @@ impl JointConstraint<SimdReal, SIMD_WIDTH> {
             &body1.world_com,
             &body2.world_com,
             locked_axes,
+            ang_motor.is_some() || (locked_axes | limit_axes) & JointAxesMask::ANG_AXES.bits() != 0,
         );
 
         let mut len = 0;

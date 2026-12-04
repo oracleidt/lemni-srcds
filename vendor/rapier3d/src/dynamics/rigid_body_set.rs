@@ -110,6 +110,11 @@ impl RigidBodySet {
         }
     }
 
+    #[doc(hidden)]
+    pub fn modified_handles(&self) -> impl Iterator<Item = RigidBodyHandle> + '_ {
+        self.modified_bodies.iter().copied()
+    }
+
     pub(crate) fn take_modified(&mut self) -> ModifiedRigidBodies {
         core::mem::take(&mut self.modified_bodies)
     }

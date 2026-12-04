@@ -165,8 +165,168 @@ fn drop_props_on_flatgrass() {
             assert!((pos[2] + min_z - floor).abs() < 2.0, "origin z {} min {}", pos[2], min_z);
         }
     }
-    let (_, ang) = w.get_pos_ang(bodies[0].0).unwrap();
-    assert!(ang[0].abs() < 5.0 || (ang[0].abs() - 90.0).abs() < 5.0, "drum pitch {}", ang[0]);
+    if let Some((id, _)) = bodies.iter().find(|(id, _)| w.user_data(*id) == Some(1)) {
+        let (_, ang) = w.get_pos_ang(*id).unwrap();
+        let (_, _, axis) = physics::vehicle::angle_basis(ang);
+        let tilt = axis[2].abs().min(1.0).acos().to_degrees();
+        assert!(tilt < 5.0 || (tilt - 90.0).abs() < 5.0, "drum axis tilt {tilt} at angles {ang:?}");
+    }
+}
+
+#[test]
+fn source_weld_uses_mass_normalized_impulses() {
+    let shape = CollisionShape::cuboid([-5.0; 3], [5.0; 3]);
+    for dt in [0.015, 1.0 / 33.0] {
+        let mut world = PhysWorld::new();
+        let anchor = world.add_static(&shape, [0.0, 0.0, 100.0], [0.0; 3], 0).unwrap();
+        let mut cases = Vec::new();
+        for (index, (limit, gravity, supported)) in [(88.0, true, false), (89.0, true, true), (98.0, false, false), (99.0, false, true)].into_iter().enumerate() {
+            let body = world.add_body(&shape, 20.0, [index as f32 * 25.0, 0.0, 60.0], [0.0; 3], 0).unwrap();
+            world.enable_gravity(body, gravity);
+            let weld = world.add_source_weld(anchor, body, ConstraintParams { force_limit: limit, nocollide: true, ..Default::default() }).unwrap();
+            if !gravity {
+                world.apply_force_center(body, [0.0, 0.0, -200.0]);
+            }
+            cases.push((weld, supported));
+        }
+        world.step(dt);
+        for (weld, supported) in cases {
+            assert_eq!(world.constraint_info(weld).is_some(), supported, "weld {weld:?}, dt {dt}");
+        }
+    }
+}
+
+#[test]
+fn unlimited_source_weld_preserves_fall_acceleration_after_mass_change() {
+    let mut world = PhysWorld::new();
+    world.set_gravity([0.0, 0.0, -600.0]);
+    let shape = CollisionShape::cuboid([-5.0; 3], [5.0; 3]);
+    let parent = world.add_body(&shape, 10_000.0, [0.0; 3], [0.0; 3], 1).unwrap();
+    let child = world.add_body(&shape, 1.0, [0.0; 3], [0.0; 3], 2).unwrap();
+    world.set_drag_enabled(parent, false);
+    world.set_drag_enabled(child, false);
+    world.enable_gravity(child, false);
+    world.add_source_weld(parent, child, ConstraintParams { nocollide: true, ..Default::default() }).unwrap();
+    world.set_mass(parent, 2_000.0);
+
+    let steps = 40;
+    settle(&mut world, steps);
+    let expected = -600.0 * DT * steps as f32 * 2_000.0 / 2_001.0;
+    for body in [parent, child] {
+        let velocity = world.get_velocity(body).unwrap()[2];
+        assert!((velocity - expected).abs() < 1.0, "fall velocity {velocity} expected {expected}");
+    }
+}
+
+#[test]
+fn embedded_convex_recovers_gradually_along_the_world_surface() {
+    let Some(collision) = flatgrass() else { return };
+    let mut world = PhysWorld::new();
+    world.load_bsp_collision(collision.clone());
+    let floor = world.raycast([0.0, 0.0, -12000.0], [0.0, 0.0, -13000.0], &[]).unwrap().pos[2];
+    let shape = CollisionShape::cuboid([-12.0; 3], [12.0; 3]);
+    let start = [0.0, 0.0, floor + 10.0];
+    let prop = world.add_body(&shape, 50.0, start, [0.0; 3], 1).unwrap();
+    world.enable_gravity(prop, false);
+    world.set_drag_enabled(prop, false);
+
+    world.step(0.015);
+    assert!(world.is_terrain_penetrating(prop));
+    assert!((world.get_pos(prop).unwrap()[2] - start[2]).abs() < 0.01);
+    assert!(world.get_velocity(prop).unwrap()[2].abs() < 0.01);
+
+    world.step(0.015);
+    assert!((world.get_velocity(prop).unwrap()[2] - 36.0).abs() < 0.01);
+    world.step(0.015);
+    assert!((world.get_velocity(prop).unwrap()[2] - 72.0).abs() < 0.01);
+    assert!(world.is_terrain_penetrating(prop));
+
+    for _ in 0..80 {
+        world.step(0.015);
+    }
+    assert!(!world.is_terrain_penetrating(prop));
+}
+
+#[test]
+fn soft_ccd_keeps_contacts_inside_the_prediction_margin() {
+    let mut world = PhysWorld::new();
+    world.set_gravity([0.0; 3]);
+    let floor_z = -12800.0;
+    let floor_shape = CollisionShape::cuboid([-100.0, -100.0, -10.0], [100.0, 100.0, 0.0]);
+    let floor = world.add_static(&floor_shape, [0.0, 0.0, floor_z], [0.0; 3], 1).unwrap();
+    let wheel_shape = CollisionShape::sphere(18.0);
+    let nearby = world.add_body(&wheel_shape, 50.0, [-40.0, 0.0, floor_z + 18.35], [0.0; 3], 2).unwrap();
+    let distant = world.add_body(&wheel_shape, 50.0, [40.0, 0.0, floor_z + 19.5], [0.0; 3], 3).unwrap();
+    for wheel in [nearby, distant] {
+        world.set_contact_skin(wheel, 0.0);
+        world.set_soft_ccd(wheel, 20.0);
+        world.set_velocity(wheel, [0.0, 0.0, 1.0]);
+    }
+
+    world.step(DT);
+
+    assert!(world.body_contacts(nearby).iter().any(|contact| contact.other == floor));
+    assert!(world.body_contacts(distant).is_empty());
+}
+
+#[test]
+fn grounded_overlap_recoil_keeps_components_independent() {
+    let mut world = PhysWorld::new();
+    world.set_gravity([0.0; 3]);
+    let player = world.add_player_shadow(1, [0.0; 3], [-16.0, -16.0, 0.0], [16.0, 16.0, 72.0], 85.0).unwrap();
+    let shape = CollisionShape::cuboid([-14.0; 3], [14.0; 3]);
+    let prop = world.add_body(&shape, 30.0, [27.0, 0.0, 18.0], [0.0; 3], 2).unwrap();
+    world.set_drag_enabled(prop, false);
+
+    world.set_velocity(player, [0.0, 0.0, -40.0]);
+    world.player_update(player, [0.0, 0.0, -1.0], [0.0; 3], DT, None, true, true);
+    world.step(DT);
+
+    let player_vel = world.get_velocity(player).unwrap();
+    let prop_vel = world.get_velocity(prop).unwrap();
+    assert!((-13.0..-8.0).contains(&player_vel[0]), "player recoil {player_vel:?}");
+    assert!(player_vel[2] > 4.0, "player recoil {player_vel:?}");
+    assert!(prop_vel[0] > 25.0, "prop velocity {prop_vel:?}");
+}
+
+#[test]
+fn grounded_overlap_leaves_sphere_to_the_contact_solver() {
+    let mut world = PhysWorld::new();
+    world.set_gravity([0.0; 3]);
+    let player = world.add_player_shadow(1, [0.0; 3], [-16.0, -16.0, 0.0], [16.0, 16.0, 72.0], 85.0).unwrap();
+    let shape = CollisionShape::sphere(14.0);
+    let prop = world.add_body(&shape, 30.0, [27.0, 0.0, 18.0], [0.0; 3], 2).unwrap();
+    world.player_update(player, [0.0; 3], [0.0; 3], DT, None, true, true);
+    world.step(DT);
+
+    let prop_vel = world.get_velocity(prop).unwrap();
+    assert!(prop_vel[0].abs() < 5.0, "sphere velocity {prop_vel:?}");
+}
+
+#[test]
+fn grounded_overlap_applies_once_to_a_multicollider_brush() {
+    let mut world = PhysWorld::new();
+    world.set_gravity([0.0; 3]);
+    let hulls = vec![
+        physics::BrushHull::Box { mins: [-14.0, -14.0, -14.0], maxs: [14.0, -1.0, 14.0] },
+        physics::BrushHull::Box { mins: [-14.0, 1.0, -14.0], maxs: [14.0, 14.0, 14.0] },
+    ];
+    let model = physics::BrushModel { hulls, ..Default::default() };
+    world.load_bsp_collision(BspCollision { models: vec![physics::BrushModel::default(), model], ..Default::default() });
+    let player = world.add_player_shadow(1, [0.0; 3], [-16.0, -16.0, 0.0], [16.0, 16.0, 72.0], 85.0).unwrap();
+    let prop = world.add_brush_model(1, [27.0, 0.0, 18.0], [0.0; 3], physics::MotionType::Dynamic, 2).unwrap();
+    world.set_mass(prop, 30.0);
+    world.set_drag_enabled(prop, false);
+
+    world.player_update(player, [0.0; 3], [0.0; 3], DT, None, true, true);
+    world.step(DT);
+
+    let prop_vel = world.get_velocity(prop).unwrap();
+    let player_vel = world.get_velocity(player).unwrap();
+    let prop_pos = world.get_pos(prop).unwrap();
+    assert!((25.0..37.0).contains(&prop_vel[0]), "prop velocity {prop_vel:?}");
+    assert!((-13.0..-8.0).contains(&player_vel[0]), "player recoil {player_vel:?}");
+    assert!(prop_pos[2] < 17.9, "prop position {prop_pos:?}");
 }
 
 #[test]
@@ -174,24 +334,27 @@ fn weld_holds_and_breaks() {
     let mut w = PhysWorld::new();
     w.set_gravity([0.0, 0.0, -600.0]);
     let s = CollisionShape::cuboid([-5.0, -5.0, -5.0], [5.0, 5.0, 5.0]);
-    let anchor = w.add_static(&s, [0.0, 0.0, 100.0], [0.0, 0.0, 0.0], 1).unwrap();
+    let anchor = w.add_static(&s, [0.0, 0.0, 125.0], [0.0, 0.0, 0.0], 1).unwrap();
     let a = w.add_body(&s, 10.0, [0.0, 0.0, 90.0], [0.0, 0.0, 0.0], 2).unwrap();
-    let b = w.add_body(&s, 10.0, [10.0, 0.0, 90.0], [0.0, 45.0, 0.0], 3).unwrap();
+    let b = w.add_body(&s, 10.0, [15.0, 0.0, 90.0], [0.0, 45.0, 0.0], 3).unwrap();
     let wa = w.add_weld(anchor, a, ConstraintParams { nocollide: true, ..Default::default() }).unwrap();
     let wb = w.add_weld(a, b, ConstraintParams { nocollide: true, force_limit: 1.0e7, ..Default::default() }).unwrap();
+    w.set_additional_iterations(b, 10);
     let rel0 = w.get_ang(b).unwrap();
     settle(&mut w, 132);
     let pa = w.get_pos(a).unwrap();
     let pb = w.get_pos(b).unwrap();
     assert!((pa[2] - 90.0).abs() < 1.0, "a sagged to {}", pa[2]);
-    assert!((pb[0] - 10.0).abs() < 1.0 && (pb[2] - 90.0).abs() < 1.5, "b moved to {pb:?}");
+    assert!((pb[0] - 15.0).abs() < 1.0 && (pb[2] - 90.0).abs() < 1.5, "b moved to {pb:?}");
     let ang = w.get_ang(b).unwrap();
     assert!((ang[1] - rel0[1]).abs() < 2.0);
     let info = w.constraint_info(wa).unwrap();
     let expected = 20.0 * 600.0;
-    assert!(info.last_force > expected * 0.5 && info.last_force < expected * 2.0, "weld force {} expected ~{}", info.last_force, expected);
-    w.set_constraint_limits(wb, 3000.0, 0.0);
-    w.apply_force_center(b, [0.0, 0.0, -20000.0]);
+    assert!((info.last_force - expected).abs() < expected * 0.05, "weld force {} expected ~{}", info.last_force, expected);
+    w.set_constraint_limits(wb, 8000.0, 0.0);
+    settle(&mut w, 10);
+    assert!(w.constraint_info(wb).is_some());
+    w.apply_force_center(b, [0.0, 0.0, -600.0]);
     let mut broke = false;
     for _ in 0..10 {
         w.step(DT);
@@ -203,7 +366,7 @@ fn weld_holds_and_breaks() {
     assert!(broke, "weld b did not break");
     assert!(w.constraint_info(wb).is_none());
     settle(&mut w, 66);
-    assert!(w.get_pos(b).unwrap()[2] < 0.0);
+    assert!(w.get_pos(b).unwrap()[2] < 0.0, "released body {:?} velocity {:?} asleep {}", w.get_pos(b), w.get_velocity(b), w.is_asleep(b));
     assert!((w.get_pos(a).unwrap()[2] - 90.0).abs() < 1.0);
     assert!(w.remove_constraint(wa));
     settle(&mut w, 30);
@@ -438,6 +601,50 @@ fn impact_speed_reported() {
 }
 
 #[test]
+fn model_traces_can_use_a_different_hull_from_the_sphere_body() {
+    let mut w = PhysWorld::new();
+    let sphere = CollisionShape::sphere(10.0);
+    let body = w.add_body(&sphere, 30.0, [0.0; 3], [0.0; 3], 1).unwrap();
+    let model = CollisionShape::cuboid([-20.0; 3], [20.0; 3]);
+    let hull = w.body_hull_for_shape(body, &model).unwrap();
+    let start = [-40.0, 0.0, 0.0];
+    let end = [0.0; 3];
+    let ray_hit = hull.sweep(start, end, [0.0; 3], [0.0; 3]).unwrap();
+    assert!((ray_hit.0 - 0.5).abs() < 0.001);
+    let position = [-20.95, 0.0, 0.0];
+    let overlap = hull.sweep(position, position, [-1.0; 3], [1.0; 3]).unwrap();
+    assert!(overlap.2);
+    let sphere_hit = w.sweep_box_body(body, start, end, [0.0; 3], [0.0; 3]).unwrap();
+    assert!((sphere_hit.0 - 0.75).abs() < 0.001);
+}
+
+#[test]
+fn impact_preserves_the_pre_collision_velocity_of_a_sleeping_body() {
+    let mut w = PhysWorld::new();
+    w.set_gravity([0.0; 3]);
+    let shape = CollisionShape::sphere(10.0);
+    let target = w.add_body(&shape, 30.0, [0.0; 3], [0.0; 3], 1).unwrap();
+    let mover = w.add_body(&shape, 85.0, [-44.0, 0.0, 0.0], [0.0; 3], 2).unwrap();
+    for _ in 0..120 {
+        w.step(DT);
+    }
+    assert!(w.is_asleep(target));
+    w.set_velocity(mover, [200.0, 0.0, 0.0]);
+    let contact = (0..60).find_map(|_| {
+        w.step(DT);
+        w.contacts_started().iter().find(|c| (c.a == target && c.b == mover) || (c.b == target && c.a == mover)).copied()
+    }).expect("impact event for a previously sleeping target");
+    let (before, after, incoming) = if contact.a == target {
+        (contact.pre_vel_a, contact.post_vel_a, contact.pre_vel_b)
+    } else {
+        (contact.pre_vel_b, contact.post_vel_b, contact.pre_vel_a)
+    };
+    assert_eq!(before, [0.0; 3]);
+    assert!(after[0] > 10.0, "target did not receive an impulse: {after:?}");
+    assert!(incoming[0] > 190.0 && (contact.speed - incoming[0]).abs() < 0.1, "reported speed {}", contact.speed);
+}
+
+#[test]
 fn mass_and_material() {
     let mut w = PhysWorld::new();
     let b = w.add_body(&CollisionShape::cuboid([-10.0; 3], [10.0; 3]), 20.0, [0.0; 3], [0.0; 3], 1).unwrap();
@@ -513,6 +720,85 @@ fn default_material_barely_bounces() {
         up = up.max(w.get_velocity(b).unwrap()[2]);
     }
     assert!(up < 60.0, "rebound speed {up}");
+}
+
+#[test]
+fn prop_rebound_follows_motion_state_and_both_materials() {
+    for (frozen, top_elasticity, lower_elasticity, top_vz, lower_vz) in [
+        (false, 0.25, 0.25, -90.0, -150.0),
+        (false, 0.01, 0.2, -114.633, -125.367),
+        (true, 0.2, 0.25, 0.0, 0.0),
+    ] {
+        let mut world = PhysWorld::new();
+        world.set_gravity([0.0; 3]);
+        let lower = world.add_body(&CollisionShape::cuboid([-30.0, -30.0, -8.0], [30.0, 30.0, 8.0]),
+            50.0, [0.0; 3], [0.0; 3], 1).unwrap();
+        let top = world.add_body(&CollisionShape::sphere(10.0), 50.0, [0.0, 0.0, 66.0], [0.0; 3], 2).unwrap();
+        world.set_material(lower, physics::Material { friction: 0.0, elasticity: lower_elasticity });
+        world.set_material(top, physics::Material { friction: 0.0, elasticity: top_elasticity });
+        world.set_drag_enabled(top, false);
+        world.set_drag_enabled(lower, false);
+        world.enable_motion(lower, false);
+        world.enable_motion(lower, !frozen);
+        world.set_velocity(top, [0.0, 0.0, -240.0]);
+        settle(&mut world, 40);
+        let actual_top = world.get_velocity(top).unwrap()[2];
+        let actual_lower = world.get_velocity(lower).unwrap()[2];
+        assert!((actual_top - top_vz).abs() < 0.8, "top speed {actual_top} vs {top_vz}");
+        assert!((actual_lower - lower_vz).abs() < 0.8, "lower speed {actual_lower} vs {lower_vz}");
+    }
+}
+
+#[test]
+fn world_terrain_rebound_matches_the_material_floor_and_cap() {
+    for (terrain_elasticity, body_elasticity, expected) in [(0.01, 0.25, 48.0), (0.2, 0.25, 53.666), (0.01, 1000.0, 240.0)] {
+        let mut world = PhysWorld::new();
+        world.set_gravity([0.0; 3]);
+        world.add_surface_data(&format!(r#"terrain {{ "elasticity" "{terrain_elasticity}" }}"#));
+        let terrain = world.surfaces().index_of("terrain");
+        let displacement = physics::Displacement {
+            vertices: vec![[-100.0, -100.0, 0.0], [100.0, -100.0, 0.0], [100.0, 100.0, 0.0], [-100.0, 100.0, 0.0]],
+            indices: vec![[0, 1, 2], [0, 2, 3]],
+            texinfo: 0,
+            ..Default::default()
+        };
+        let collision = physics::BspCollision { displacements: vec![displacement], ..Default::default() };
+        world.load_bsp_collision_surfaces(collision, vec![terrain], Vec::new());
+        let body = world.add_body(&CollisionShape::sphere(12.0), 50.0, [0.0, 0.0, 18.0], [0.0; 3], 1).unwrap();
+        world.set_material(body, physics::Material { friction: 0.0, elasticity: body_elasticity });
+        world.set_drag_enabled(body, false);
+        world.set_velocity(body, [0.0, 0.0, -240.0]);
+        settle(&mut world, 20);
+        let rebound = world.get_velocity(body).unwrap()[2];
+        assert!((rebound - expected).abs() < 0.02, "terrain rebound {rebound} vs {expected}");
+    }
+}
+
+#[test]
+fn zero_force_spring_does_not_lock_bodies() {
+    for stretch_only in [false, true] {
+        let mut w = PhysWorld::new();
+        w.set_gravity([0.0; 3]);
+        let shape = CollisionShape::sphere(10.0);
+        let params = physics::BodyParams { mass: 200.0, damping: 0.0, drag: 0.0, ..Default::default() };
+        let a = w.add_body_with(&shape, physics::MotionType::Dynamic, &params, [0.0; 3], [0.0; 3], 1).unwrap();
+        let b = w.add_body_with(&shape, physics::MotionType::Dynamic, &params, [64.0, 0.0, 0.0], [0.0; 3], 2).unwrap();
+        let spring = physics::SpringParams { rest_length: 60.0, stiffness: 0.0, damping: 0.0, relative_damping: 0.0, stretch_only };
+        let id = w.add_spring(a, b, [0.0; 3], [0.0; 3], spring, ConstraintParams::default()).unwrap();
+        w.set_velocity(b, [100.0, 0.0, 0.0]);
+        w.step(DT);
+        assert!(w.get_velocity(a).unwrap()[0].abs() < 0.001);
+        assert!((w.get_velocity(b).unwrap()[0] - 100.0).abs() < 0.001);
+        w.set_spring_params(id, None, Some(10_000.0), None);
+        w.step(DT);
+        assert!(w.get_velocity(a).unwrap()[0] > 0.5);
+        w.set_spring_params(id, None, Some(0.0), None);
+        w.set_velocity(a, [0.0; 3]);
+        w.set_velocity(b, [100.0, 0.0, 0.0]);
+        w.step(DT);
+        assert!(w.get_velocity(a).unwrap()[0].abs() < 0.001);
+        assert!((w.get_velocity(b).unwrap()[0] - 100.0).abs() < 0.001);
+    }
 }
 
 #[test]

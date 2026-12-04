@@ -76,21 +76,9 @@ impl Game {
 
     fn player_props4(&self, idx: usize) -> [i32; 4] {
         let Some(e) = self.world.ents.get(idx).and_then(|e| e.as_ref()) else { return [0; 4] };
-        let key = (e.serial, e.version);
-        if !crate::game::nocache_k("pflags") {
-            if let Some(Some((k, v))) = self.pflag_cache.lock().unwrap().get(idx) {
-                if *k == key {
-                    return *v;
-                }
-            }
-        }
-        let v = [geti(self, idx, "m_lifeState"), geti(self, idx, "m_nSolidType"), geti(self, idx, "m_usSolidFlags"), geti(self, idx, "m_CollisionGroup")];
-        let mut c = self.pflag_cache.lock().unwrap();
-        if c.len() <= idx {
-            c.resize(idx + 1, None);
-        }
-        c[idx] = Some((key, v));
-        v
+        let fields = &self.physics_fields[e.class];
+        let [solid, flags, collision_group] = fields.collision(e);
+        [fields.life_state(e), solid, flags, collision_group]
     }
 
     fn shadow_wanted(&self, slot: usize) -> bool {
@@ -116,35 +104,19 @@ impl Game {
     }
 
     pub fn players_vphys_pre(&mut self, frametime: f32) {
-        if self.phys.is_none() {
-            return;
-        }
-        let ignore: Vec<(BodyId, bool, i32)> = {
-            let ph = self.phys.as_ref().unwrap();
-            let mut cache = self.pignore_cache.lock().unwrap();
-            let mut out = Vec::new();
-            for (i, (b, _)) in ph.bodies.iter() {
-                let (serial, lc) = self.world.ents.get(*i).and_then(|e| e.as_ref()).map(|e| (e.serial, e.version)).unwrap_or((0, 0));
-                let held = ph.held.contains(i);
-                if let Some(c) = cache.get(i) {
-                    if c.0 == serial && c.1 == lc && c.2 == held && c.3 == *b && !crate::game::nocache_k("pignore") {
-                        continue;
-                    }
-                }
-                let cg = geti(self, *i, "m_CollisionGroup");
-                let solid = geti(self, *i, "m_nSolidType");
-                let flags = geti(self, *i, "m_usSolidFlags");
-                let ig = ignores_players(cg) || solid == 0 || flags & 4 != 0 || held;
-                cache.insert(*i, (serial, lc, held, *b));
-                out.push((*b, ig, cg));
+        let Some(ph) = self.phys.as_mut() else { return };
+        let always_update = crate::game::nocache_k("pignore");
+        for (&idx, &(body, _)) in &ph.bodies {
+            let Some(entity) = self.world.ents.get(idx).and_then(Option::as_ref) else { continue };
+            let [solid, flags, collision_group] = self.physics_fields[entity.class].collision(entity);
+            let ignore = ignores_players(collision_group) || solid == 0 || flags & 4 != 0 || ph.held.contains(&idx);
+            let state = (entity.serial, body, ignore, collision_group);
+            if !always_update && ph.player_collision.get(&idx) == Some(&state) {
+                continue;
             }
-            out
-        };
-        if let Some(ph) = self.phys.as_mut() {
-            for (b, ig, cg) in ignore {
-                ph.world.set_player_ignore(b, ig);
-                ph.world.set_collision_group(b, cg);
-            }
+            ph.player_collision.insert(idx, state);
+            ph.world.set_player_ignore(body, ignore);
+            ph.world.set_collision_group(body, collision_group);
         }
         let np = self.players.len();
         let cm = self.collision.clone();
@@ -213,18 +185,21 @@ impl Game {
                 };
                 wish = [ms, ms, ms];
             }
-            if vp.step > 0.1 {
+            if vp.step > 4.0 {
+                self.phys.as_mut().unwrap().world.player_teleport(body, mv.origin);
+            } else if vp.step > 0.1 {
                 if let Some(cm) = cm.as_ref() {
                     let s = solids.get_or_insert_with(|| crate::trace::movement_solids_cached(self)).clone();
                     let pos = self.phys.as_ref().and_then(|ph| ph.world.get_pos(body)).unwrap_or(mv.origin);
                     let end = [pos[0], pos[1], pos[2] + vp.step];
                     let e = self.player_trace_up(cm, &s, slot, pos, end, ducked);
-                    let ph = self.phys.as_mut().unwrap();
-                    ph.world.player_teleport(body, [pos[0], pos[1], e[2]]);
+                    self.phys.as_mut().unwrap().world.player_teleport(body, [pos[0], pos[1], e[2]]);
                 }
             }
             let rideable = ground.filter(|(_, m)| *m > PLAYER_MASS * 2.0).map(|(b, _)| b);
-            self.phys.as_mut().unwrap().world.player_update(body, new_pos, wish, ft, rideable);
+            let stationary = vp.wish[0] * vp.wish[0] + vp.wish[1] * vp.wish[1] <= 0.1;
+            let on_ground = mv.flags & movement::FL_ONGROUND != 0;
+            self.phys.as_mut().unwrap().world.player_update(body, new_pos, wish, ft, rideable, stationary, on_ground);
         }
     }
 
@@ -235,7 +210,7 @@ impl Game {
         self.solid_cache = None;
         let np = self.players.len();
         let Some(cm) = self.collision.clone() else { return };
-        let mut solids: Option<std::sync::Arc<Vec<movement::Solid>>> = None;
+        let mut solids = None;
         for slot in 0..np {
             let Some(Some(p)) = self.players.get(slot) else { continue };
             let Some(body) = p.vphys.body else { continue };
@@ -256,14 +231,14 @@ impl Game {
             }
             let touched = touched_cmd || touched_phys;
             let ducked = mv.flags & movement::FL_DUCKING != 0;
-            let s = solids.get_or_insert_with(|| std::sync::Arc::new(crate::trace::movement_solids(self, 0))).clone();
             let ground = self.ground_vphysics(slot);
             let rideable = ground.filter(|(_, m)| *m > PLAYER_MASS * 2.0);
             let abs = mv.origin;
             let mut origin = abs;
             let mut vel = mv.velocity;
             if frozen {
-                if !self.player_hull_stuck(&cm, &s, slot, abs, ducked) {
+                let s = solids.get_or_insert_with(|| crate::trace::movement_solids(self, 0));
+                if !self.player_hull_stuck(&cm, s, slot, abs, ducked) {
                     self.phys.as_mut().unwrap().world.player_teleport(body, abs);
                 }
                 finish(self);
@@ -282,7 +257,13 @@ impl Game {
                 max_v *= 0.25;
             }
             let phys_ground = ground.is_some();
-            if dist >= max_d || delta_v >= max_v || (phys_ground && !touched) {
+            let reconcile = dist >= max_d || delta_v >= max_v || (phys_ground && !touched);
+            if !reconcile && !touched {
+                finish(self);
+                continue;
+            }
+            let s = solids.get_or_insert_with(|| crate::trace::movement_solids(self, 0));
+            if reconcile {
                 if touched || phys_ground {
                     if delta_v >= max_v && !phys_ground {
                         let mut dir = vel;
@@ -303,18 +284,18 @@ impl Game {
                             }
                         }
                     }
-                    if !self.player_hull_stuck(&cm, &s, slot, new_pos, ducked) {
+                    if !self.player_hull_stuck(&cm, s, slot, new_pos, ducked) {
                         origin = new_pos;
                     }
-                } else if self.player_hull_stuck(&cm, &s, slot, abs, ducked) && !self.player_hull_stuck(&cm, &s, slot, new_pos, ducked) {
+                } else if self.player_hull_stuck(&cm, s, slot, abs, ducked) && !self.player_hull_stuck(&cm, s, slot, new_pos, ducked) {
                     origin = new_pos;
                 }
-            } else if touched && self.player_hull_stuck(&cm, &s, slot, abs, ducked) && !self.player_hull_stuck(&cm, &s, slot, new_pos, ducked) {
+            } else if touched && self.player_hull_stuck(&cm, s, slot, abs, ducked) && !self.player_hull_stuck(&cm, s, slot, new_pos, ducked) {
                 origin = new_pos;
             }
             if origin != abs && (mv.flags & movement::FL_ONGROUND != 0 || (!phys_ground && origin[2] > abs[2])) && origin[2] != abs[2] {
                 let flat = [origin[0], origin[1], abs[2]];
-                origin = if self.player_hull_stuck(&cm, &s, slot, flat, ducked) { abs } else { flat };
+                origin = if self.player_hull_stuck(&cm, s, slot, flat, ducked) { abs } else { flat };
             }
             if origin != abs || vel != mv.velocity {
                 if let Some(Some(p)) = self.players.get_mut(slot) {

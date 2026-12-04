@@ -1,6 +1,7 @@
 use crate::game::Game;
 use gmod::engine::EVal;
 use mdl::anim::{concat, quat_matrix, Mat34};
+use mdl::studio::BoneManipulation;
 use physics::{BodyId, CollisionShape, ConstraintId, PhyFile, RagdollJoint};
 use sendtable::Value;
 
@@ -237,7 +238,28 @@ impl Game {
         params.iter().map(|p| if p.end != p.start { ((0.0 - p.start) / (p.end - p.start)).clamp(0.0, 1.0) } else { 0.0 }).collect()
     }
 
-    pub fn phys_create_ragdoll(&mut self, idx: usize) -> bool {
+    fn ragdoll_bone_manipulations(&self, source: usize, num_bones: usize) -> Vec<BoneManipulation> {
+        let handle = geti(self, source, "m_pBoneManipulator");
+        let Some(manipulator) = crate::game::idx_of_handle(handle).filter(|&idx| {
+            idx != 0 && (self.handle(idx) as i32 & EHANDLE_INVALID) == (handle & EHANDLE_INVALID)
+        }) else { return Vec::new() };
+        (0..num_bones.min(256)).filter_map(|bone| {
+            let position = getv(self, manipulator, &format!("m_BonePos.{bone:03}"));
+            let angles = getv(self, manipulator, &format!("m_BoneAng.{bone:03}"));
+            let scale = match self.world.get(manipulator, &format!("m_BoneScale.{bone:03}")) {
+                Some(Value::Vector(scale)) => *scale,
+                _ => [1.0; 3],
+            };
+            let adjusted = position != [0.0; 3] || angles != [0.0; 3] || scale != [1.0; 3];
+            if adjusted && position.into_iter().chain(angles).chain(scale).all(f32::is_finite) {
+                Some(BoneManipulation { bone, position, angles, scale })
+            } else {
+                None
+            }
+        }).collect()
+    }
+
+    pub fn phys_create_ragdoll(&mut self, idx: usize, source: Option<usize>) -> bool {
         if self.phys.is_none() || self.world.ents.get(idx).map(|e| e.is_none()).unwrap_or(true) {
             return false;
         }
@@ -251,6 +273,14 @@ impl Game {
         let seq = geti(self, idx, "m_nSequence");
         let cycle = getf(self, idx, "m_flCycle");
         let Some(pose) = self.model_pose(&key, seq, cycle) else { return false };
+        let source_bones = source
+            .filter(|&source| self.model_name(source).as_deref() == Some(model.as_str()))
+            .and_then(|source| {
+                let studio = self.studio_for(source)?;
+                let manipulations = self.ragdoll_bone_manipulations(source, studio.num_bones());
+                let bones = self.compute_bones(source, &studio, self.anim_curtime(), mdl::studio::BONE_USED_BY_ANYTHING, &manipulations);
+                Some((bones, self.anim_model_scale(source)))
+            });
         self.phys_remove(idx);
         let ent = angle_matrix(getv(self, idx, "m_angRotation"), getv(self, idx, "m_vecOrigin"));
         let serial = self.world.ents[idx].as_ref().map(|e| e.serial).unwrap_or(0);
@@ -265,8 +295,19 @@ impl Game {
             let solid = &phy.solids[i];
             let params = phy.solid_params(i);
             let bone = params.and_then(|p| pose.mdl.bones.iter().position(|b| b.name.eq_ignore_ascii_case(&p.name))).map(|b| b as i32).unwrap_or(if n == 1 { 0 } else { -1 });
-            let local = if bone >= 0 { pose.bones.get(bone as usize).copied().unwrap_or(IDENT) } else { IDENT };
-            let w = concat(&ent, &local);
+            let world_bone = source_bones.as_ref().and_then(|(bones, scale)| {
+                let mut matrix = *bones.get(usize::try_from(bone).ok()?)?;
+                for row in &mut matrix {
+                    for element in &mut row[..3] {
+                        *element /= scale;
+                    }
+                }
+                Some(matrix)
+            });
+            let w = world_bone.unwrap_or_else(|| {
+                let local = pose.bones.get(bone as usize).unwrap_or(&IDENT);
+                concat(&ent, local)
+            });
             let shape = CollisionShape::from_phy_solid(solid);
             let mass = params.map(|p| p.mass).filter(|m| *m > 0.0).unwrap_or(1.0);
             let p = self.phys.as_mut().unwrap();

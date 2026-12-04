@@ -1,5 +1,6 @@
 use crate::{flags, Prop, PropType};
 use bitbuf::{BitReader, BitWriter, CoordMpKind, NORMAL_RESOLUTION};
+use std::sync::Arc;
 
 pub const DT_MAX_STRING_BITS: u32 = 9;
 pub const DT_MAX_STRING_BUFFERSIZE: usize = 1 << DT_MAX_STRING_BITS;
@@ -40,7 +41,7 @@ pub enum Value {
     Vector([f32; 3]),
     VectorXY([f32; 2]),
     String(Box<Vec<u8>>),
-    Array(Box<Vec<Value>>),
+    Array(Arc<Vec<Value>>),
     GmodTable(Box<Vec<(u16, NwValue)>>),
 }
 
@@ -102,7 +103,7 @@ impl Value {
             PropType::Vector => Value::Vector([0.0; 3]),
             PropType::VectorXY => Value::VectorXY([0.0; 2]),
             PropType::String => Value::String(Box::new(Vec::new())),
-            PropType::Array => Value::Array(Box::new(Vec::new())),
+            PropType::Array => Value::Array(Arc::new(Vec::new())),
             PropType::GmodTable => Value::GmodTable(Box::new(Vec::new())),
             PropType::DataTable => Value::Int(0),
         }
@@ -264,7 +265,7 @@ pub fn decode(p: &Prop, r: &mut BitReader) -> bitbuf::Result<Value> {
                     v.push(decode(e, r)?);
                 }
             }
-            Value::Array(Box::new(v))
+            Value::Array(Arc::new(v))
         }
         PropType::GmodTable => decode_gmod_table(r)?,
         PropType::DataTable => Value::Int(0),

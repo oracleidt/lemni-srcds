@@ -192,7 +192,7 @@ impl StagedIslandSolver {
                             let ang_maskable = joint_uses_angular_axes(&joint.data)
                                 && (soft_frame_angular_degenerate(&bodies[joint.body1])
                                     || soft_frame_angular_degenerate(&bodies[joint.body2]));
-                            if joint.data.supports_simd_constraints() && !ang_maskable {
+                            if joint.data.supports_simd_constraints() && !ang_maskable && joint.solver_impulse_sum.is_none() {
                                 self.joint_sig_workspace
                                     .push((joint.data.simd_row_signature(), *joint_i));
                             } else {
@@ -370,7 +370,7 @@ impl StagedIslandSolver {
                     let ang_maskable = joint_uses_angular_axes(&joint.data)
                         && (soft_frame_angular_degenerate(&bodies[joint.body1])
                             || soft_frame_angular_degenerate(&bodies[joint.body2]));
-                    if joint.data.supports_simd_constraints() && !ang_maskable {
+                    if joint.data.supports_simd_constraints() && !ang_maskable && joint.solver_impulse_sum.is_none() {
                         self.joint_sig_workspace
                             .push((joint.data.simd_row_signature(), *joint_i));
                     } else {

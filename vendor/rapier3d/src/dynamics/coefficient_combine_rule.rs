@@ -54,6 +54,9 @@ pub enum CoefficientCombineRule {
     /// (either value being zero results in zero) but less aggressive than Multiply for
     /// values below 1.
     GeometricMean = 5,
+    MatchedGeometricMean = 6,
+    WorldGeometricMean = 7,
+    Zero = 8,
 }
 
 impl CoefficientCombineRule {
@@ -70,7 +73,12 @@ impl CoefficientCombineRule {
         rule1: CoefficientCombineRule,
         rule2: CoefficientCombineRule,
     ) -> Real {
-        let effective_rule = rule1.max(rule2);
+        use CoefficientCombineRule::MatchedGeometricMean;
+        let effective_rule = match (rule1, rule2) {
+            (MatchedGeometricMean, MatchedGeometricMean) => CoefficientCombineRule::GeometricMean,
+            (MatchedGeometricMean, other) | (other, MatchedGeometricMean) => other,
+            _ => rule1.max(rule2),
+        };
 
         match effective_rule {
             CoefficientCombineRule::Average => (coeff1 + coeff2) / 2.0,
@@ -85,7 +93,9 @@ impl CoefficientCombineRule {
             CoefficientCombineRule::ClampedSum => (coeff1 + coeff2).clamp(0.0, 1.0),
             // Negative coefficients are tolerated (see the Min comment above), so clamp
             // before taking the square root to avoid NaN on a negative product.
-            CoefficientCombineRule::GeometricMean => (coeff1.max(0.0) * coeff2.max(0.0)).sqrt(),
+            CoefficientCombineRule::GeometricMean | MatchedGeometricMean => (coeff1.max(0.0) * coeff2.max(0.0)).sqrt(),
+            CoefficientCombineRule::WorldGeometricMean => (coeff1.max(0.0) * coeff2.max(0.0)).sqrt().clamp(0.2, 1.0),
+            CoefficientCombineRule::Zero => 0.0,
         }
     }
 }

@@ -317,13 +317,6 @@ impl Ctx {
         if crate::env_flag("LEMNI_TRACE_INCLUDE") {
             eprintln!("include {full}");
         }
-        let f = match self.compile(lua, &full, &data) {
-            Ok(f) => f,
-            Err(e) => {
-                self.report_error_caller(lua, &e);
-                return Ok(MultiValue::new());
-            }
-        };
         {
             let mut sh = self.shared.lock();
             if !sh.included.contains_key(&full) {
@@ -334,12 +327,24 @@ impl Ctx {
                     sh.disk_of.insert(full.clone(), d);
                 }
                 sh.included.insert(full.clone(), mt);
+            }
+            if !sh.refresh_handled.contains(&full) {
                 let rooted = |p: &str| p.starts_with("lua/autorun/") || p.starts_with("lua/entities/") || p.starts_with("lua/weapons/") || (p.starts_with("gamemodes/") && (p.contains("/gamemode/") || p.contains("/entities/")));
-                if rooted(&full) || sh.include_stack.iter().any(|p| rooted(p) || sh.refresh_handled.contains(p)) {
+                if rooted(&full)
+                    || sh.include_stack.iter().any(|p| rooted(p) || sh.refresh_handled.contains(p))
+                    || has_refresh_caller(lua, &sh.refresh_handled)
+                {
                     sh.refresh_handled.insert(full.clone());
                 }
             }
         }
+        let f = match self.compile(lua, &full, &data) {
+            Ok(f) => f,
+            Err(e) => {
+                self.report_error_caller(lua, &e);
+                return Ok(MultiValue::new());
+            }
+        };
         self.shared.lock().include_stack.push(full.clone());
         let r = f.call::<MultiValue>(());
         self.shared.lock().include_stack.pop();
@@ -825,7 +830,7 @@ impl Runtime {
             }
         }
         for path in &changed {
-            self.refresh_one(path);
+            self.refresh_one(path, true);
         }
         changed
     }
@@ -840,27 +845,25 @@ impl Runtime {
             if let Some(now) = vfs.disk_path(path, PathId::Game).and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok()) {
                 self.shared.lock().included.insert(path.to_string(), Some(now));
             }
-            self.refresh_one(&path.to_string());
+            self.refresh_one(path, false);
         }
         true
     }
 
-    fn refresh_one(&self, path: &String) {
-        {
-            let f: Option<mlua::Function> = crate::ienv(&self.lua).get("__lemni_autorefresh").ok();
-            let rooted = self.shared.lock().refresh_handled.contains(path);
-            let handled = match f.map(|f| f.call::<Option<bool>>((path.as_str(), rooted))) {
-                Some(Ok(h)) => h.unwrap_or(false),
-                Some(Err(e)) => {
-                    self.report_error(&e);
-                    true
-                }
-                None => false,
-            };
-            if !handled {
-                let rel = path.strip_prefix("lua/").unwrap_or(path);
-                self.print(&format!("Unhandled Lua Refresh: [NAME:{rel}] [TYPE:!UNKNOWN]\n"));
+    fn refresh_one(&self, path: &str, warn_unhandled: bool) {
+        let f: Option<mlua::Function> = crate::ienv(&self.lua).get("__lemni_autorefresh").ok();
+        let rooted = self.shared.lock().refresh_handled.contains(path);
+        let handled = match f.map(|f| f.call::<Option<bool>>((path, rooted))) {
+            Some(Ok(h)) => h.unwrap_or(false),
+            Some(Err(e)) => {
+                self.report_error(&e);
+                true
             }
+            None => false,
+        };
+        if warn_unhandled && !handled {
+            let rel = path.strip_prefix("lua/").unwrap_or(path);
+            self.print(&format!("Unhandled Lua Refresh: [NAME:{rel}] [TYPE:!UNKNOWN]\n"));
         }
     }
 
@@ -885,6 +888,15 @@ impl Drop for Runtime {
     fn drop(&mut self) {
         native::shutdown(&self.lua);
     }
+}
+
+fn has_refresh_caller(lua: &Lua, registered: &HashSet<String>) -> bool {
+    (1..=64).map_while(|level| lua.inspect_stack(level)).any(|frame| {
+        let source = frame.source().source;
+        let Some(path) = source.as_deref().and_then(|source| source.strip_prefix('@')) else { return false };
+        let path = path.strip_prefix("addons/").and_then(|addon| addon.split_once('/')).map_or(path, |(_, relative)| relative);
+        registered.contains(path) || registered.contains(&vfs::normalize(path))
+    })
 }
 
 fn logical_dir(cur: &str) -> Option<(String, String)> {

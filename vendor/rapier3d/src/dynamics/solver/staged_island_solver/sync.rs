@@ -48,6 +48,7 @@ pub(super) struct StageSync {
     /// when this reaches the stage's total (every unit claimed *and* executed).
     completed: AtomicUsize,
     cursors: Vec<PaddedCursor>,
+    serial_cursor: AtomicUsize,
 }
 
 impl StageSync {
@@ -57,9 +58,10 @@ impl StageSync {
             published: AtomicUsize::new(0),
             advance_ticket: AtomicUsize::new(0),
             completed: AtomicUsize::new(0),
-            cursors: (0..num_workers)
+            cursors: (0..if num_workers > 1 { num_workers } else { 0 })
                 .map(|_| PaddedCursor(AtomicCursor::new(0)))
                 .collect(),
+            serial_cursor: AtomicUsize::new(0),
         }
     }
 
@@ -68,7 +70,7 @@ impl StageSync {
     /// only *read* `published` — no RMWs while spinning. Sound unconditionally: an incomplete
     /// claimed batch blocks the advance, so a claimant's stage is still published when its completions land.
     pub(super) fn complete(&self, stage: usize, count: usize, stage_work: usize) {
-        if count == 0 {
+        if self.num_workers == 1 || count == 0 {
             return;
         }
         let prev = self.completed.fetch_add(count, Ordering::AcqRel);
@@ -101,6 +103,10 @@ impl StageSync {
     /// stage, so the wait is a pure read of `published`. Stragglers return immediately.
     pub(super) fn sync(&self, stage: usize, stage_work: usize) -> usize {
         let next = stage + 1;
+        if self.num_workers == 1 {
+            self.serial_cursor.store(0, Ordering::Relaxed);
+            return next;
+        }
 
         if stage_work == 0
             && self.published.load(Ordering::Acquire) == stage
@@ -140,6 +146,15 @@ impl StageSync {
         worker_id: usize,
     ) -> Option<Range<usize>> {
         let len = range.end - range.start;
+        if self.num_workers == 1 {
+            let start = self.serial_cursor.load(Ordering::Relaxed);
+            if start >= len {
+                return None;
+            }
+            let end = (start + batch).min(len);
+            self.serial_cursor.store(end, Ordering::Relaxed);
+            return Some(range.start + start..range.start + end);
+        }
         let per_worker = len.div_ceil(self.num_workers);
         let stage_tag = (stage as CursorInt) << STAGE_SHIFT;
 

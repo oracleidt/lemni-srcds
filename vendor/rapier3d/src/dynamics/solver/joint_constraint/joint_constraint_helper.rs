@@ -76,7 +76,7 @@ impl AngularLimitParams<Real> {
 pub struct JointConstraintHelper<N: ScalarType> {
     pub basis: N::Matrix,
     #[cfg(feature = "dim3")]
-    pub basis2: N::Matrix, // TODO: used for angular coupling. Can we avoid storing this?
+    rotation2: N::Rotation,
     #[cfg(feature = "dim3")]
     pub cmat1_basis: N::Matrix,
     #[cfg(feature = "dim3")]
@@ -98,6 +98,7 @@ impl<N: ScalarType> JointConstraintHelper<N> {
         world_com1: &N::Vector,
         world_com2: &N::Vector,
         locked_lin_axes: u8,
+        needs_angular: bool,
     ) -> Self {
         let mut frame1 = *frame1;
         let basis = frame1.rotation().to_mat();
@@ -125,18 +126,21 @@ impl<N: ScalarType> JointConstraintHelper<N> {
         let cmat1 = r1.gcross_matrix();
         let cmat2 = r2.gcross_matrix();
 
+        let rotation1 = frame1.rotation();
+        let rotation2 = frame2.rotation();
+        #[cfg(feature = "dim2")]
+        let ang_err = if needs_angular { rotation1.inverse() * rotation2 } else { rotation1 };
         #[cfg(feature = "dim3")]
-        let mut ang_basis = frame1.rotation().diff_conj1_2_tr(&frame2.rotation());
-        #[allow(unused_mut)] // The mut is needed for 3D
-        let mut ang_err = frame1.rotation().inverse() * frame2.rotation();
-
-        #[cfg(feature = "dim3")]
-        {
-            let sgn = N::one().simd_copysign(frame1.rotation().dot(&frame2.rotation()));
+        let (ang_basis, ang_err) = if needs_angular {
+            let sgn = N::one().simd_copysign(rotation1.dot(&rotation2));
+            let mut ang_basis = rotation1.diff_conj1_2_tr(&rotation2);
+            let mut ang_err = rotation1.inverse() * rotation2;
             ang_basis *= sgn;
             ang_err.mul_assign_unchecked(sgn);
-        }
-
+            (ang_basis, ang_err)
+        } else {
+            (basis, rotation1)
+        };
         #[cfg(feature = "dim2")]
         return Self {
             basis,
@@ -154,7 +158,7 @@ impl<N: ScalarType> JointConstraintHelper<N> {
         #[cfg(feature = "dim3")]
         return Self {
             basis,
-            basis2: frame2.rotation().to_mat(),
+            rotation2,
             cmat1_basis: cmat1 * basis,
             cmat2_basis: cmat2 * basis,
             ang_basis,
@@ -697,7 +701,6 @@ impl<N: ScalarType> JointConstraintHelper<N> {
                 + c_j.ii_ang_jac1.gdot(c_j.ang_jac1)
                 + c_j.ii_ang_jac2.gdot(c_j.ang_jac2);
             let cfm_gain = dot_jj * c_j.cfm_coeff + c_j.cfm_gain;
-            let inv_dot_jj = crate::utils::simd_inv(dot_jj);
             c_j.inv_lhs = crate::utils::simd_inv(dot_jj + cfm_gain); // Don’t forget to update the inv_lhs.
             c_j.cfm_gain = cfm_gain;
 
@@ -708,6 +711,7 @@ impl<N: ScalarType> JointConstraintHelper<N> {
                 continue;
             }
 
+            let inv_dot_jj = crate::utils::simd_inv(dot_jj);
             for i in (j + 1)..len {
                 let (c_i, c_j) = constraints.index_mut_const(i, j);
 
@@ -747,7 +751,7 @@ impl JointConstraintHelper<Real> {
         assert_eq!(ang_coupled_axes.count_ones(), 2);
         let not_coupled_index = ang_coupled_axes.trailing_ones() as usize;
         let axis1 = self.basis.column(not_coupled_index);
-        let axis2 = self.basis2.column(not_coupled_index);
+        let axis2 = self.rotation2.to_mat().column(not_coupled_index);
 
         let rot = Rot3::from_rotation_arc(axis1, axis2);
         let (mut ang_jac, angle) = rot.to_axis_angle();
@@ -817,6 +821,7 @@ mod test {
                 &Vector::ZERO,
                 &Vector::ZERO,
                 0,
+                true,
             )
         };
         for center_deg in [-180, -135, -90, 0, 45, 135, 180] {

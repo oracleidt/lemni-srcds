@@ -1715,55 +1715,13 @@ function EntityMeta:Respawn()
 	self:Activate()
 end
 
-local CALLBACKS = setmetatable({}, { __mode = "k" })
-local cb_id = 0
-function EntityMeta:AddCallback(name, fn)
-	if type(fn) ~= "function" then return end
-	local t = CALLBACKS[self] or {}
-	CALLBACKS[self] = t
-	t[name] = t[name] or {}
-	cb_id = cb_id + 1
-	t[name][cb_id] = fn
-	return cb_id
-end
-function EntityMeta:RemoveCallback(name, id) local t = CALLBACKS[self] if t and t[name] then t[name][tonumber(id) or -1] = nil end end
-function EntityMeta:GetCallbacks(name)
-	local t = CALLBACKS[self]
-	local out = {}
-	if t and t[name] then for id, fn in pairs(t[name]) do out[id] = fn end end
-	return out
-end
-local function run_callbacks(e, name, ...)
-	local t = CALLBACKS[e]
-	local list = t and t[name]
-	if not list then return end
-	for _, fn in pairs(list) do
-		local ok, err = pcall(fn, e, ...)
-		if not ok then ErrorNoHalt(tostring(err) .. "\n") end
-	end
-end
-I.run_callbacks = run_callbacks
-local raw_collide = __lemni_phys_collide
-if raw_collide then
-	function __lemni_phys_collide(a, b, ...)
-		local r = raw_collide(a, b, ...)
-		if select("#", ...) > 0 then
-			local ea = type(a) == "number" and wrap(a) or a
-			if IsValid(ea) and CALLBACKS[ea] and CALLBACKS[ea].PhysicsCollide then
-				local data = ...
-				if type(data) == "table" then run_callbacks(ea, "PhysicsCollide", data, data.PhysObject) end
-			end
-		end
-		return r
-	end
-end
 local raw_setangles = EntityMeta.SetAngles
 function EntityMeta:SetAngles(a)
-	local t = CALLBACKS[self]
+	local t = I.entity_callbacks[self]
 	if t and t.OnAngleChange and a then
 		local old = self:GetAngles()
 		raw_setangles(self, a)
-		if old ~= a then run_callbacks(self, "OnAngleChange", A(a.p, a.y, a.r)) end
+		if old ~= a then I.run_callbacks(self, "OnAngleChange", A(a.p, a.y, a.r)) end
 		return
 	end
 	return raw_setangles(self, a)

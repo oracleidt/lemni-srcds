@@ -13,7 +13,7 @@ pub use shape::{CollisionShape, ShapeKind};
 pub use surface::{SurfaceData, SurfaceProps};
 pub use world::{
     angles_to_quat, quat_to_angles, BodyContact, BodyHit, BodyHull, PlayerCtl, BodyId, BodyParams, BrokenConstraint, ConstraintId, ConstraintInfo, ConstraintKind, ConstraintParams, ContactEvent, Material, MotionType, PhysWorld,
-    RagdollJoint, RayHit, ShadowParams, WorldMode,
+    RagdollJoint, RayHit, ShadowParams, SpringParams, WorldMode,
 };
 
 pub use rapier3d;

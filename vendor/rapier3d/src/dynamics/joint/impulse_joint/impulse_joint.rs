@@ -22,6 +22,14 @@ pub struct ImpulseJoint {
     /// The impulses applied by this joint.
     pub impulses: SpatialVector,
 
+    #[cfg_attr(feature = "serde-serialize", serde(skip))]
+    #[doc(hidden)]
+    pub solver_substep_dt: crate::math::Real,
+
+    #[cfg_attr(feature = "serde-serialize", serde(skip))]
+    #[doc(hidden)]
+    pub solver_impulse_sum: Option<SpatialVector>,
+
     // A joint needs to know its handle to simplify its removal.
     pub(crate) handle: ImpulseJointHandle,
 

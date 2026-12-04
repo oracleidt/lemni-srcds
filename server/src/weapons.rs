@@ -76,7 +76,7 @@ impl Game {
         let Some(Some(pl)) = self.players.get(slot) else { return };
         let vms = pl.viewmodels;
         let handles: Vec<Value> = vms.iter().map(|&i| Value::Int(if i > 0 { self.handle(i) as i32 } else { EHANDLE_INVALID as i32 })).collect();
-        self.world.set(p, "m_hViewModel", Value::Array(Box::new(handles)));
+        self.world.set(p, "m_hViewModel", Value::Array(std::sync::Arc::new(handles)));
     }
 
     pub fn create_viewmodels(&mut self, slot: usize) {
@@ -167,6 +167,7 @@ impl Game {
                 return true;
             }
         }
+        self.phys_remove(w);
         let ph = self.handle(p) as i32;
         let (vm, wm) = self.weapon_model_indices(w);
         let cls = self.classname(w);

@@ -1,11 +1,13 @@
 use crate::{normalize, VfsError};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const VPK_SIG: u32 = 0x55aa_1234;
 const DIR_ARCHIVE: u16 = 0x7fff;
+const MAX_OPEN_SHARDS: usize = 8;
 
 #[derive(Debug, Clone)]
 pub struct VpkEntry {
@@ -27,8 +29,51 @@ pub struct Vpk {
     base: String,
     data_offset: u64,
     pub entries: HashMap<String, VpkEntry>,
-    archives: parking_lot::Mutex<HashMap<u16, Arc<memmap2::Mmap>>>,
-    dir_map: Arc<memmap2::Mmap>,
+    archives: parking_lot::Mutex<VecDeque<(u16, Arc<ArchiveFile>)>>,
+    directory: ArchiveFile,
+}
+
+struct ArchiveFile {
+    file: File,
+    length: u64,
+}
+
+impl ArchiveFile {
+    fn append(&self, out: &mut Vec<u8>, offset: u64, length: u32) -> Result<(), VfsError> {
+        if offset + u64::from(length) > self.length {
+            return Err(VfsError::Corrupt("vpk data range"));
+        }
+        let preload = out.len();
+        out.resize(preload + length as usize, 0);
+        match read_exact_at(&self.file, &mut out[preload..], offset) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == ErrorKind::UnexpectedEof => Err(VfsError::Corrupt("vpk data range")),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
+#[cfg(windows)]
+fn read_exact_at(file: &File, mut out: &mut [u8], mut offset: u64) -> io::Result<()> {
+    use std::os::windows::fs::FileExt;
+    while !out.is_empty() {
+        match file.seek_read(out, offset) {
+            Ok(0) => return Err(ErrorKind::UnexpectedEof.into()),
+            Ok(n) => {
+                out = &mut out[n..];
+                offset += n as u64;
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn read_exact_at(file: &File, out: &mut [u8], offset: u64) -> io::Result<()> {
+    use std::os::unix::fs::FileExt;
+    file.read_exact_at(out, offset)
 }
 
 fn cstr<'a>(d: &'a [u8], p: &mut usize) -> Result<&'a str, VfsError> {
@@ -42,7 +87,7 @@ impl Vpk {
     pub fn open(dir_path: impl AsRef<Path>) -> Result<Self, VfsError> {
         let dir_path = dir_path.as_ref().to_path_buf();
         let f = File::open(&dir_path)?;
-        let map = Arc::new(unsafe { memmap2::Mmap::map(&f)? });
+        let map = unsafe { memmap2::Mmap::map(&f)? };
         let d = &map[..];
         let rd = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
         if d.len() < 12 || rd(0) != VPK_SIG {
@@ -105,24 +150,27 @@ impl Vpk {
             base,
             data_offset: (header + tree_size) as u64,
             entries,
-            archives: parking_lot::Mutex::new(HashMap::new()),
-            dir_map: map,
+            archives: parking_lot::Mutex::new(VecDeque::new()),
+            directory: ArchiveFile { file: f, length: map.len() as u64 },
         })
     }
 
-    fn archive(&self, idx: u16) -> Result<Arc<memmap2::Mmap>, VfsError> {
-        if idx == DIR_ARCHIVE {
-            return Ok(self.dir_map.clone());
+    fn archive(&self, index: u16) -> Result<Arc<ArchiveFile>, VfsError> {
+        let mut files = self.archives.lock();
+        let archive = match files.iter().position(|(idx, _)| *idx == index) {
+            Some(position) => files.remove(position).unwrap().1,
+            None => {
+                let path = self.dir_path.with_file_name(format!("{}_{index:03}.vpk", self.base));
+                let file = File::open(path)?;
+                let length = file.metadata()?.len();
+                Arc::new(ArchiveFile { file, length })
+            }
+        };
+        if files.len() == MAX_OPEN_SHARDS {
+            files.pop_front();
         }
-        let mut g = self.archives.lock();
-        if let Some(m) = g.get(&idx) {
-            return Ok(m.clone());
-        }
-        let path = self.dir_path.with_file_name(format!("{}_{:03}.vpk", self.base, idx));
-        let f = File::open(&path)?;
-        let m = Arc::new(unsafe { memmap2::Mmap::map(&f)? });
-        g.insert(idx, m.clone());
-        Ok(m)
+        files.push_back((index, archive.clone()));
+        Ok(archive)
     }
 
     pub fn read(&self, path: &str) -> Result<Option<Vec<u8>>, VfsError> {
@@ -130,10 +178,12 @@ impl Vpk {
         let mut out = Vec::with_capacity(e.size() as usize);
         out.extend_from_slice(&e.preload);
         if e.length > 0 {
-            let m = self.archive(e.archive)?;
-            let base = if e.archive == DIR_ARCHIVE { self.data_offset } else { 0 } as usize;
-            let s = base + e.offset as usize;
-            out.extend_from_slice(m.get(s..s + e.length as usize).ok_or(VfsError::Corrupt("vpk data range"))?);
+            if e.archive == DIR_ARCHIVE {
+                let offset = self.data_offset + u64::from(e.offset);
+                self.directory.append(&mut out, offset, e.length)?;
+            } else {
+                self.archive(e.archive)?.append(&mut out, u64::from(e.offset), e.length)?;
+            }
         }
         Ok(Some(out))
     }

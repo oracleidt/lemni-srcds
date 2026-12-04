@@ -1,7 +1,7 @@
 #[cfg(feature = "alloc")]
 use crate::dynamics::{RigidBodyHandle, RigidBodySet};
 #[cfg(feature = "alloc")]
-use crate::geometry::SoftPairContacts;
+use crate::geometry::{NarrowPhase, SoftPairContacts};
 use crate::geometry::{ColliderHandle, ColliderSet, ContactManifold, SolverContacts, SolverFlags};
 #[cfg(feature = "alloc")]
 use crate::math::{Real, Vector};
@@ -319,6 +319,9 @@ pub trait PhysicsHooks: crate::utils::MaybeSync {
     /// manifold; two soft surfaces' contacts arrive as candidates ([`ModifiableContacts::Soft`])
     /// whose direction and distance may be edited, or disabled; self contacts never reach the hook.
     fn modify_solver_contacts(&self, _context: &mut ContactModificationContext) {}
+
+    #[doc(hidden)]
+    fn before_velocity_solve(&self, _dt: Real, _bodies: &mut RigidBodySet, _colliders: &ColliderSet, _narrow_phase: &NarrowPhase) {}
 }
 
 #[cfg(feature = "alloc")]

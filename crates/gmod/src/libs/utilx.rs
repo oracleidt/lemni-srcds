@@ -343,6 +343,10 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         let mut r = UniformRandom::new(s);
         Ok(r.float(lo as f32, hi as f32) as f64)
     })?)?;
+    u.set("__lemni_seeded_animation_index", lua.create_function(|_, (seed, high): (f64, i32)| {
+        let mut rng = UniformRandom::new(seed as i32);
+        Ok(rng.int(0, high))
+    })?)?;
     u.set("__lemni_shared_random_int", lua.create_function(|lua, (name, lo, hi, extra): (String, i32, i32, Option<i32>)| {
         let seed = ctx(lua).shared.lock().ext.prediction_seed;
         if seed == -1 {

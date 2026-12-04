@@ -4,6 +4,54 @@ use sendtable::Value;
 type HashMap<K, V> = std::collections::HashMap<K, V, rustc_hash::FxBuildHasher>;
 use std::sync::Arc;
 
+pub(crate) struct PhysicsFields {
+    parent: usize,
+    owner: usize,
+    life_state: usize,
+    move_type: usize,
+    solid_type: usize,
+    solid_flags: usize,
+    collision_group: usize,
+}
+
+impl PhysicsFields {
+    pub(crate) fn new(class: &sendtable::ServerClassDef) -> Self {
+        let slot = |name| class.index.get(name).copied().unwrap_or(usize::MAX);
+        Self {
+            parent: slot("moveparent"),
+            owner: slot("m_hOwnerEntity"),
+            life_state: slot("m_lifeState"),
+            move_type: slot("movetype"),
+            solid_type: slot("m_nSolidType"),
+            solid_flags: slot("m_usSolidFlags"),
+            collision_group: slot("m_CollisionGroup"),
+        }
+    }
+
+    fn integer(entity: &world::Ent, slot: usize) -> Option<i32> {
+        match entity.values.get(slot) {
+            Some(Value::Int(value)) => Some(*value),
+            _ => None,
+        }
+    }
+
+    fn number(entity: &world::Ent, slot: usize) -> i32 {
+        match entity.values.get(slot) {
+            Some(Value::Int(value)) => *value,
+            Some(Value::Float(value)) => *value as i32,
+            _ => 0,
+        }
+    }
+
+    pub(crate) fn collision(&self, entity: &world::Ent) -> [i32; 3] {
+        [self.solid_type, self.solid_flags, self.collision_group].map(|slot| Self::number(entity, slot))
+    }
+
+    pub(crate) fn life_state(&self, entity: &world::Ent) -> i32 {
+        Self::number(entity, self.life_state)
+    }
+}
+
 #[derive(Clone)]
 pub struct ShapeInfo {
     pub shape: Arc<CollisionShape>,
@@ -29,6 +77,7 @@ pub struct PhysState {
     pub mshadows: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
     pub held: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
     pub owner_nc: HashMap<usize, (usize, BodyId, BodyId)>,
+    pub(crate) player_collision: HashMap<usize, (u32, BodyId, bool, i32)>,
     pub user_off: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
     pub ns_applied: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
 }
@@ -171,6 +220,7 @@ impl PhysState {
             mshadows: Default::default(),
             held: Default::default(),
             owner_nc: HashMap::default(),
+            player_collision: HashMap::default(),
             user_off: Default::default(),
             ns_applied: Default::default(),
         }
@@ -258,6 +308,13 @@ impl Game {
         info
     }
 
+    pub fn phys_model_trace_hull(&self, idx: usize, body: BodyId) -> Option<physics::BodyHull> {
+        let model = self.model_name(idx)?.to_ascii_lowercase().replace('\\', "/");
+        let p = self.phys.as_ref()?;
+        let shape = &p.shapes.get(&model)?.as_ref()?.shape;
+        p.world.body_hull_for_shape(body, shape)
+    }
+
     pub fn phys_surface_index(&self, idx: usize) -> i32 {
         let Some(p) = self.phys.as_ref() else { return 0 };
         if let Some(b) = self.phys_body(idx) {
@@ -289,12 +346,41 @@ impl Game {
         Some(*b)
     }
 
+    pub fn phys_object_body(&self, idx: usize, bone: usize) -> Option<BodyId> {
+        if bone > 0 {
+            return self.phys_ragdoll_body(idx, bone);
+        }
+        if let Some(body) = self.phys_body(idx).or_else(|| self.phys_ragdoll_body(idx, 0)) {
+            return Some(body);
+        }
+        let player = self.players.get(idx.checked_sub(1)?)?.as_ref()?;
+        let entity = self.world.ents.get(idx)?.as_ref()?;
+        if player.vphys.serial != entity.serial {
+            return None;
+        }
+        let body = player.vphys.body?;
+        self.phys.as_ref()?.world.is_valid(body).then_some(body)
+    }
+
+    fn noclip_player_shadow(&self, idx: usize, body: BodyId) -> Option<&crate::game::PlayerSlot> {
+        let player = self.players.get(idx.checked_sub(1)?)?.as_ref()?;
+        (player.vphys.body == Some(body) && player.mv.movetype == movement::MOVETYPE_NOCLIP).then_some(player)
+    }
+
+    pub fn phys_object_velocity(&self, idx: usize, body: BodyId) -> Option<[f32; 3]> {
+        if let Some(player) = self.noclip_player_shadow(idx, body) {
+            return Some(player.mv.velocity);
+        }
+        self.phys.as_ref()?.world.get_velocity(body)
+    }
+
     pub fn phys_remove(&mut self, idx: usize) {
         self.phys_remove_ragdoll(idx);
         if let Some(p) = self.phys.as_mut() {
             if let Some((b, _)) = p.bodies.remove(&idx) {
                 p.world.remove_body(b);
             }
+            p.player_collision.remove(&idx);
             p.ns_applied.remove(&idx);
             p.user_off.remove(&idx);
             if let Some((c, _)) = p.constraints.remove(&idx) {
@@ -367,6 +453,9 @@ impl Game {
                 (Arc::new(CollisionShape::cuboid(a, b)), BodyParams { mass, surface: surf, ..Default::default() }, vol)
             }
             "sphere" => {
+                if let Some(model) = self.model_name(idx) {
+                    self.phys_shape(&model);
+                }
                 let r = arg[0].max(0.5);
                 let vol = 4.0 / 3.0 * std::f32::consts::PI * r * r * r;
                 let (mass, surf) = density_mass(self, vol, &material);
@@ -497,60 +586,32 @@ impl Game {
     }
 
     pub fn phys_step(&mut self, dt: f32) {
-        let mut meta = std::mem::take(&mut self.phys_meta);
-        let mut parented: std::collections::HashSet<usize, rustc_hash::FxBuildHasher> = Default::default();
-        let mut owner_h: Vec<(usize, i32)> = Vec::new();
-        if let Some(p) = self.phys.as_ref() {
-            for &i in p.bodies.keys() {
-                let (ser, lc) = self.world.ents.get(i).and_then(|e| e.as_ref()).map(|e| (e.serial, e.version)).unwrap_or((0, 0));
-                let m = match meta.get(&i) {
-                    Some(m) if m.0 == ser && m.1 == lc && !crate::game::nocache_k("meta") => *m,
-                    _ => {
-                        let par = self.move_parent(i).is_some();
-                        let oh = match self.world.get(i, "m_hOwnerEntity") {
-                            Some(Value::Int(h)) => Some(*h),
-                            _ => None,
-                        };
-                        let ns = matches!(self.world.get(i, "m_usSolidFlags"), Some(Value::Int(f)) if f & 4 != 0);
-                        let m = (ser, lc, par, oh, ns);
-                        meta.insert(i, m);
-                        m
-                    }
-                };
-                if m.2 && self.move_parent(i).is_some() {
-                    parented.insert(i);
-                }
-                if let Some(h) = m.3 {
-                    owner_h.push((i, h));
-                }
+        let Some(p) = self.phys.as_ref() else { return };
+        let num_players = self.players.len();
+        let owner_body = |idx: usize| -> Option<BodyId> {
+            if idx >= 1 && idx <= num_players {
+                return self.players[idx - 1].as_ref().and_then(|p| p.vphys.body);
             }
-        }
-        if meta.len() > 2 * self.phys.as_ref().map(|p| p.bodies.len()).unwrap_or(0) + 64 {
-            let keep: Vec<usize> = self.phys.as_ref().map(|p| p.bodies.keys().copied().collect()).unwrap_or_default();
-            meta.retain(|k, _| keep.contains(k));
-        }
-        let nosolid: std::collections::HashSet<usize, rustc_hash::FxBuildHasher> = meta.iter().filter(|(_, m)| m.4).map(|(i, _)| *i).collect();
-        self.phys_meta = meta;
-        let np = self.players.len();
-        let owner_body = |o: usize| -> Option<BodyId> {
-            if o >= 1 && o <= np {
-                return self.players.get(o - 1).and_then(|p| p.as_ref()).and_then(|p| p.vphys.body);
-            }
-            self.phys.as_ref().and_then(|p| p.bodies.get(&o).map(|x| x.0))
+            p.bodies.get(&idx).map(|entry| entry.0)
         };
-        let owners: HashMap<usize, (usize, BodyId)> = owner_h
-            .iter()
-            .filter_map(|&(i, h)| {
-                if (h as i64 & 0x7fffff) == 0x7fffff {
-                    return None;
+        let mut parented: std::collections::HashSet<usize, rustc_hash::FxBuildHasher> = Default::default();
+        let mut nosolid: std::collections::HashSet<usize, rustc_hash::FxBuildHasher> = Default::default();
+        let mut owners = HashMap::default();
+        for &idx in p.bodies.keys() {
+            let Some(entity) = self.world.ents.get(idx).and_then(Option::as_ref) else { continue };
+            let fields = &self.physics_fields[entity.class];
+            if PhysicsFields::integer(entity, fields.parent).and_then(|h| self.resolve_move_parent(idx, h)).is_some() {
+                parented.insert(idx);
+            }
+            if let Some(owner) = PhysicsFields::integer(entity, fields.owner).and_then(crate::game::idx_of_handle).filter(|&owner| owner != idx) {
+                if let Some(body) = owner_body(owner) {
+                    owners.insert(idx, (owner, body));
                 }
-                let o = (h & 0x1fff) as usize;
-                if o == i {
-                    return None;
-                }
-                owner_body(o).map(|ob| (i, (o, ob)))
-            })
-            .collect();
+            }
+            if PhysicsFields::integer(entity, fields.solid_flags).is_some_and(|flags| flags & 4 != 0) {
+                nosolid.insert(idx);
+            }
+        }
         let Some(p) = self.phys.as_mut() else { return };
         let stale_nc: Vec<usize> = p.owner_nc.iter().filter(|(i, (o, b, ob))| owners.get(*i) != Some(&(*o, *ob)) || p.bodies.get(*i).map(|x| x.0) != Some(*b)).map(|(i, _)| *i).collect();
         for i in stale_nc {
@@ -582,6 +643,7 @@ impl Game {
         }
         let stale: Vec<usize> = p.bodies.iter().filter(|(i, (_, s))| self.world.ents.get(**i).and_then(|e| e.as_ref()).map(|e| e.serial != *s).unwrap_or(true)).map(|(i, _)| *i).collect();
         for i in stale {
+            p.player_collision.remove(&i);
             p.shadows.remove(&i);
             p.mshadows.remove(&i);
             p.held.remove(&i);
@@ -661,7 +723,15 @@ impl Game {
         let updates: Vec<(usize, [f32; 3], [f32; 3], [f32; 3])> = p
             .bodies
             .iter()
-            .filter(|(i, (b, _))| !parented.contains(*i) && !p.ragdolls.contains_key(*i) && !p.world.is_asleep(*b) && p.world.motion_type(*b) == Some(MotionType::Dynamic))
+            .filter(|(i, (b, _))| {
+                !parented.contains(*i)
+                    && !p.ragdolls.contains_key(*i)
+                    && !p.world.is_asleep(*b)
+                    && p.world.motion_type(*b) == Some(MotionType::Dynamic)
+                    && self.world.ents.get(**i).and_then(Option::as_ref).is_some_and(|entity| {
+                        PhysicsFields::integer(entity, self.physics_fields[entity.class].move_type) != Some(0)
+                    })
+            })
             .filter_map(|(i, (b, _))| {
                 let (pos, ang) = p.world.get_pos_ang(*b)?;
                 let vel = p.world.get_velocity(*b).unwrap_or([0.0; 3]);
@@ -692,13 +762,19 @@ impl Game {
         let Some(p) = self.phys.as_mut() else { return false };
         let cp = ConstraintParams { force_limit: params.force_limit, torque_limit: params.torque_limit, nocollide: params.nocollide, user_data: cidx as u32 };
         let id = match kind {
-            "weld" => p.world.add_weld(ba, bb, cp),
+            "weld" => p.world.add_source_weld(ba, bb, cp),
             "ballsocket" => p.world.add_ballsocket(ba, bb, params.local_a, params.local_b, cp),
             "rope" => p.world.add_rope(ba, bb, params.local_a, params.local_b, params.length, params.rigid, cp),
             "hinge" => p.world.add_hinge(ba, bb, params.world_a, params.axis, cp),
             "slider" => p.world.add_slider(ba, bb, params.world_a, params.world_b, cp),
             "ragdoll" => p.world.add_ragdoll_constraint(ba, bb, params.world_a, params.ang, params.limits, params.only_rotation, cp),
-            "spring" => p.world.add_spring(ba, bb, params.local_a, params.local_b, params.length, params.constant, params.damping, cp),
+            "spring" => p.world.add_spring(ba, bb, params.local_a, params.local_b, physics::SpringParams {
+                rest_length: params.length,
+                stiffness: params.constant,
+                damping: params.damping,
+                relative_damping: params.relative_damping,
+                stretch_only: params.rigid,
+            }, cp),
             "nocollide" => {
                 p.world.add_nocollide(ba, bb);
                 None
@@ -734,6 +810,7 @@ pub struct ConstraintArgs {
     pub ang: [f32; 3],
     pub constant: f32,
     pub damping: f32,
+    pub relative_damping: f32,
 }
 
 fn split_bone(key: &str) -> (Option<usize>, String) {
@@ -781,16 +858,15 @@ pub fn phys_get(g: &Game, idx: usize, key: &str) -> Option<gmod::engine::EVal> {
         }
         return Some(EVal::Str(out));
     }
-    let body = match bone {
-        Some(n) => g.phys_ragdoll_body(idx, n).or(if n == 0 { g.phys_body(idx) } else { None }),
-        None => g.phys_body(idx),
-    };
+    let body = g.phys_object_body(idx, bone.unwrap_or(0));
     Some(match key {
         "phys_aabb_min" => EVal::Vec(body.and_then(|b| p.world.body_world_aabb(b)).map(|a| a.0).unwrap_or([0.0; 3])),
         "phys_aabb_max" => EVal::Vec(body.and_then(|b| p.world.body_world_aabb(b)).map(|a| a.1).unwrap_or([0.0; 3])),
         "phys_valid" => EVal::Bool(body.is_some()),
+        "phys_sphere" => EVal::Bool(body.is_some_and(|b| p.world.is_sphere_body(b))),
+        "phys_penetrating" => EVal::Bool(body.is_some_and(|b| p.world.is_terrain_penetrating(b))),
         "phys_count" => EVal::Int(p.ragdolls.get(&idx).map(|r| r.bodies.len()).unwrap_or(if body.is_some() { 1 } else { 0 }) as i64),
-        "phys_vel" => EVal::Vec(body.and_then(|b| p.world.get_velocity(b)).unwrap_or([0.0; 3])),
+        "phys_vel" => EVal::Vec(body.and_then(|b| g.phys_object_velocity(idx, b)).unwrap_or([0.0; 3])),
         "phys_angvel" => EVal::Vec(body.and_then(|b| p.world.get_local_angular_velocity(b)).unwrap_or([0.0; 3])),
         "phys_worldangvel" => EVal::Vec(body.and_then(|b| p.world.get_angular_velocity(b)).unwrap_or([0.0; 3])),
         "phys_inertia" => EVal::Vec(body.and_then(|b| p.world.get_inertia(b)).unwrap_or([1.0; 3])),
@@ -807,11 +883,14 @@ pub fn phys_get(g: &Game, idx: usize, key: &str) -> Option<gmod::engine::EVal> {
         "phys_stress" => EVal::Float(body.map(|b| p.world.body_stress(b)).unwrap_or(0.0) as f64),
         "phys_energy" => EVal::Float(body.and_then(|b| p.world.get_energy(b)).unwrap_or(0.0) as f64),
         k if g.is_ragdoll(idx) && k != "phys_surfaceprop" && crate::ragdoll::rag_get(g, idx, bone, k).is_some() => return crate::ragdoll::rag_get(g, idx, bone, k),
-        "phys_pos" if bone.unwrap_or(0) > 0 => EVal::Vec(body.and_then(|b| p.world.get_pos(b)).unwrap_or([0.0; 3])),
-        "phys_ang" if bone.unwrap_or(0) > 0 => EVal::Vec(body.and_then(|b| p.world.get_ang(b)).unwrap_or([0.0; 3])),
+        "phys_pos" => {
+            let body = body?;
+            EVal::Vec(if let Some(player) = g.noclip_player_shadow(idx, body) { player.mv.origin } else { p.world.get_pos(body)? })
+        }
+        "phys_ang" => EVal::Vec(p.world.get_ang(body?)?),
         "phys_volume" => EVal::Float(p.volumes.get(&idx).copied().unwrap_or(0.0) as f64),
         "phys_surfaceindex" => EVal::Int(body.map(|b| p.world.surface_of(b) as i64).unwrap_or(0)),
-        "phys_gravity" => EVal::Bool(body.map(|b| p.world.is_gravity_enabled(b)).unwrap_or(false)),
+        "phys_gravity" => EVal::Bool(body.is_some_and(|b| p.world.is_player_shadow(b) || p.world.is_gravity_enabled(b))),
         "phys_collide" => EVal::Bool(body.map(|b| p.mshadows.contains(&idx) || p.world.is_collision_enabled(b)).unwrap_or(false)),
         "phys_motion" => EVal::Bool(body.map(|b| p.mshadows.contains(&idx) || p.world.is_motion_enabled(b)).unwrap_or(false)),
         "phys_asleep" => EVal::Bool(body.map(|b| p.mshadows.contains(&idx) || p.world.is_asleep(b)).unwrap_or(true)),
@@ -901,7 +980,13 @@ pub fn phys_set(g: &mut Game, idx: usize, key: &str, v: gmod::engine::EVal) -> b
     };
     match key {
         "physinit_model" => return g.phys_create(idx, "model", [0.0; 3], true),
-        "physinit_ragdoll" => return g.phys_create_ragdoll(idx),
+        "physinit_ragdoll" => {
+            let source = match v {
+                EVal::Int(source) if source > 0 => usize::try_from(source).ok(),
+                _ => None,
+            };
+            return g.phys_create_ragdoll(idx, source);
+        },
         "physinit_box" => return g.phys_create(idx, "box", [0.0; 3], true),
         "physinit_shadow" => return g.phys_create_shadow(idx),
         "physshadow_remove" => {

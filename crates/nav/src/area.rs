@@ -65,9 +65,81 @@ pub struct ApproachInfo {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C, packed)]
 pub struct AreaBind {
     pub id: u32,
     pub attributes: u8,
+}
+
+#[derive(Clone, Debug)]
+pub struct VisibleAreas(VisibleAreaStorage);
+
+#[derive(Clone, Debug)]
+enum VisibleAreaStorage {
+    Packed(Vec<u16>),
+    Full(Vec<AreaBind>),
+}
+
+impl PartialEq for VisibleAreas {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.iter().eq(other.iter())
+    }
+}
+
+impl Eq for VisibleAreas {}
+
+impl Default for VisibleAreas {
+    fn default() -> Self {
+        Self(VisibleAreaStorage::Packed(Vec::new()))
+    }
+}
+
+impl VisibleAreas {
+    pub(crate) fn from_bindings(bindings: Vec<AreaBind>) -> Self {
+        if bindings.iter().all(|b| b.id <= u32::from(u16::MAX >> 2) && b.attributes <= 3) {
+            let packed = bindings.into_iter().map(|b| ((b.id as u16) << 2) | u16::from(b.attributes)).collect();
+            Self(VisibleAreaStorage::Packed(packed))
+        } else {
+            Self(VisibleAreaStorage::Full(bindings))
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        match &self.0 {
+            VisibleAreaStorage::Packed(areas) => areas.len(),
+            VisibleAreaStorage::Full(areas) => areas.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = AreaBind> + '_ {
+        let (packed, full) = match &self.0 {
+            VisibleAreaStorage::Packed(areas) => (areas.as_slice(), &[][..]),
+            VisibleAreaStorage::Full(areas) => (&[][..], areas.as_slice()),
+        };
+        packed.iter().map(|&entry| AreaBind { id: u32::from(entry >> 2), attributes: (entry & 3) as u8 })
+            .chain(full.iter().copied())
+    }
+
+    fn attributes(&self, id: u32) -> Option<u8> {
+        match &self.0 {
+            VisibleAreaStorage::Packed(areas) => {
+                let key = u16::try_from(id).ok()?;
+                areas.iter().find(|&&entry| entry >> 2 == key).map(|&entry| (entry & 3) as u8)
+            }
+            VisibleAreaStorage::Full(areas) => areas.iter().find(|area| area.id == id).map(|area| area.attributes),
+        }
+    }
+
+    pub(crate) fn remove_area(&mut self, id: u32) {
+        match &mut self.0 {
+            VisibleAreaStorage::Packed(areas) => areas.retain(|&entry| u32::from(entry >> 2) != id),
+            VisibleAreaStorage::Full(areas) => areas.retain(|area| area.id != id),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -89,7 +161,7 @@ pub struct NavArea {
     pub place: u16,
     pub earliest_occupy: [f32; 2],
     pub light_intensity: [f32; 4],
-    pub visible_areas: Vec<AreaBind>,
+    pub visible_areas: VisibleAreas,
     pub inherit_visibility_from: u32,
     pub underwater: bool,
     pub blocked: bool,
@@ -116,7 +188,7 @@ impl NavArea {
             place: 0,
             earliest_occupy: [0.0; 2],
             light_intensity: [1.0; 4],
-            visible_areas: Vec::new(),
+            visible_areas: VisibleAreas::default(),
             inherit_visibility_from: 0,
             underwater: false,
             blocked: false,
@@ -444,6 +516,28 @@ impl NavArea {
     }
 
     pub fn find_visible(&self, id: u32) -> Option<u8> {
-        self.visible_areas.iter().find(|b| b.id == id).map(|b| b.attributes)
+        self.visible_areas.attributes(id)
+    }
+}
+
+#[cfg(test)]
+mod visible_area_tests {
+    use super::{AreaBind, VisibleAreas};
+
+    #[test]
+    fn visibility_keeps_order_and_supports_large_ids_and_attributes() {
+        let first = AreaBind { id: 16383, attributes: 3 };
+        let second = AreaBind { id: 7, attributes: 0 };
+        let packed = VisibleAreas::from_bindings(vec![first, second]);
+        assert_eq!(packed.iter().collect::<Vec<_>>(), vec![first, second]);
+        assert_eq!(packed.attributes(16383), Some(3));
+        assert_eq!(packed.attributes(65536), None);
+
+        let wide = AreaBind { id: 65536, attributes: 255 };
+        let mut full = VisibleAreas::from_bindings(vec![first, wide, second]);
+        assert_eq!(full.iter().collect::<Vec<_>>(), vec![first, wide, second]);
+        assert_eq!(full.attributes(65536), Some(255));
+        full.remove_area(65536);
+        assert_eq!(full, packed);
     }
 }

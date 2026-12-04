@@ -88,9 +88,9 @@ pub fn generic_defaults(game: &Game, class: usize) -> Vec<Value> {
                 (PropType::Array, _) => {
                     if let Some(e) = &p.array_elem {
                         if e.kind == PropType::Int && e.bits == 23 {
-                            return Value::Array(Box::new(vec![Value::Int(0x7f_ffff); p.elements as usize]));
+                            return Value::Array(std::sync::Arc::new(vec![Value::Int(0x7f_ffff); p.elements as usize]));
                         }
-                        return Value::Array(Box::new(vec![Value::zero(e); p.elements as usize]));
+                        return Value::Array(std::sync::Arc::new(vec![Value::zero(e); p.elements as usize]));
                     }
                     z
                 }
@@ -165,6 +165,9 @@ pub fn class_template(game: &Game, class: usize) -> Vec<Value> {
                 | "m_nMuzzleFlashParity"
                 | "m_bClientSideAnimation"
                 | "m_iState"
+                | "m_flNextPrimaryAttack"
+                | "m_flNextSecondaryAttack"
+                | "m_flTimeWeaponIdle"
                 | "m_iClip1"
                 | "m_iClip2"
                 | "m_iPrimaryAmmoType"
@@ -178,7 +181,7 @@ pub fn class_template(game: &Game, class: usize) -> Vec<Value> {
         let always = matches!(n, "m_flSimulationTime" | "m_flAnimTime" | "m_RealClassName" | "m_strScriptName") || n.starts_with("m_GMOD_");
         if always || (!singleton && (instance || handle || array_handle || n.starts_with("m_flPoseParameter") || n.starts_with("m_flEncodedController"))) {
             v[i] = if array_handle {
-                Value::Array(Box::new(vec![Value::Int(0x7f_ffff); p.elements as usize]))
+                Value::Array(std::sync::Arc::new(vec![Value::Int(0x7f_ffff); p.elements as usize]))
             } else {
                 generic_defaults_one(p)
             };

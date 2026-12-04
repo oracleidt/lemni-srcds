@@ -110,6 +110,22 @@ impl StagedIslandSolver {
                 dt: base_params.dt / num_substeps as Real,
             });
         }
+        let mut track_impulses = false;
+        for &index in joint_indices {
+            let joint = &mut impulse_joints[index].weight;
+            if let Some(sum) = &mut joint.solver_impulse_sum {
+                *sum = [0.0; crate::math::SPATIAL_DIM];
+                track_impulses = true;
+            }
+            let last_slot = joint
+                .solver_body_ids
+                .into_iter()
+                .filter(|&slot| (slot as usize) < island_bodies.len())
+                .max()
+                .unwrap_or(0) as usize;
+            let group = self.groups.partition_point(|g| g.bodies.end <= last_slot);
+            joint.solver_substep_dt = self.groups[group].dt;
+        }
         let num_solver_iterations = base_params.num_solver_iterations + max_extra;
 
         // `params` keeps the FIRST group's substep dt (multibody precompute uses it; multibody
@@ -298,6 +314,18 @@ impl StagedIslandSolver {
             g.joint_chunks = l.chunks.clone();
             g.joint_builders = l.builders.clone();
             g.joint_overflow = l.overflow.clone();
+        }
+
+        self.tracked_joint_rows.clear();
+        if track_impulses {
+            for (group_index, group) in self.groups.iter().enumerate() {
+                for builder in group.joint_builders.clone() {
+                    let joint = self.joint_constraints.velocity_constraints_builder[builder].joint_index();
+                    if impulse_joints[joint].weight.solver_impulse_sum.is_some() {
+                        self.tracked_joint_rows.push((group_index, joint, self.joint_rows[builder].clone()));
+                    }
+                }
+            }
         }
 
         let set = &mut self.contact_constraints;
@@ -625,6 +653,7 @@ impl StagedIslandSolver {
             color_ranges: &self.color_ranges,
             joint_color_ranges: &self.joint_color_ranges,
             joint_rows: &self.joint_rows,
+            tracked_joint_rows: &self.tracked_joint_rows,
             joint_chunk_rows: &self.joint_chunk_rows,
             island_bodies,
             has_multibodies: !self.velocity_solver.multibody_roots.is_empty(),

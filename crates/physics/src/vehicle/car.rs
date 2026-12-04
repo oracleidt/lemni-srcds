@@ -25,6 +25,7 @@ pub struct CarWheel {
     pub surface: i32,
     pub friction: f32,
     pub air_time: f32,
+    supported_once: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -117,7 +118,7 @@ impl CarSystem {
                     rest_local: local,
                     radius: r,
                     spring_constant: a.suspension.spring_constant * body_mass,
-                    spring_damping: (a.suspension.spring_damping * body_mass).max(min_damp),
+                    spring_damping: a.suspension.spring_damping.max(0.0) * body_mass,
                     spring_damping_compression: (a.suspension.spring_damping_compression * body_mass).max(min_damp),
                     max_body_force: a.suspension.max_body_force * body_mass,
                     spring_rest_length: SPRING_ANCHOR + sal,
@@ -129,6 +130,7 @@ impl CarSystem {
                     surface: a.wheel.material_index,
                     friction: 1.0,
                     air_time: 0.0,
+                    supported_once: false,
                 });
             }
         }
@@ -350,13 +352,16 @@ impl CarSys for CarSystem {
             impulse_at(wd, w.body, mul(dn, j), ws.com);
             if wd.body_contacts(w.body).iter().any(|c| c.other != self.body && dot(c.normal, up).abs() >= crate::world::WHEEL_GROUND_DOT) {
                 self.wheels[i].air_time = 0.0;
+                self.wheels[i].supported_once = true;
             } else {
                 self.wheels[i].air_time += dt;
                 if self.wheels[i].air_time > WHEEL_AIR_GRACE {
                     fbd *= 0.1;
                 }
             }
-            impulse_at(wd, self.body, mul(dn, fbd), rest);
+            if self.wheels[i].supported_once {
+                impulse_at(wd, self.body, mul(dn, fbd), rest);
+            }
             loads[i] = fb.max(0.0);
         }
         {

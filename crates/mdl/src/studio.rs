@@ -2136,7 +2136,18 @@ pub struct SetupInput<'a> {
     pub mask: i32,
 }
 
+pub struct BoneManipulation {
+    pub bone: usize,
+    pub position: V3,
+    pub angles: V3,
+    pub scale: V3,
+}
+
 pub fn setup_bones(st: &Studio, inp: &SetupInput) -> Vec<Mat> {
+    setup_bones_with_manipulations(st, inp, &[])
+}
+
+pub fn setup_bones_with_manipulations(st: &Studio, inp: &SetupInput, manipulations: &[BoneManipulation]) -> Vec<Mat> {
     let n = st.num_bones();
     let mut pos = vec![[0.0f32; 3]; n];
     let mut q = vec![[0.0f32, 0.0, 0.0, 1.0]; n];
@@ -2160,7 +2171,28 @@ pub fn setup_bones(st: &Studio, inp: &SetupInput) -> Vec<Mat> {
         bs.calc_autoplay(&mut pos, &mut q, inp.time);
         bs.calc_bone_adj(&mut pos, &mut q, inp.controllers);
     }
-    build_matrices(st, inp.angles, inp.origin, &pos, &q, inp.scale, inp.mask)
+    for manipulation in manipulations {
+        if let Some(position) = pos.get_mut(manipulation.bone) {
+            *position = add(*position, manipulation.position);
+            if manipulation.angles != [0.0; 3] {
+                let rotation = &mut q[manipulation.bone];
+                *rotation = crate::anim::quat_mul(*rotation, angle_quaternion_deg(manipulation.angles));
+            }
+        }
+    }
+    let mut matrices = build_matrices(st, inp.angles, inp.origin, &pos, &q, inp.scale, inp.mask);
+    for manipulation in manipulations {
+        if manipulation.scale != [1.0; 3] {
+            if let Some(matrix) = matrices.get_mut(manipulation.bone) {
+                for row in matrix {
+                    for (element, scale) in row.iter_mut().zip(manipulation.scale) {
+                        *element *= scale;
+                    }
+                }
+            }
+        }
+    }
+    matrices
 }
 
 pub fn local_pose(st: &Studio, inp: &SetupInput) -> (Vec<V3>, Vec<Quat>) {

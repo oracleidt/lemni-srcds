@@ -459,6 +459,7 @@ local function weapon_touch(w, p)
 		w:Remove()
 		return
 	end
+	if not __lemni_pickup_weapon(p, w) then return end
 	if respawn then
 		local home, homeang = s.home, s.homeang
 		timer.Simple(20, function()
@@ -466,14 +467,13 @@ local function weapon_touch(w, p)
 			if isvalid(ne) then ne:SetKeyValue("origin", format("%g %g %g", home.x, home.y, home.z)) ne:SetPos(home) ne:SetAngles(homeang) ne:Spawn() esound(ne, "Item.Materialize") end
 		end)
 	end
+	if not isvalid(w) or not isvalid(p) then return end
 	E.setint(IDX[w], "physremove", 1)
 	setprop(w, "m_usSolidFlags", band(getprop(w, "m_usSolidFlags", 0), bnot(FSOLID_TRIGGER)))
 	s.groundweapon = false
-	if p:PickupWeapon(w) then
-		esound(p, "Player.PickupWeapon")
-		send_um(UM_ITEMPICKUP, p:EntIndex(), function(wr) wr.string(cls) end)
-		fire(w, "OnPlayerPickup", p)
-	end
+	esound(p, "Player.PickupWeapon")
+	send_um(UM_ITEMPICKUP, p:EntIndex(), function(wr) wr.string(cls) end)
+	fire(w, "OnPlayerPickup", p)
 end
 __lemni_weapon_touch = weapon_touch
 table.insert(MC.__prefix, { "weapon_", WEAPON })
@@ -490,17 +490,20 @@ function EntityMeta:Spawn()
 	end
 end
 
+function __lemni_mark_dropped_weapon(w, delay)
+	local s = state(w)
+	s.dropped = true
+	s.mapweapon = false
+	s.pickup_after = now() + delay
+	ground_weapon(w)
+end
+
 local base_drop = PlayerMeta.DropWeapon
 function PlayerMeta:DropWeapon(w, target, vel)
 	w = w or self:GetActiveWeapon()
 	if not isvalid(w) then return end
 	base_drop(self, w, target, vel)
-	if not isvalid(w) then return end
-	local s = state(w)
-	s.dropped = true
-	s.mapweapon = false
-	s.pickup_after = now() + 1
-	ground_weapon(w)
+	if isvalid(w) then __lemni_mark_dropped_weapon(w, 1) end
 end
 
 local EQUIP = { input = {} }
@@ -839,6 +842,7 @@ SPRING.init = function(e, s, kv)
 	s.length = kn(kv, "length", 0)
 	s.damping = kn(kv, "damping", 2)
 	s.reldamping = kn(kv, "relativedamping", 0.01)
+	s.stretch_only = hasf(s, 1)
 	s.p_start = e:GetPos()
 	s.p_end = vparse(kv.springaxis) or e:GetPos()
 end
@@ -870,10 +874,8 @@ SPRING.cont = function(e, s, t, dt)
 	local vb = phb and phb:GetVelocityAtPoint(pb) or Vector(0, 0, 0)
 	local relv = (vb - va):Dot(dir) * 0.0254
 	local stretch = (len - s.length) * 0.0254
-	local ma = pha and pha:GetMass() or 0
-	local mb = phb and phb:GetMass() or 0
-	local mred = (ma > 0 and mb > 0) and (ma * mb / (ma + mb)) or math.max(ma, mb)
-	local f = s.constant * stretch + s.damping * mred * relv
+	if s.stretch_only and stretch <= 0 then return end
+	local f = math.max(0, s.constant) * stretch + (math.max(0, s.damping) + math.Clamp(s.reldamping, 0, 1000)) * relv
 	local imp = dir * (f * dt / 0.0254)
 	if pha then pha:ApplyForceOffset(imp, pa) pha:Wake() end
 	if phb then phb:ApplyForceOffset(-imp, pb) phb:Wake() end
@@ -882,6 +884,14 @@ SPRING.input.setspringconstant = function(e, s, p) s.constant = tonumber(p) or s
 SPRING.input.setspringdamping = function(e, s, p) s.damping = tonumber(p) or s.damping if __lemni_cspring then __lemni_cspring(e, "setspringdamping", p) end end
 SPRING.input.setspringlength = function(e, s, p) s.length = tonumber(p) or s.length if __lemni_cspring then __lemni_cspring(e, "setspringlength", p) end end
 MC.phys_spring = SPRING
+
+MC.skybox_swapper = {
+	input = {
+		trigger = function(e, s)
+			__lemni_cv.__Set("sv_skyname", s.lkv.skyboxname or "")
+		end,
+	},
+}
 
 local MAGNET = { input = {} }
 local function magnet_detach(e, s)
@@ -959,7 +969,6 @@ function PlayerMeta:GetObserverMode() local i = IDX[self] return i and E.get(i, 
 function PlayerMeta:GetObserverTarget() local i = IDX[self] if not i then return NULL end local t = E.get(i, "obstarget") if t == 0 then return game.GetWorld() end return (t and t > 0) and wrap(t) or NULL end
 function PlayerMeta:IsObserver() return self:GetObserverMode() ~= 0 end
 local base_tdi = EntityMeta.TakeDamageInfo
-local SPAWN_TICK = setmetatable({}, { __mode = "k" })
 local function inner_tdi(self, dmg)
 	local s = STATE[self]
 	local d = s and s.def
@@ -970,18 +979,9 @@ local function inner_tdi(self, dmg)
 		local att = dmg:GetAttacker()
 		if not M.passes_filter(s.damagefilter, self, att) then return false end
 	end
-	if SPAWN_TICK[self] == engine.TickCount() and dmg:GetDamage() >= 0 then
-		local c = self:GetClass()
-		if c:sub(1, 12) == "prop_physics" or c:sub(1, 12) == "prop_dynamic" then return true end
-	end
 	return base_tdi(self, dmg) == true
 end
 EntityMeta.TakeDamageInfo = inner_tdi
-local base_spawn_tick = EntityMeta.Spawn
-function EntityMeta:Spawn(...)
-	SPAWN_TICK[self] = engine.TickCount()
-	return base_spawn_tick(self, ...)
-end
 
 local SS_NEXT = 0
 local HOOKED = false

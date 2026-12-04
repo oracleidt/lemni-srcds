@@ -565,6 +565,7 @@ impl PhysicsPipeline {
 
             self.counters.custom.resume();
             self.interpolate_kinematic_velocities(&integration_parameters, islands, bodies);
+            hooks.before_velocity_solve(integration_parameters.dt, bodies, colliders, narrow_phase);
             self.counters.custom.pause();
             self.build_islands_and_solve_velocity_constraints(
                 gravity,

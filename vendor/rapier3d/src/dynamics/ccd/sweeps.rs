@@ -230,6 +230,25 @@ struct FastColliderInfo<'a> {
     kind: FastShapeKind<'a>,
 }
 
+fn sweep_metrics(shape: &dyn Shape) -> (Vector, Real) {
+    (shape.mass_properties(1.0).local_com, shape.ccd_thickness())
+}
+
+#[cfg(feature = "std")]
+fn cached_sweep_metrics(collider: &Collider, index: usize, _shape: &dyn Shape) -> (Vector, Real) {
+    collider.ccd_sweep_metrics.get_or_init(|| {
+        match collider.shape.as_typed_shape() {
+            TypedShape::Compound(compound) => compound.shapes().iter().map(|(_, shape)| sweep_metrics(shape.as_ref())).collect(),
+            _ => Box::new([sweep_metrics(collider.shape.as_ref())]),
+        }
+    })[index]
+}
+
+#[cfg(not(feature = "std"))]
+fn cached_sweep_metrics(_collider: &Collider, _index: usize, shape: &dyn Shape) -> (Vector, Real) {
+    sweep_metrics(shape)
+}
+
 impl<'a> FastColliderInfo<'a> {
     /// Builds the fast-collider description for a sweep from collider pose `start` to `end`, or
     /// `None` for never-swept shapes (meshes, heightfields, polylines, voxels — and compounds with
@@ -247,30 +266,30 @@ impl<'a> FastColliderInfo<'a> {
         }
 
         let kind = if let Some(proxy) = ToiProxy::from_shape(shape) {
+            let (local_centroid, min_extent) = cached_sweep_metrics(collider, 0, shape);
             FastShapeKind::Convex(FastSubShape {
                 proxy,
                 sweep: Sweep::from_poses(start, end, local_com),
-                local_centroid: shape.mass_properties(1.0).local_com,
-                min_extent: shape.ccd_thickness(),
+                local_centroid,
+                min_extent,
             })
         } else if let TypedShape::Compound(compound) = shape.as_typed_shape() {
-            let children: Vec<_> = compound
-                .shapes()
-                .iter()
-                .filter_map(|(child_pose, child_shape)| {
-                    let proxy = ToiProxy::from_shape(child_shape.as_ref())?;
-                    Some(FastSubShape {
-                        proxy,
-                        sweep: Sweep::from_poses(
-                            &(*start * *child_pose),
-                            &(*end * *child_pose),
-                            child_pose.inverse_transform_point(local_com),
-                        ),
-                        local_centroid: child_shape.mass_properties(1.0).local_com,
-                        min_extent: child_shape.ccd_thickness(),
-                    })
-                })
-                .collect();
+            let mut children = Vec::with_capacity(compound.shapes().len());
+            for (index, (child_pose, child_shape)) in compound.shapes().iter().enumerate() {
+                let child_shape = child_shape.as_ref();
+                let Some(proxy) = ToiProxy::from_shape(child_shape) else { continue };
+                let (local_centroid, min_extent) = cached_sweep_metrics(collider, index, child_shape);
+                children.push(FastSubShape {
+                    proxy,
+                    sweep: Sweep::from_poses(
+                        &(*start * *child_pose),
+                        &(*end * *child_pose),
+                        child_pose.inverse_transform_point(local_com),
+                    ),
+                    local_centroid,
+                    min_extent,
+                });
+            }
             if children.is_empty() {
                 return None;
             }

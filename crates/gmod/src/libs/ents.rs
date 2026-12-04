@@ -597,6 +597,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             Ok(v)
         })?,
     )?;
+    e.set("cvar_float", lua.create_function(|_, value: String| Ok(cvar::parse_float(&value)))?)?;
     e.set(
         "precache_model",
         lua.create_function(|lua, path: String| {

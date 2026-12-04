@@ -23,6 +23,14 @@ use crate::pipeline::{
 };
 use parry::query::PersistentQueryDispatcher;
 use parry::utils::PoseOpt;
+#[cfg(feature = "dim3")]
+use crate::geometry::ContactManifold;
+#[cfg(feature = "dim3")]
+use crate::math::Pose;
+#[cfg(feature = "dim3")]
+use parry::query::{PointQuery, TrackedContact};
+#[cfg(feature = "dim3")]
+use parry::shape::{ConvexPolyhedron, PackedFeatureId, TriMesh};
 
 /// Raw pointer to the per-pair solver hints, shared across parallel update workers.
 /// Safety: only sound if each thread accesses a disjoint set of hint slots.
@@ -63,6 +71,73 @@ pub(super) const OUTCOME_FULL_COMPOSITE: u8 = 5;
 // graph: `ContactPair::clear` destroys the `graph_pos` back-references the
 // incremental reconcile needs, so the graph must be rebuilt from scratch (rare).
 pub(super) const OUTCOME_CLEARED_IN_GRAPH: u8 = 6;
+
+#[cfg(feature = "dim3")]
+fn supplement_mesh_face_contacts(
+    mesh: &TriMesh,
+    convex: &ConvexPolyhedron,
+    convex_to_mesh: &Pose,
+    mesh_first: bool,
+    distance_limit: Real,
+    convex_pose: &Pose,
+    convex_body: &crate::dynamics::RigidBody,
+    skin: Real,
+    dt: Real,
+    manifolds: &mut [ContactManifold],
+) {
+    const PARALLEL_NORMALS: Real = 0.999_847_7;
+    const SAME_POINT_SQUARED: Real = 1.0e-8;
+    for manifold in manifolds {
+        if manifold.points.is_empty() {
+            continue;
+        }
+        let first = &manifold.points[0];
+        let (triangle_id, mesh_normal, convex_normal, point) = if mesh_first {
+            (manifold.subshape1, manifold.local_n1, manifold.local_n2, first.local_p2)
+        } else {
+            (manifold.subshape2, manifold.local_n2, manifold.local_n1, first.local_p1)
+        };
+        let velocity = convex_body.velocity_at_point(*convex_pose * point);
+        let normal = convex_pose.rotation * convex_normal;
+        let tangential = velocity - normal * velocity.dot(normal);
+        if tangential.length_squared() * dt * dt > skin * skin {
+            continue;
+        }
+        let Some(face) = convex.faces().iter().find(|face| {
+            face.num_vertices_or_edges > 4 && face.normal.dot(convex_normal) >= PARALLEL_NORMALS
+        }) else { continue };
+        let triangle = mesh.triangle(triangle_id);
+        let Some(triangle_normal) = triangle.normal() else { continue };
+        if triangle_normal.dot(mesh_normal).abs() < PARALLEL_NORMALS {
+            continue;
+        }
+        let start = face.first_vertex_or_edge as usize;
+        let end = start + face.num_vertices_or_edges as usize;
+        for &index in &convex.vertices_adj_to_face()[start..end] {
+            let vertex = convex.points()[index as usize];
+            let in_mesh = *convex_to_mesh * vertex;
+            let projected = in_mesh - triangle_normal * (in_mesh - triangle.a).dot(triangle_normal);
+            let distance = (in_mesh - projected).dot(mesh_normal);
+            if distance > distance_limit
+                || (triangle.project_local_point(projected, true).point - projected).length_squared() > SAME_POINT_SQUARED
+            {
+                continue;
+            }
+            let (p1, p2, id1, id2) = if mesh_first {
+                (projected, vertex, PackedFeatureId::UNKNOWN, PackedFeatureId::vertex(index))
+            } else {
+                (vertex, projected, PackedFeatureId::vertex(index), PackedFeatureId::UNKNOWN)
+            };
+            if manifold.points.iter().any(|point| {
+                (point.local_p1 - p1).length_squared() <= SAME_POINT_SQUARED
+                    && (point.local_p2 - p2).length_squared() <= SAME_POINT_SQUARED
+            }) {
+                continue;
+            }
+            manifold.points.push(TrackedContact::new(p1, p2, id1, id2, distance));
+        }
+    }
+}
 
 /// The per-pair contact update shared by `NarrowPhase::compute_contacts`'
 /// single-threaded and parallel dispatch paths; returns an `OUTCOME_*` tag.
@@ -329,8 +404,8 @@ pub(super) fn process_pair(
         let effective_prediction_distance = if soft_ccd_prediction1 > 0.0
             || soft_ccd_prediction2 > 0.0
         {
-            let aabb1 = co1.compute_collision_aabb(0.0);
-            let aabb2 = co2.compute_collision_aabb(0.0);
+            let aabb1 = co1.compute_collision_aabb(prediction_distance * 0.5);
+            let aabb2 = co2.compute_collision_aabb(prediction_distance * 0.5);
             let inv_dt = crate::utils::inv(dt);
 
             let linvel1 = rb1
@@ -445,6 +520,21 @@ pub(super) fn process_pair(
             &mut rigid.workspace,
         );
 
+        #[cfg(feature = "dim3")]
+        if !rigid.manifolds.is_empty() {
+            if rb_type1 == RigidBodyType::Fixed && rb_type2 == RigidBodyType::Dynamic {
+                if let (Some(mesh), Some(convex), Some(body)) = (co1.shape.as_trimesh(), co2.shape.as_convex_polyhedron(), rb2) {
+                    supplement_mesh_face_contacts(mesh, convex, &pos12, true, effective_prediction_distance,
+                        &co2.pos, body, contact_skin_sum, dt, &mut rigid.manifolds);
+                }
+            } else if rb_type2 == RigidBodyType::Fixed && rb_type1 == RigidBodyType::Dynamic {
+                if let (Some(mesh), Some(convex), Some(body)) = (co2.shape.as_trimesh(), co1.shape.as_convex_polyhedron(), rb1) {
+                    supplement_mesh_face_contacts(mesh, convex, &pos12.inverse(), false, effective_prediction_distance,
+                        &co1.pos, body, contact_skin_sum, dt, &mut rigid.manifolds);
+                }
+            }
+        }
+
         if let Some(soft) =
             soft.filter(|_| co1.deformable_mesh_ref.is_some() || co2.deformable_mesh_ref.is_some())
         {
@@ -540,12 +630,27 @@ pub(super) fn process_pair(
             let mut num_selected = MAX_MANIFOLD_POINTS.min(manifold.points.len());
 
             #[cfg(feature = "dim3")]
-            crate::geometry::manifold_reduction::reduce_manifold_naive(
-                manifold,
-                &mut selected,
-                &mut num_selected,
-                prediction_distance,
-            );
+            {
+                let ordinary_contact_limit = prediction_distance + contact_skin_sum;
+                let player_sweep = rb_type1 == RigidBodyType::Dynamic && rb_type2 == RigidBodyType::Dynamic
+                    && ((soft_ccd_prediction1 > 0.0 && co1.collision_groups().memberships == crate::geometry::Group::GROUP_32)
+                        || (soft_ccd_prediction2 > 0.0 && co2.collision_groups().memberships == crate::geometry::Group::GROUP_32));
+                let reduction_distance = if player_sweep
+                    && effective_prediction_distance > ordinary_contact_limit
+                    && manifold.points.len() > MAX_MANIFOLD_POINTS
+                    && manifold.points.iter().all(|point| point.dist > ordinary_contact_limit)
+                {
+                    effective_prediction_distance
+                } else {
+                    prediction_distance
+                };
+                crate::geometry::manifold_reduction::reduce_manifold_naive(
+                    manifold,
+                    &mut selected,
+                    &mut num_selected,
+                    reduction_distance,
+                );
+            }
 
             // Sort points lexicographically on the contact plane (in `local_n1`'s orthonormal-
             // basis frame): picked empirically for pyramid stability over the alternatives.

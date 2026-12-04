@@ -824,7 +824,10 @@ impl NavMesh {
             s.encounter_spots += a.encounters.iter().map(|e| e.spots.len()).sum::<usize>();
             s.approach_spots += a.approach.len();
             s.visible_area_refs += a.visible_areas.len();
-            s.unresolved_visibility_refs += a.visible_areas.iter().filter(|b| !self.area_ids.contains_key(&b.id)).count();
+            s.unresolved_visibility_refs += a.visible_areas.iter().filter(|b| {
+                let id = b.id;
+                !self.area_ids.contains_key(&id)
+            }).count();
             if a.inherit_visibility_from != 0 {
                 s.inherit_visibility_refs += 1;
             }

@@ -103,10 +103,9 @@ pub struct Game {
     pub esp_cache: crate::esp::EspCache,
     pub solid_cache: Option<(u32, Arc<Vec<movement::Solid>>)>,
     pub solid_ent_cache: std::sync::Mutex<Vec<Option<(u32, u32, u64, Option<movement::Solid>)>>>,
-    pub pignore_cache: std::sync::Mutex<rustc_hash::FxHashMap<usize, (u32, u32, bool, physics::BodyId)>>,
     pub touch_box_cache: Vec<Option<(u32, u32, Option<([f32; 3], [f32; 3])>)>>,
-    pub phys_meta: rustc_hash::FxHashMap<usize, (u32, u32, bool, Option<i32>, bool)>,
-    pub pflag_cache: std::sync::Mutex<Vec<Option<((u32, u32), [i32; 4])>>>,
+    pub(crate) touch_slots: Vec<[usize; crate::mapsim::TOUCH_PROPERTIES.len()]>,
+    pub(crate) physics_fields: Vec<crate::phys::PhysicsFields>,
     pub lua_plain: Option<stringtable::StringTable>,
     pub hull_cache: std::sync::Mutex<HashMap<usize, (u64, [f32; 3], [f32; 3], Arc<dyn movement::SolidShape>)>>,
     pub map_entities: std::collections::HashSet<usize>,
@@ -146,6 +145,10 @@ pub struct Game {
 impl Game {
     pub fn new(mut world: World, max_players: usize) -> Self {
         world.np_split = max_players;
+        let touch_slots = world.reg.classes.iter().map(|class| {
+            crate::mapsim::TOUCH_PROPERTIES.map(|name| class.index.get(name).copied().unwrap_or(usize::MAX))
+        }).collect();
+        let physics_fields = world.reg.classes.iter().map(crate::phys::PhysicsFields::new).collect();
         Self {
             tcache: parking_lot::Mutex::new((u64::MAX, 0, 0, std::sync::Arc::new(Vec::new()))),
             tgrid: parking_lot::Mutex::new((u64::MAX, 0, None)),
@@ -183,10 +186,9 @@ impl Game {
             solid_cache: None,
             hull_cache: Default::default(),
             lua_plain: None,
-            pflag_cache: Default::default(),
-            phys_meta: Default::default(),
+            physics_fields,
             touch_box_cache: Vec::new(),
-            pignore_cache: Default::default(),
+            touch_slots,
             solid_ent_cache: Default::default(),
             map_entities: std::collections::HashSet::new(),
             sounds: soundscript::SoundScripts::new(),
@@ -639,6 +641,9 @@ impl GameEngine {
                     let prev = g.world.get(idx, "m_nModelIndex").cloned();
                     let ok = g.world.set(idx, "m_nModelIndex", Value::Int(mi));
                     if prev != Some(Value::Int(mi)) {
+                        if g.phys_body(idx).is_some_and(|b| g.phys.as_ref().is_some_and(|p| p.world.is_sphere_body(b))) {
+                            g.phys_shape(s);
+                        }
                         let n = g.studio_for(idx).map(|st| st.poses.len().min(mdl::studio::MAXSTUDIOPOSEPARAM)).unwrap_or(0);
                         if n > 0 {
                             g.anim_set_poses_n(idx, &vec![0.0f32; n]);
@@ -968,11 +973,7 @@ impl Engine for GameEngine {
 
     fn phys_vel(&self, idx: usize, bone: usize) -> [f32; 3] {
         let g = self.0.lock();
-        let body = if bone > 0 { g.phys_ragdoll_body(idx, bone) } else { g.phys_body(idx) };
-        match (g.phys.as_ref(), body) {
-            (Some(p), Some(b)) => p.world.get_velocity(b).unwrap_or([0.0; 3]),
-            _ => [0.0; 3],
-        }
+        g.phys_object_body(idx, bone).and_then(|b| g.phys_object_velocity(idx, b)).unwrap_or([0.0; 3])
     }
 
     fn hotf_table(&self) -> usize {
@@ -1412,7 +1413,8 @@ impl Engine for GameEngine {
         if index == 0 {
             return None;
         }
-        g.players.get(index as usize - 1)?.as_ref()?.convars.get(name).cloned()
+        let convars = &g.players.get(index as usize - 1)?.as_ref()?.convars;
+        convars.get(name).or_else(|| convars.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value)).cloned()
     }
 
     fn precache_model(&mut self, path: &str) -> i32 {
@@ -1482,6 +1484,7 @@ impl Engine for GameEngine {
             ang: v(29),
             constant: f(32),
             damping: f(33),
+            relative_damping: f(34),
         };
         self.0.lock().phys_constraint(cidx as usize, kind, a as usize, b as usize, &ca)
     }
@@ -1801,7 +1804,7 @@ fn arr_set(g: &mut Game, idx: usize, name: &str, v: &EVal) -> bool {
         .take(max)
         .map(|s| if float { Value::Float(s.trim().parse().unwrap_or(0.0)) } else { Value::Int(s.trim().parse().unwrap_or(0)) })
         .collect();
-    g.world.set(idx, name, Value::Array(Box::new(items)))
+    g.world.set(idx, name, Value::Array(std::sync::Arc::new(items)))
 }
 
 fn nw2_set(g: &mut Game, idx: usize, rest: &str, v: EVal) -> bool {
@@ -1888,13 +1891,8 @@ impl Game {
     pub fn forget_entity_caches(&mut self, idx: usize) {
         self.brush_solidity.remove(&idx);
         self.brush_faces.remove(&idx);
-        self.phys_meta.remove(&idx);
         self.hull_cache.lock().unwrap().remove(&idx);
-        self.pignore_cache.lock().unwrap().remove(&idx);
         if let Some(e) = self.solid_ent_cache.lock().unwrap().get_mut(idx) {
-            *e = None;
-        }
-        if let Some(e) = self.pflag_cache.lock().unwrap().get_mut(idx) {
             *e = None;
         }
         if let Some(e) = self.touch_box_cache.get_mut(idx) {
@@ -1922,7 +1920,6 @@ impl Game {
             .brush_solidity
             .keys()
             .chain(self.brush_faces.keys())
-            .chain(self.phys_meta.keys())
             .chain(self.anim.ents.keys())
             .chain(self.anim.pstate.keys())
             .chain(self.classnames.keys())
@@ -1946,7 +1943,6 @@ impl Game {
             self.patch_waves.retain(|k, _| k.0 != i as i32);
         }
         self.hull_cache.lock().unwrap().retain(|i, _| self.world.ents.get(*i).is_some_and(|e| e.is_some()));
-        self.pignore_cache.lock().unwrap().retain(|i, _| self.world.ents.get(*i).is_some_and(|e| e.is_some()));
         self.anim.bone_cache.lock().retain(|i, _| self.world.ents.get(*i).is_some_and(|e| e.is_some()));
         self.solid_ent_cache.lock().unwrap().shrink_to_fit();
         self.solid_cache = None;
@@ -1999,7 +1995,7 @@ fn player_get(g: &Game, idx: usize, key: &str) -> EVal {
                 return EVal::Int(pl.and_then(|p| p.viewmodels.get(n).copied()).filter(|&i| i > 0).map(|i| i as i64).unwrap_or(-1));
             }
             if let Some(n) = k.strip_prefix("ammo:").and_then(|n| n.parse::<usize>().ok()) {
-                return match g.world.get(idx, &format!("m_iAmmo.{n:03}")) {
+                return match ammo_prop(n).and_then(|name| g.world.get(idx, name)) {
                     Some(Value::Int(v)) => EVal::Int(*v as i64),
                     _ => EVal::Int(0),
                 };
@@ -2110,7 +2106,7 @@ fn player_set(g: &mut Game, idx: usize, key: &str, v: EVal) -> bool {
                     EVal::Float(f) => f as i32,
                     _ => 0,
                 };
-                return g.world.set(idx, &format!("m_iAmmo.{n:03}"), Value::Int(val.clamp(0, 9999)));
+                return ammo_prop(n).is_some_and(|name| g.world.set(idx, name, Value::Int(val.clamp(0, 9999))));
             }
             if let Some(name) = k.strip_prefix("prop:") {
                 if let Some(val) = eval_for_prop(&g.world, idx, name, &v) {
@@ -2199,9 +2195,8 @@ fn player_life(g: &mut Game, idx: usize, key: &str, v: EVal) -> bool {
         }
         "respawn" => {
             let fx = geti(g, "m_fEffects");
-            let maxh = geti(g, "m_iMaxHealth");
             g.world.set(idx, "m_lifeState", Value::Int(0));
-            g.world.set(idx, "m_iHealth", Value::Int(if maxh > 0 { maxh } else { 100 }));
+            g.reset_player_health(idx);
             g.world.set(idx, "m_fEffects", Value::Int(fx & !(crate::weapons::EF_NODRAW | 8)));
             g.world.set(idx, "deadflag", Value::Int(0));
             let sf = geti(g, "m_usSolidFlags");
@@ -2320,9 +2315,16 @@ pub fn player_move_prop(g: &mut Game, idx: usize, key: &str, v: Option<EVal>) ->
 }
 
 impl Game {
+    pub fn reset_player_health(&mut self, idx: usize) {
+        self.world.set(idx, "m_iMaxHealth", Value::Int(100));
+        self.world.set(idx, "m_iHealth", Value::Int(100));
+    }
+
     pub fn spawn_player_core(&mut self, slot: usize, t: &world::Ent, _tick: i32) {
         let idx = slot + 1;
         self.world.clone_entity(t, idx);
+        self.world.set(idx, "m_iMaxHealth", Value::Int(0));
+        self.world.set(idx, "m_iHealth", Value::Int(0));
         self.classnames.insert(idx, "player".into());
         let spawn = if self.spawns.is_empty() { ([0.0, 0.0, 64.0], 0.0) } else { self.spawns[(rand::random::<u32>() as usize) % self.spawns.len()] };
         if let Some(Some(p)) = self.players.get_mut(slot) {
@@ -2404,9 +2406,16 @@ impl Game {
 
     pub fn move_parent(&self, idx: usize) -> Option<usize> {
         match self.world.get(idx, "moveparent") {
-            Some(Value::Int(h)) if *h != 0 => idx_of_handle(*h).filter(|&p| p != idx && self.world.ents.get(p).map(|e| e.is_some()).unwrap_or(false)),
+            Some(Value::Int(h)) => self.resolve_move_parent(idx, *h),
             _ => None,
         }
+    }
+
+    pub(crate) fn resolve_move_parent(&self, idx: usize, handle: i32) -> Option<usize> {
+        if handle == 0 {
+            return None;
+        }
+        idx_of_handle(handle).filter(|&p| p != idx && self.world.ents.get(p).is_some_and(Option::is_some))
     }
 
     fn local_origin_of(&self, idx: usize) -> [f32; 3] {
@@ -2556,5 +2565,5 @@ fn rotated_aabb(o: [f64; 3], mn: [f64; 3], mx: [f64; 3], ang: [f32; 3]) -> ([f64
 
 fn ammo_prop(n: usize) -> Option<&'static str> {
     static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    NAMES.get_or_init(|| (0..32).map(|i| format!("m_iAmmo.{i:03}")).collect()).get(n).map(|s| s.as_str())
+    NAMES.get_or_init(|| (0..=u8::MAX).map(|i| format!("m_iAmmo.{i:03}")).collect()).get(n).map(|s| s.as_str())
 }

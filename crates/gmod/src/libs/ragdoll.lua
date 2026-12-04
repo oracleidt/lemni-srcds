@@ -103,7 +103,7 @@ local function copy_visuals(src, dst)
 	local m = src:GetMaterial()
 	if m and m ~= "" then dst:SetMaterial(m) end
 	if src.GetRenderMode then dst:SetRenderMode(src:GetRenderMode()) end
-	E.setnum(di, "prop:m_flModelScale", src.GetModelScale and src:GetModelScale() or 1)
+	if not src:IsNPC() then E.setnum(di, "prop:m_flModelScale", src:GetModelScale()) end
 	E.setint(di, "prop:m_nSequence", num(src, "prop:m_nSequence"))
 	E.setnum(di, "prop:m_flCycle", num(src, "prop:m_flCycle"))
 end
@@ -120,6 +120,7 @@ function __lemni_ragdoll_from(ent, force, forcepos, opts)
 	r:SetAngles(ent:GetAngles())
 	copy_visuals(ent, r)
 	r:SetOwner(ent)
+	state(r).ragowner = ent
 	r:Spawn()
 	r:Activate()
 	local ri = IDX[r]
@@ -144,7 +145,6 @@ function __lemni_ragdoll_from(ent, force, forcepos, opts)
 		end
 	end
 	if opts.collisiongroup then r:SetCollisionGroup(opts.collisiongroup) end
-	state(r).ragowner = ent
 	return r
 end
 

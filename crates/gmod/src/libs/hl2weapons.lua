@@ -1152,7 +1152,7 @@ local function ar2_delayed(W)
 	if ply.ScreenFade then ply:ScreenFade(SCREENFADE and SCREENFADE.IN or 1, Color(255, 255, 255, 64), 0.1, 0) end
 	view_punch(ply, shared_int("ar2pax", -8, -12), shared_int("ar2pay", 1, 2), 0)
 	take(W, 1, W.a2)
-	S.np = t + 0.5
+	S.np = t + 1.0
 	S.ns = t + 1.0
 	S.nextEmpty = S.ns
 end

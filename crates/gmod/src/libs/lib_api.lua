@@ -819,21 +819,7 @@ if IMat and ITex then
 		return f
 	end
 	local MD = setmetatable({}, { __mode = "k" })
-	local MWRAP = {}
-	IMat.__index = function(p, k)
-		local v = rawget(IMat, k)
-		if type(v) == "function" then
-			local w = MWRAP[k]
-			if not w then
-				w = function(self, ...) return v(MD[self] or self, ...) end
-				MWRAP[k] = w
-			end
-			return w
-		end
-		if v ~= nil then return v end
-		local d = MD[p]
-		if d then return d[k] end
-	end
+	IMat.__index = IMat
 	local function mat_proxy(d)
 		local px = newproxy(false)
 		debug.setmetatable(px, IMat)
@@ -928,10 +914,23 @@ if IMat and ITex then
 	function IMat:SetVector(k, v) if isvector(v) then self._vals[string.lower(k)] = string.format("[%f %f %f]", v.x, v.y, v.z) end end
 	function IMat:SetVector4D(k, a, b, c, d) self._vals[string.lower(k)] = string.format("[%f %f %f %f]", tonumber(a) or 0, tonumber(b) or 0, tonumber(c) or 0, tonumber(d) or 0) end
 	function IMat:SetUndefined(k) self._vals[string.lower(k)] = nil self._tex[string.lower(k)] = nil end
-	function IMat:Width() local t = self:GetTexture("$basetexture") return t and t:Width() or 0 end
-	function IMat:Height() local t = self:GetTexture("$basetexture") return t and t:Height() or 0 end
+	function IMat:Width()
+		if self._err then return 0 end
+		local t = self:GetTexture("$basetexture")
+		return t and t:Width() or 0
+	end
+	function IMat:Height()
+		if self._err then return 0 end
+		local t = self:GetTexture("$basetexture")
+		return t and t:Height() or 0
+	end
 	function IMat:Recompute() end
 	IMat.__tostring = function(s) local d = MD[s] or s return "Material [" .. d._name .. "]" end
+	for name, method in pairs(IMat) do
+		if type(method) == "function" and name:sub(1, 2) ~= "__" then
+			IMat[name] = function(self, ...) return method(MD[self] or self, ...) end
+		end
+	end
 end
 
 function __lemni_post_boot()

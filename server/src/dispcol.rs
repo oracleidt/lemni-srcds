@@ -11,18 +11,11 @@ struct Tri {
     hi: [f32; 3],
 }
 
-#[derive(Clone, Copy)]
-struct TriRef {
-    lo: [f32; 3],
-    hi: [f32; 3],
-    i: u32,
-}
-
 pub struct DispCollision {
     tris: Vec<Tri>,
     tex: Vec<i32>,
     cell_start: Vec<u32>,
-    refs: Vec<TriRef>,
+    refs: Vec<u32>,
     czlo: Vec<f32>,
     czhi: Vec<f32>,
     rzlo: Vec<f32>,
@@ -168,25 +161,39 @@ impl DispCollision {
         let gy0 = ffloor(lo[1] / cell);
         let gw = ffloor(hi[0] / cell) - gx0 + 1;
         let gh = ffloor(hi[1] / cell) - gy0 + 1;
-        let mut cells: Vec<Vec<u32>> = vec![Vec::new(); (gw * gh) as usize];
-        for (i, t) in tris.iter().enumerate() {
-            let x0 = ffloor(t.lo[0] / cell);
-            let x1 = ffloor(t.hi[0] / cell);
-            let y0 = ffloor(t.lo[1] / cell);
-            let y1 = ffloor(t.hi[1] / cell);
-            for x in x0..=x1 {
-                for y in y0..=y1 {
-                    cells[((x - gx0) * gh + (y - gy0)) as usize].push(i as u32);
-                }
-            }
-        }
-        let mut czlo = vec![f32::MAX; cells.len()];
-        let mut czhi = vec![f32::MIN; cells.len()];
-        for (ci, c) in cells.iter().enumerate() {
-            for &i in c {
-                let t = &tris[i as usize];
+        let num_cells = (gw * gh) as usize;
+        let mut next = vec![0u32; num_cells];
+        let mut czlo = vec![f32::MAX; num_cells];
+        let mut czhi = vec![f32::MIN; num_cells];
+        let cells_for = |t: &Tri| {
+            let x0 = ffloor(t.lo[0] / cell) - gx0;
+            let x1 = ffloor(t.hi[0] / cell) - gx0;
+            let y0 = ffloor(t.lo[1] / cell) - gy0;
+            let y1 = ffloor(t.hi[1] / cell) - gy0;
+            (x0..=x1).flat_map(move |x| (y0..=y1).map(move |y| (x * gh + y) as usize))
+        };
+        for t in &tris {
+            for ci in cells_for(t) {
+                next[ci] += 1;
                 czlo[ci] = czlo[ci].min(t.lo[2]);
                 czhi[ci] = czhi[ci].max(t.hi[2]);
+            }
+        }
+        let mut cell_start = Vec::with_capacity(num_cells + 1);
+        let mut total_refs = 0;
+        for cursor in &mut next {
+            let start = total_refs;
+            total_refs += *cursor;
+            cell_start.push(start);
+            *cursor = start;
+        }
+        cell_start.push(total_refs);
+        let mut refs = vec![0; total_refs as usize];
+        for (i, t) in tris.iter().enumerate() {
+            for ci in cells_for(t) {
+                let cursor = &mut next[ci];
+                refs[*cursor as usize] = i as u32;
+                *cursor += 1;
             }
         }
         let bw = (gw + BLOCK - 1) / BLOCK;
@@ -211,17 +218,6 @@ impl DispCollision {
                 szhi[si] = szhi[si].max(rzhi[ri]);
             }
         }
-        let mut cell_start = Vec::with_capacity(cells.len() + 1);
-        let mut refs = Vec::new();
-        for c in &cells {
-            cell_start.push(refs.len() as u32);
-            for &i in c {
-                let t = &tris[i as usize];
-                refs.push(TriRef { lo: t.lo, hi: t.hi, i });
-            }
-        }
-        cell_start.push(refs.len() as u32);
-        drop(cells);
         Some(Self { tris, tex, cell_start, refs, czlo, czhi, rzlo, rzhi, szlo, szhi, gx0, gy0, gw, gh, lo, hi, cell, icell: 1.0 / cell, props: None })
     }
 
@@ -260,15 +256,17 @@ impl DispCollision {
                     continue;
                 }
                 let (a, b) = (self.cell_start[ci] as usize, self.cell_start[ci + 1] as usize);
-                for r in &self.refs[a..b] {
-                    if r.hi[0] < lo[0] || r.lo[0] > hi[0] || r.hi[1] < lo[1] || r.lo[1] > hi[1] || r.hi[2] < lo[2] || r.lo[2] > hi[2] {
+                for &i in &self.refs[a..b] {
+                    let s = &mut stamp[i as usize];
+                    if *s == gen {
                         continue;
                     }
-                    let s = &mut stamp[r.i as usize];
-                    if *s != gen {
-                        *s = gen;
-                        out.push(r.i);
+                    let t = &self.tris[i as usize];
+                    if t.hi[0] < lo[0] || t.lo[0] > hi[0] || t.hi[1] < lo[1] || t.lo[1] > hi[1] || t.hi[2] < lo[2] || t.lo[2] > hi[2] {
+                        continue;
                     }
+                    *s = gen;
+                    out.push(i);
                 }
             }
         }
@@ -543,8 +541,7 @@ impl DispCollision {
                     if self.czhi[ci] < zmin || self.czlo[ci] > zmax {
                         continue;
                     }
-                    for r in &self.refs[self.cell_start[ci] as usize..self.cell_start[ci + 1] as usize] {
-                        let i = r.i;
+                    for &i in &self.refs[self.cell_start[ci] as usize..self.cell_start[ci + 1] as usize] {
                         let t = &self.tris[i as usize];
                         if t.hi[0] < slo[0] || t.lo[0] > shi[0] || t.hi[1] < slo[1] || t.lo[1] > shi[1] || t.hi[2] < slo[2] || t.lo[2] > shi[2] {
                             continue;
@@ -706,47 +703,37 @@ mod tests {
     use super::*;
 
     fn reference(d: &DispCollision, start: [f32; 3], end: [f32; 3], mins: [f32; 3], maxs: [f32; 3]) -> Option<DispHit> {
-        let mut blo = [0.0f32; 3];
-        let mut bhi = [0.0f32; 3];
-        for k in 0..3 {
-            blo[k] = start[k].min(end[k]) + mins[k] - 1.0;
-            bhi[k] = start[k].max(end[k]) + maxs[k] + 1.0;
-            if bhi[k] < d.lo[k] || blo[k] > d.hi[k] {
-                return None;
-            }
-        }
-        let ext = [(maxs[0] - mins[0]) * 0.5, (maxs[1] - mins[1]) * 0.5, (maxs[2] - mins[2]) * 0.5];
-        let mut cand = Vec::new();
-        let mut stamp = Vec::new();
-        d.candidates(start, end, [mins[0] - 1.0, mins[1] - 1.0], [maxs[0] + 1.0, maxs[1] + 1.0], blo, bhi, &mut cand, &mut stamp, 1);
-        cand.sort_unstable();
-        let off = [(maxs[0] + mins[0]) * 0.5, (maxs[1] + mins[1]) * 0.5, (maxs[2] + mins[2]) * 0.5];
-        let cs = [start[0] + off[0], start[1] + off[1], start[2] + off[2]];
-        let ce = [end[0] + off[0], end[1] + off[1], end[2] + off[2]];
+        let blo = std::array::from_fn::<_, 3, _>(|k| start[k].min(end[k]) + mins[k] - 1.0);
+        let bhi = std::array::from_fn::<_, 3, _>(|k| start[k].max(end[k]) + maxs[k] + 1.0);
+        let ext = std::array::from_fn(|k| (maxs[k] - mins[k]) * 0.5);
+        let off = std::array::from_fn::<_, 3, _>(|k| (maxs[k] + mins[k]) * 0.5);
+        let cs = std::array::from_fn(|k| start[k] + off[k]);
+        let ce = std::array::from_fn(|k| end[k] + off[k]);
+        let delta = sub(ce, cs);
+        let moving = cs != ce;
+        let rank = |hit: &DispHit| (if hit.allsolid { 0 } else if hit.startsolid { 1 } else { 2 }, hit.fraction);
         let mut best: Option<DispHit> = None;
-        for &i in &cand {
-            let t = &d.tris[i as usize];
+        for (i, t) in d.tris.iter().enumerate() {
             if (0..3).any(|k| t.hi[k] < blo[k] || t.lo[k] > bhi[k]) {
                 continue;
             }
+            if moving && ((ce[2] >= cs[2] && t.hi[2] < cs[2] - ext[2]) || (ce[2] <= cs[2] && t.lo[2] > cs[2] + ext[2])) {
+                continue;
+            }
             let Some(sw) = DispCollision::box_tri(t, cs, ce, ext) else { continue };
-            let moving = cs != ce;
-            if sw.start_frac < 0.0 && moving {
-                if sw.startout && best.as_ref().map(|b| !b.startsolid && 0.0 < b.fraction).unwrap_or(true) {
-                    best = Some(DispHit { fraction: 0.0, normal: t.n, startsolid: false, allsolid: false, studio: false, texinfo: -1 });
-                }
+            let (fraction, normal, startsolid, allsolid) = if sw.start_frac >= 0.0 {
+                (sw.start_frac, sw.normal, false, false)
+            } else if !moving {
+                (0.0, [0.0; 3], true, sw.end_frac >= 1.0)
+            } else if dot(delta, t.n) < 0.0 {
+                let normal = if sw.startout && sw.normal != [0.0; 3] { sw.normal } else { t.n };
+                (0.0, normal, false, false)
+            } else {
                 continue;
-            }
-            if sw.start_frac < 0.0 {
-                let all = sw.end_frac >= 1.0;
-                if best.as_ref().map(|b| !b.startsolid || (all && !b.allsolid)).unwrap_or(true) {
-                    best = Some(DispHit { fraction: 0.0, normal: t.n, startsolid: true, allsolid: all, studio: false, texinfo: -1 });
-                }
-                continue;
-            }
-            let f = sw.start_frac.max(0.0);
-            if best.as_ref().map(|b| !b.startsolid && f < b.fraction).unwrap_or(true) {
-                best = Some(DispHit { fraction: f, normal: sw.normal, startsolid: false, allsolid: false, studio: false, texinfo: -1 });
+            };
+            let hit = DispHit { fraction, normal, startsolid, allsolid, studio: false, texinfo: d.tex[i] };
+            if best.as_ref().is_none_or(|old| rank(&hit) < rank(old)) {
+                best = Some(hit);
             }
         }
         best
@@ -820,17 +807,13 @@ mod tests {
             let start = [v[0] + (rnd() - 0.5) * 120.0, v[1] + (rnd() - 0.5) * 120.0, v[2] + (rnd() - 0.3) * 100.0];
             let len = if n % 3 == 0 { 600.0 } else { 40.0 };
             let end = [start[0] + (rnd() - 0.5) * len, start[1] + (rnd() - 0.5) * len, start[2] + (rnd() - 0.5) * len];
+            let end = if n % 8 == 0 { start } else { end };
             let (mins, maxs) = if n % 2 == 0 { ([-16.0, -16.0, 0.0], [16.0, 16.0, 72.0]) } else { ([-16.0, -16.0, 0.0], [16.0, 16.0, 36.0]) };
             let a = d.trace_max(start, end, mins, maxs, 1.0);
             let r = reference(&d, start, end, mins, maxs);
-            match (&a, &r) {
-                (None, None) => {}
-                (Some(x), Some(y)) => {
-                    hits += 1;
-                    assert!(x.fraction == y.fraction && x.normal == y.normal && x.startsolid == y.startsolid && x.allsolid == y.allsolid, "trace {n}");
-                }
-                _ => panic!("trace {n} presence differs"),
-            }
+            let fields = |h: &DispHit| (h.fraction, h.normal, h.startsolid, h.allsolid, h.studio, h.texinfo);
+            assert_eq!(a.as_ref().map(fields), r.as_ref().map(fields), "trace {n} from {start:?} to {end:?}");
+            hits += usize::from(a.is_some());
         }
         assert!(hits > 1000, "too few hits {hits}");
     }

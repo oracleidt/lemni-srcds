@@ -13,6 +13,7 @@ use crate::dynamics::solver::contact_constraint::ContactWithTwistFrictionBuilder
 use crate::dynamics::solver::joint_constraint::GenericJointConstraintBuilder;
 use crate::dynamics::solver::solver_body::SOLVER_BODY_ALLOW_FAST_ROTATION;
 use crate::dynamics::solver::solver_contact_graph::ContactRef;
+use crate::dynamics::solver::joint_constraint::WritebackId;
 use crate::dynamics::{JointGraphEdge, RigidBodyType, RigidBodyVelocity};
 use crate::geometry::ContactManifold;
 use crate::math::Real;
@@ -725,6 +726,19 @@ pub(super) unsafe fn run_worker(ctx: &SharedCtx, worker_id: usize) {
                         solved_dt + params.dt,
                     )
                 };
+            }
+            if worker_id == 0 && !ctx.tracked_joint_rows.is_empty() {
+                let joints = unsafe { &*ctx.joint_constraints };
+                for (_, joint, rows) in ctx.tracked_joint_rows.iter().filter(|(group, _, _)| *group == group_index) {
+                    let joint = unsafe { &mut (*ctx.joints.add(*joint)).weight };
+                    if let Some(sum) = &mut joint.solver_impulse_sum {
+                        for row in &joints.velocity_constraints[rows.clone()] {
+                            if let WritebackId::Dof(axis) = row.writeback_id {
+                                sum[axis] += row.impulse;
+                            }
+                        }
+                    }
+                }
             }
         }
 

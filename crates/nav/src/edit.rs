@@ -80,7 +80,7 @@ impl NavMesh {
                     shift(&mut c.area);
                 }
             }
-            area.visible_areas.retain(|b| b.id != rid);
+            area.visible_areas.remove_area(rid);
             if area.inherit_visibility_from == rid {
                 area.inherit_visibility_from = 0;
             }

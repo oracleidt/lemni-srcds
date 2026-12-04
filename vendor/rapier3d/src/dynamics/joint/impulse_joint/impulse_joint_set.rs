@@ -395,6 +395,8 @@ impl ImpulseJointSet {
             body2,
             data,
             impulses: Default::default(),
+            solver_substep_dt: 0.0,
+            solver_impulse_sum: None,
             handle: ImpulseJointHandle(handle),
             solver_body_ids: [u32::MAX; 2],
             solver_color: crate::geometry::contact_pair::SOLVER_COLOR_UNCOLORED,

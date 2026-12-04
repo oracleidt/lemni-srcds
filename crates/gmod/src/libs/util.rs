@@ -1,7 +1,67 @@
 use crate::{ctx, lua_tostring, Runtime};
 use base64::Engine;
 use mlua::{Lua, Table, Value};
+use serde::Serialize;
+use serde_json::ser::{CompactFormatter, Formatter, PrettyFormatter};
 use sha1::Digest;
+use std::io;
+
+struct JsonFormatter<F>(F);
+
+impl<F: Formatter> Formatter for JsonFormatter<F> {
+    fn write_f64<W: ?Sized + io::Write>(&mut self, writer: &mut W, value: f64) -> io::Result<()> {
+        if value.is_subnormal() {
+            write!(writer, "{value:e}")
+        } else {
+            writer.write_all(dtoa::Buffer::new().format_finite(value).as_bytes())
+        }
+    }
+
+    fn begin_array<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.0.begin_array(writer)
+    }
+
+    fn end_array<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.0.end_array(writer)
+    }
+
+    fn begin_array_value<W: ?Sized + io::Write>(&mut self, writer: &mut W, first: bool) -> io::Result<()> {
+        self.0.begin_array_value(writer, first)
+    }
+
+    fn end_array_value<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.0.end_array_value(writer)
+    }
+
+    fn begin_object<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.0.begin_object(writer)
+    }
+
+    fn end_object<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.0.end_object(writer)
+    }
+
+    fn begin_object_key<W: ?Sized + io::Write>(&mut self, writer: &mut W, first: bool) -> io::Result<()> {
+        self.0.begin_object_key(writer, first)
+    }
+
+    fn begin_object_value<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.0.begin_object_value(writer)
+    }
+
+    fn end_object_value<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.0.end_object_value(writer)
+    }
+}
+
+fn json_string(value: &serde_json::Value, formatter: impl Formatter) -> String {
+    let mut buffer = Vec::new();
+    let mut serializer = serde_json::Serializer::with_formatter(&mut buffer, JsonFormatter(formatter));
+    if value.serialize(&mut serializer).is_err() {
+        return String::new();
+    }
+    String::from_utf8(buffer).unwrap_or_default()
+}
 
 fn vec_parts(lua: &Lua, v: &Value) -> Option<(char, f64, f64, f64)> {
     let isvec: mlua::Function = crate::ienv(&lua).get("__lemni_isvec").ok()?;
@@ -20,8 +80,8 @@ fn vec_parts(lua: &Lua, v: &Value) -> Option<(char, f64, f64, f64)> {
 }
 
 fn num_json(n: f64) -> serde_json::Value {
-    if n.fract() == 0.0 && n.abs() < 9.0e15 {
-        serde_json::Value::from(n as i64)
+    if !n.is_subnormal() && n.fract() == 0.0 && (i32::MIN as f64..=i32::MAX as f64).contains(&n) {
+        serde_json::Value::from(n as i32)
     } else if n.is_finite() {
         serde_json::Value::from(n)
     } else {
@@ -36,7 +96,7 @@ fn to_json(lua: &Lua, v: &Value, depth: usize) -> serde_json::Value {
     match v {
         Value::Nil => serde_json::Value::Null,
         Value::Boolean(b) => serde_json::Value::Bool(*b),
-        Value::Integer(i) => serde_json::Value::from(*i),
+        Value::Integer(i) => num_json(*i as f64),
         Value::Number(n) => num_json(*n),
         Value::String(s) => serde_json::Value::String(s.to_string_lossy()),
         Value::Table(t) => {
@@ -170,7 +230,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         "TableToJSON",
         lua.create_function(|lua, (t, pretty): (Value, Option<bool>)| {
             let j = to_json(lua, &t, 0);
-            Ok(if pretty.unwrap_or(false) { serde_json::to_string_pretty(&j) } else { serde_json::to_string(&j) }.unwrap_or_default())
+            Ok(if pretty.unwrap_or(false) { json_string(&j, PrettyFormatter::new()) } else { json_string(&j, CompactFormatter) })
         })?,
     )?;
     u.set(

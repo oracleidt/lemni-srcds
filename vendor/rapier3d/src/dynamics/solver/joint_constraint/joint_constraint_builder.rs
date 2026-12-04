@@ -31,6 +31,10 @@ pub struct JointConstraintBuilder {
 }
 
 impl JointConstraintBuilder {
+    pub(crate) fn joint_index(&self) -> JointIndex {
+        self.joint_id
+    }
+
     pub fn generate(
         joint: &ImpulseJoint,
         bodies: &RigidBodySet,

@@ -257,7 +257,7 @@ cl_voice_filter	var		0			Filter voice by name substring
 clear	cmd		0			Clear all console output.
 clear_debug_overlays	cmd		4			clears debug overlays
 clientport	var	27005	0			Host game client port
-closecaption	var	0	640			Enable close captioning.
+closecaption	var	0	16777856			Enable close captioning.
 closecaption_mp	var	0	4			Allow closecaptions in multiplayer (for dedicated servers)
 collision_shake_amp	var	0.2	4			
 collision_shake_freq	var	0.5	4			
@@ -267,16 +267,16 @@ combine_guard_spawn_health	var	1	4
 combine_spawn_health	var	1	4			
 con_bgalpha	var	50	128			Background alpha for console notify (contimes + developer 1).
 con_border	var	6	128			Border size for console notify (contimes + developer 1).
-con_filter_enable	var	0	0			Filters console output based on the setting of con_filter_text. 1 filters completely, 2 displays filtered text brighter than other text.
-con_filter_text	var		0			Text with which to filter console spew. Set con_filter_enable 1 or 2 to activate.
-con_filter_text_out	var		0			Text with which to filter OUT of console spew. Set con_filter_enable 1 or 2 to activate.
-con_notifytime	var	8	0			How long to display recent console text to the upper part of the game window
+con_filter_enable	var	0	8388608			Filters console output based on the setting of con_filter_text. 1 filters completely, 2 displays filtered text brighter than other text.
+con_filter_text	var		8388608			Text with which to filter console spew. Set con_filter_enable 1 or 2 to activate.
+con_filter_text_out	var		8388608			Text with which to filter OUT of console spew. Set con_filter_enable 1 or 2 to activate.
+con_notifytime	var	8	8388608			How long to display recent console text to the upper part of the game window
 con_nprint_bgalpha	var	50	0			Con_NPrint background alpha.
 con_nprint_bgborder	var	5	0			Con_NPrint border size.
 con_timestamp	var	0	0			Prefix console.log entries with timestamps
-con_trace	var	0	0			Print console text to low level printout.
+con_trace	var	0	8388608			Print console text to low level printout.
 connect	cmd		0			Connect to specified server.
-contimes	var	12	0			Number of console lines to overlay for debugging.
+contimes	var	12	8388608			Number of console lines to overlay for debugging.
 coop	var	0	256			Cooperative play.
 create_flashlight	cmd		16388			
 creditsdone	cmd		4			
@@ -507,7 +507,7 @@ gameui_preventescape	cmd		0			Escape key doesn't hide game UI
 gameui_preventescapetoshow	cmd		0			Escape key doesn't show game UI
 give	cmd		4			Give item to player.\n\tArguments: <item_name>
 givecurrentammo	cmd		16388			Give a supply of ammo for current weapon..\n
-gl_amd_occlusion_workaround	var	1	0			
+gl_amd_occlusion_workaround	var	1	8388608			
 global_set	cmd		16388			global_set <globalname> <state>: Sets the state of the given env_global (0 = OFF, 1 = ON, 2 = DEAD).
 gm_giveswep	cmd		1207959556			Give a sandbox weapons directly to the executing player.
 gm_load	cmd		0			
@@ -675,9 +675,9 @@ mapcyclefile	var	mapcycle.txt	4			Name of the .txt file used to cycle the maps o
 maps	cmd		0			Displays list of maps.
 mat_aaquality	var	0	0			
 mat_accelerate_adjust_exposure_down	var	3.0	16384			
-mat_ambient_light_b	var	0.0	16384			
-mat_ambient_light_g	var	0.0	16384			
-mat_ambient_light_r	var	0.0	16384			
+mat_ambient_light_b	var	0.0	8404992			
+mat_ambient_light_g	var	0.0	8404992			
+mat_ambient_light_r	var	0.0	8404992			
 mat_antialias	var	0	0			
 mat_bufferprimitives	var	1	0			
 mat_bumpbasis	var	0	16384			
@@ -693,15 +693,15 @@ mat_crosshair_printmaterial	cmd		16384			print the material under the crosshair
 mat_crosshair_reloadmaterial	cmd		16384			reload the material under the crosshair
 mat_debugalttab	var	0	16384			
 mat_debugdepth	var	0	0			
-mat_debugdepthmode	var	0	16384			
-mat_debugdepthval	var	128	16384			
-mat_debugdepthvalmax	var	256	16384			
+mat_debugdepthmode	var	0	8404992			
+mat_debugdepthval	var	128	8404992			
+mat_debugdepthvalmax	var	256	8404992			
 mat_depthbias_decal	var	-262144	16384			
 mat_depthbias_normal	var	0.0	16384			
 mat_depthbias_shadowmap	var	0.0001	0			
 mat_diffuse	var	1	16384			
-mat_disable_fancy_blending	var	0	0			
-mat_disable_lightwarp	var	0	0			
+mat_disable_fancy_blending	var	0	8388608			
+mat_disable_lightwarp	var	0	8388608			
 mat_drawflat	var	0	16384			
 mat_drawTitleSafe	var	0	0			Enable title safe overlay
 mat_dumpmaterials	cmd		0			<skip0refs> Dump all materials for debugging
@@ -722,14 +722,14 @@ mat_forceaniso	var	1	0
 mat_forcedynamic	var	0	16384			
 mat_forcehardwaresync	var	1	0			
 mat_forcemanagedtextureintohardware	var	1	0			
-mat_fullbright	var	0	16384			Disable all lighting.
+mat_fullbright	var	0	8404992			Disable all lighting.
 mat_hdr_enabled	cmd		0			Report if HDR is enabled for debugging
 mat_hdr_level	var	2	128			Set to 0 for no HDR, 1 for LDR+bloom on HDR maps, and 2 for full HDR on HDR maps.
 mat_hdr_manual_tonemap_rate	var	1.0	0			
 mat_info	cmd		0			Shows material system info
 mat_leafvis	var	0	16384			Draw wireframe of current leaf
 mat_levelflush	var	1	0			
-mat_lightmap_pfms	var	0	0			Outputs .pfm files containing lightmap data for each lightmap page when a level exits.
+mat_lightmap_pfms	var	0	8388608			Outputs .pfm files containing lightmap data for each lightmap page when a level exits.
 mat_loadtextures	var	1	16384			
 mat_luxels	var	0	16384			
 mat_managedtextures	var	1	128			If set, allows Direct3D to manage texture uploading at the cost of extra system memory
@@ -742,7 +742,7 @@ mat_monitorgamma_tv_range_max	var	255	0
 mat_monitorgamma_tv_range_min	var	16	0			
 mat_morphstats	var	0	16384			
 mat_motion_blur_enabled	var	1	0			
-mat_motion_blur_percent_of_screen_max	var	4.0	0			
+mat_motion_blur_percent_of_screen_max	var	4.0	8388608			
 mat_normalmaps	var	0	16384			Display raw normal maps (bumpmaps) on all surfaces that have them.
 mat_normals	var	0	16384			
 mat_picmip	var	0	0	-10.000000	20.000000	
@@ -756,7 +756,7 @@ mat_reloadallmaterials	cmd		16384			Reloads all materials
 mat_reloadmaterial	cmd		0			Reloads a single material
 mat_reloadtexture	cmd		0			Reloads a single texture
 mat_reloadtextures	cmd		16384			Reloads all textures
-mat_report_queue_status	var	0	0			
+mat_report_queue_status	var	0	8388608			
 mat_reporthwmorphmemory	cmd		16384			Reports the amount of size in bytes taken up by hardware morph textures.
 mat_reversedepth	var	0	16384			
 mat_savechanges	cmd		0			saves current video configuration to the registry
@@ -788,7 +788,7 @@ mat_texture_save_fonts	cmd		0			Save all font textures
 mat_tonemap_algorithm	var	1	16384			0 = Original Algorithm 1 = New Algorithm
 mat_tonemapping_occlusion_use_stencil	var	0	0			
 mat_trilinear	var	0	0			
-mat_use_compressed_hdr_textures	var	1	0			
+mat_use_compressed_hdr_textures	var	1	8388608			
 mat_vsync	var	0	0	0.000000	1.000000	Force sync to vertical retrace
 mat_wireframe	var	0	16384			
 maxplayers	cmd		0			Change the maximum number of players allowed on this server.
@@ -1217,11 +1217,11 @@ r_ambientlightingonly	var	0	16384			Set this to 1 to light models with only ambi
 r_ambientmin	var	0.3	128			Threshold above which ambient cube will not boost (i.e. it's already sufficiently bright
 r_aspectratio	var	0	16384			
 r_avglight	var	1	16384			
-r_avglightmap	var	0	16384			
-r_bloomtintb	var	0.11	0			
-r_bloomtintexponent	var	2.2	0			
-r_bloomtintg	var	0.59	0			
-r_bloomtintr	var	0.3	0			
+r_avglightmap	var	0	8404992			
+r_bloomtintb	var	0.11	8388608			
+r_bloomtintexponent	var	2.2	8388608			
+r_bloomtintg	var	0.59	8388608			
+r_bloomtintr	var	0.3	8388608			
 r_cleardecals	cmd		1342177280			Usage r_cleardecals <permanent>.
 r_ClipAreaFrustums	var	1	16384			
 r_ClipAreaPortals	var	1	16384			
@@ -1302,9 +1302,9 @@ r_lightcache_zbuffercache	var	0	0
 r_lightcachecenter	var	1	16384			
 r_lightcachemodel	var	-1	16384			
 r_lightinterp	var	5	16384			Controls the speed of light interpolation, 0 turns off interpolation
-r_lightmap	var	-1	16384			
-r_lightstyle	var	-1	16384			
-r_lightwarpidentity	var	0	16384			
+r_lightmap	var	-1	8404992			
+r_lightstyle	var	-1	8404992			
+r_lightwarpidentity	var	0	8404992			
 r_lockpvs	var	0	16384			Lock the PVS so you can fly around and inspect what is being drawn.
 r_lod	var	-1	0			Force all entities/models to use given level of detail (LOD). -1 means use distance based LOD.
 r_maxmodeldecal	var	50	0			
@@ -1335,8 +1335,8 @@ r_radiosity	var	4	0			0: no radiosity\n1: radiosity with ambient cube (6 samples
 r_randomflex	var	0	16384			
 r_renderoverlaybatch	var	1	0			Enable of disable overlay batch rendering.
 r_renderoverlayfragment	var	1	0			
-r_rimlight	var	1	16384			
-r_rootlod	var	0	128			The model detail setting. Lower values = higher model detail.
+r_rimlight	var	1	8404992			
+r_rootlod	var	0	8388736			The model detail setting. Lower values = higher model detail.
 r_shadow_allowbelow	var	0	0			Allow r_shadowfromworldlights to alter shadow angles from light sources below entity's position.
 r_shadow_allowdynamic	var	0	0			Allow r_shadowfromworldlights to alter shadow angles from dynamic light sources as well.
 r_shadowids	var	0	16384			
@@ -1346,7 +1346,7 @@ r_shadows_gamecontrol	var	-1	16384
 r_shadowwireframe	var	0	16384			
 r_showenvcubemap	var	0	16384			
 r_ShowViewerArea	var	0	0			
-r_showz_power	var	1.0	16384			
+r_showz_power	var	1.0	8404992			
 r_skin	var	0	16384			
 r_snapportal	var	-1	0			
 r_spray_lifetime	var	2	0			Number of rounds player sprays are visible
@@ -1363,7 +1363,7 @@ r_visocclusion	var	0	16384			Activate/deactivate wireframe rendering of what the
 r_visualizelighttraces	var	0	16384			
 r_visualizelighttracesshowfulltrace	var	0	16384			
 r_visualizetraces	var	0	16384			Visualize active ray and hull traces. Set to 2 to also visualize hull trace sizes.
-r_waterforceexpensive	var	0	128			
+r_waterforceexpensive	var	0	8388736			
 r_waterforcereflectentities	var	0	0			
 r_worldlightmin	var	0.0002	0			
 r_worldlights	var	4	0			number of world lights to use per vertex
@@ -1473,7 +1473,7 @@ sk_agrunt_health	var	90	4
 sk_airboat_drain_rate	var	10	4			
 sk_airboat_max_ammo	var	100	4			
 sk_airboat_recharge_rate	var	15	4			
-sk_allow_autoaim	var	1	8196			
+sk_allow_autoaim	var	1	16785412			
 sk_ally_regen_time	var	0.3003	4	0.010000		Time taken for an ally to regenerate a point of health.
 sk_ammo_qty_scale1	var	1.20	8196			
 sk_ammo_qty_scale2	var	1.00	8196			
@@ -1780,7 +1780,7 @@ sk_zombie_health	var	0	4
 sk_zombie_poison_dmg_spit	var	0	4			
 sk_zombie_poison_health	var	0	4			
 sk_zombie_soldier_health	var	0	4			
-skill	var	2	128	1.000000	3.000000	Controls the Half-Life campaign & content difficulty. 1 - easy, 2 - normal, 3 - hard
+skill	var	2	16777344	1.000000	3.000000	Controls the Half-Life campaign & content difficulty. 1 - easy, 2 - normal, 3 - hard
 smoke_trail	var	1	4			
 smoothstairs	var	1	8196			Smooth player eye z coordinate when traversing stairs.
 snd_async_flush	cmd		0			Flush all unlocked async audio data
@@ -1807,7 +1807,7 @@ snd_gain_min	var	0.01	16384
 snd_legacy_surround	var	0	128			
 snd_lockpartial	var	1	0			
 snd_mixahead	var	0.1	128			
-snd_musicvolume	var	1.0	128	0.000000	1.000000	Music volume
+snd_musicvolume	var	1.0	16777344	0.000000	1.000000	Music volume
 snd_mute_losefocus	var	1	128			
 snd_noextraupdate	var	0	0			
 snd_obscured_gain_dB	var	-2.70	16384			
@@ -2053,7 +2053,7 @@ sv_stats	var	1	0			Collect CPU usage stats
 sv_steamblockingcheck	var	0	0			Check each new player for Steam blocking compatibility, 1 = message only, 2 >= drop if any member of owning clan blocks,3 >= drop if any player has blocked, 4 >= drop if player has blocked anyone on server
 sv_steamgroup	var		256			The ID of the steam group that this server belongs to. You can find your group's ID on the admin profile page in the steam community.
 sv_sticktoground	var	1	8196			Fixes flying up in the air off of slopes.
-sv_stickysprint	var	0	132			
+sv_stickysprint	var	0	16777348			
 sv_stopspeed	var	10	8452			Minimum stopping speed when on ground.
 sv_stressbots	var	0	16384			If set to 1, the server calculates data and fills packets to bots. Used for perf testing.
 sv_strict_notarget	var	0	4			If set, notarget will cause entities to never think they are in the pvs
@@ -2247,7 +2247,7 @@ voice_steal	var	2	0
 voice_writevoices	var	0	0			Saves each speaker's voice data into separate .wav files\n
 +voicerecord	cmd		0			
 -voicerecord	cmd		0			
-volume	var	1.0	128	0.000000	1.000000	Sound volume
+volume	var	1.0	16777344	0.000000	1.000000	Sound volume
 volume_sfx	var	1.0	128	0.000000	1.000000	Adjusts the volume of sound effects & NPC voices, but does not affect player voice chat or music, both of which have their own console variables.
 vox_reload	cmd		16384			Reload sentences.txt file
 vphys_sleep_timeout	cmd		0			set sleep timeout: large values mean stuff won't ever sleep

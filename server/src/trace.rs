@@ -751,9 +751,13 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                     None
                 }
             } else if let (false, false, true, Some(body), Some(p)) = (is_player, npc, fi(e, cix.solid_type) == 6, g.phys_body(idx), g.phys.as_ref()) {
-                let len = ((q.end[0] - q.start[0]).powi(2) + (q.end[1] - q.start[1]).powi(2) + (q.end[2] - q.start[2]).powi(2)).sqrt();
-                let eps = if len > 0.0 { 0.03125 / len } else { 0.0 };
-                p.world.sweep_box_body(body, q.start, q.end, q.mins, q.maxs).map(|(f, n, ss)| (if ss { 0.0 } else { (f - eps).max(0.0) }, n, ss))
+                if p.world.is_sphere_body(body) {
+                    g.phys_model_trace_hull(idx, body).and_then(|hull| hull.sweep(q.start, q.end, q.mins, q.maxs))
+                } else {
+                    let len = ((q.end[0] - q.start[0]).powi(2) + (q.end[1] - q.start[1]).powi(2) + (q.end[2] - q.start[2]).powi(2)).sqrt();
+                    let eps = if len > 0.0 { 0.03125 / len } else { 0.0 };
+                    p.world.sweep_box_body(body, q.start, q.end, q.mins, q.maxs).map(|(f, n, ss)| (if ss { 0.0 } else { (f - eps).max(0.0) }, n, ss))
+                }
             } else {
                 let ang = if is_player || npc { [0.0; 3] } else { g.get_angles(idx) };
                 if !is_player && !npc && fi(e, cix.solid_type) != 2 && (ang != [0.0; 3] || g.classname(idx).starts_with("prop_vehicle")) {
@@ -1027,7 +1031,13 @@ fn solid_for(g: &Game, idx: usize, e: &world::Ent, si: &SolidIdx) -> Option<move
             } else {
                 Vec::new()
             };
+            let sphere = bodies.len() == 1 && ph.world.is_sphere_body(bodies[0]);
+            let trace_sphere_model = sphere && vi(e, si.solid_type) == 6;
             let mut key: u64 = e.serial as u64;
+            if sphere {
+                key = (key ^ mi as u64).wrapping_mul(0x0100_0000_01b3);
+                key = (key ^ vi(e, si.solid_type) as u64).wrapping_mul(0x0100_0000_01b3);
+            }
             for b in &bodies {
                 key = (key ^ ph.world.pose_key(*b).unwrap_or(0)).wrapping_mul(0x0100_0000_01b3);
             }
@@ -1035,7 +1045,13 @@ fn solid_for(g: &Game, idx: usize, e: &world::Ent, si: &SolidIdx) -> Option<move
             let built = match cached {
                 Some(c) => Some(c),
                 None => {
-                    let hulls: Vec<physics::BodyHull> = bodies.iter().filter_map(|b| ph.world.body_hull(*b)).collect();
+                    let hulls: Vec<physics::BodyHull> = if trace_sphere_model {
+                        vec![g.phys_model_trace_hull(idx, bodies[0])?]
+                    } else if sphere {
+                        Vec::new()
+                    } else {
+                        bodies.iter().filter_map(|b| ph.world.body_hull(*b)).collect()
+                    };
                     if hulls.is_empty() {
                         None
                     } else {

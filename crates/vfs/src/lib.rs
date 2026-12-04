@@ -92,7 +92,7 @@ pub const GAME_FOLDERS: &[&str] = &[
 ];
 
 pub enum Source {
-    Dir(DirIndex),
+    Dir(Arc<DirIndex>),
     Vpk(Vpk),
     Gma(Gma),
     Zip(Zip),
@@ -315,7 +315,7 @@ impl Vfs {
 
     pub fn mount_dir(&self, name: &str, tag: Tag, root: impl AsRef<Path>) -> std::io::Result<()> {
         let idx = DirIndex::build(root.as_ref())?;
-        self.mount(Mount::new(name.to_string(), tag, Source::Dir(idx)));
+        self.mount(Mount::new(name.to_string(), tag, Source::Dir(Arc::new(idx))));
         Ok(())
     }
 
@@ -513,7 +513,7 @@ impl GameLayout {
             if let Ok(idx) = idx {
                 let name = p.file_name().unwrap().to_string_lossy().to_string();
                 log.push(format!("addon {name} ({} files)", idx.len()));
-                vfs.mount(Mount::new(name, Tag::Addon, Source::Dir(idx)));
+                vfs.mount(Mount::new(name, Tag::Addon, Source::Dir(Arc::new(idx))));
             }
         }
         let mut gmas: Vec<PathBuf> = std::fs::read_dir(&addons)
@@ -529,7 +529,9 @@ impl GameLayout {
         if let Ok(()) = vfs.mount_vpk(Tag::Base, gm.join("garrysmod_dir.vpk")) {
             log.push("vpk garrysmod".into());
         }
-        if vfs.mount_dir("garrysmod", Tag::Base, &gm).is_ok() {
+        let base_dir = DirIndex::build(&gm).ok().map(Arc::new);
+        if let Some(idx) = &base_dir {
+            vfs.mount(Mount::new("garrysmod".into(), Tag::Base, Source::Dir(Arc::clone(idx))));
             log.push("dir garrysmod".into());
         }
         if let Some(root) = gm.parent() {
@@ -563,9 +565,8 @@ impl GameLayout {
         if dl.is_dir() {
             let _ = vfs.mount_dir("download", Tag::Download, &dl);
         }
-        let data = gm.clone();
-        if data.join("data").is_dir() {
-            let _ = vfs.mount_dir("data", Tag::Data, &data);
+        if let Some(idx) = base_dir.filter(|_| gm.join("data").is_dir()) {
+            vfs.mount(Mount::new("data".into(), Tag::Data, Source::Dir(idx)));
         }
         log
     }

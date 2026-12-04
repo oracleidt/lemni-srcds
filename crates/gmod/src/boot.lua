@@ -239,7 +239,6 @@ function __lemni_autorefresh(full, rooted)
 	if rooted or full:find("^lua/autorun/") then
 		local ok, err = pcall(include, full)
 		if not ok then ErrorNoHalt(tostring(err) .. "\n") end
-		hook.Run("OnReloaded")
 		return true
 	end
 	return false

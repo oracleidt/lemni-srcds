@@ -2,7 +2,7 @@ use super::LinkOrBodyRef;
 use crate::dynamics::solver::joint_constraint::joint_velocity_constraint::WritebackId;
 use crate::dynamics::solver::joint_constraint::{JointConstraintHelper, JointSolverBody};
 use crate::dynamics::solver::solver_body::SolverBodies;
-use crate::dynamics::{GenericJoint, IntegrationParameters, JointGraphEdge, JointIndex};
+use crate::dynamics::{GenericJoint, IntegrationParameters, JointAxesMask, JointGraphEdge, JointIndex};
 use crate::math::{DIM, DVector, Real, SPATIAL_DIM};
 use na::{DVectorView, DVectorViewMut};
 use parry::math::Pose;
@@ -86,6 +86,7 @@ impl GenericJointConstraint {
             &body1.world_com,
             &body2.world_com,
             locked_axes,
+            (locked_axes | limit_axes | motor_axes) & JointAxesMask::ANG_AXES.bits() != 0,
         );
 
         let start = len;

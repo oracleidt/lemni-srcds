@@ -23,6 +23,7 @@ pub struct Transmit {
     pub collision: Option<Arc<bsp::CollisionModel>>,
     pub sky_cluster: i32,
     pub prevent: rustc_hash::FxHashMap<usize, Vec<usize>>,
+    transmit_children: rustc_hash::FxHashMap<usize, Vec<usize>>,
     pub eyes: Vec<[f32; 3]>,
     pub spec: Vec<u16>,
     pub stream_dist2: f32,
@@ -329,7 +330,25 @@ impl Game {
             }
         }
         let (esp_np, esp_hidden) = if self.anti_esp { self.esp_visibility(np, &eyes, &spec) } else { (0, Vec::new()) };
-        Transmit { mode, owner, root, clusters, vis: self.vis.clone(), collision, sky_cluster: self.sky_cluster, eyes, spec, prevent: self.prevent_transmit.clone(), stream_dist2: sd * sd, stream_box, esp_np, esp_hidden }
+        let mut transmit_children = rustc_hash::FxHashMap::<usize, Vec<usize>>::default();
+        if !self.prevent_transmit.is_empty() {
+            let mut seen = vec![usize::MAX; hw];
+            for idx in 0..hw {
+                if mode[idx] == TRANSMIT_NEVER {
+                    continue;
+                }
+                seen[idx] = idx;
+                let mut ancestor = parent[idx] as usize;
+                while ancestor < hw && seen[ancestor] != idx {
+                    seen[ancestor] = idx;
+                    if self.prevent_transmit.contains_key(&ancestor) {
+                        transmit_children.entry(ancestor).or_default().push(idx);
+                    }
+                    ancestor = parent[ancestor] as usize;
+                }
+            }
+        }
+        Transmit { mode, owner, root, clusters, vis: self.vis.clone(), collision, sky_cluster: self.sky_cluster, eyes, spec, prevent: self.prevent_transmit.clone(), transmit_children, stream_dist2: sd * sd, stream_box, esp_np, esp_hidden }
     }
 }
 
@@ -375,8 +394,23 @@ impl Transmit {
         if idx == viewer {
             return true;
         }
-        if !self.prevent.is_empty() && self.prevent.get(&idx).is_some_and(|l| l.contains(&viewer)) {
-            return false;
+        if self.prevented(idx, viewer) {
+            return self.transmit_children.get(&idx).is_some_and(|children| {
+                children.iter().any(|&child| {
+                    !self.prevented(child, viewer) && self.visible_without_prevent(child, viewer, row)
+                })
+            });
+        }
+        self.visible_without_prevent(idx, viewer, row)
+    }
+
+    fn prevented(&self, idx: usize, viewer: usize) -> bool {
+        !self.prevent.is_empty() && self.prevent.get(&idx).is_some_and(|l| l.contains(&viewer))
+    }
+
+    fn visible_without_prevent(&self, idx: usize, viewer: usize, row: Option<&[u8]>) -> bool {
+        if idx == viewer {
+            return true;
         }
         let Some(&m) = self.mode.get(idx) else { return true };
         match m {
@@ -398,7 +432,7 @@ impl Transmit {
                     return false;
                 }
                 if r != idx && self.mode.get(r).is_some_and(|&rm| rm != TRANSMIT_PVS) {
-                    return self.visible(r, viewer, row);
+                    return self.visible_without_prevent(r, viewer, row);
                 }
                 if !self.stream_box.is_empty() {
                     if let Some(Some((lo, hi, max2))) = self.stream_box.get(r) {

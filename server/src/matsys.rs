@@ -66,7 +66,7 @@ pub const BUILTIN_TEXTURES: &[(&str, u32)] = &[
     ("white", 1),
 ];
 
-const TEX_KEYS: &[&str] = &["$basetexture", "$basetexture2", "$bumpmap", "$bumpmap2", "$normalmap", "$envmapmask", "$detail", "$blendmodulatetexture", "$phongexponenttexture", "$lightwarptexture", "$selfillummask", "$iris", "$corneatexture", "$ambientoccltexture", "$dudvmap", "$refracttexture", "$reflecttexture", "$flowmap", "$tintmasktexture"];
+const TEX_KEYS: &[&str] = &["$basetexture", "$basetexture2", "$hdrbasetexture", "$hdrcompressedtexture", "$bumpmap", "$bumpmap2", "$normalmap", "$envmapmask", "$detail", "$blendmodulatetexture", "$phongexponenttexture", "$lightwarptexture", "$selfillummask", "$iris", "$corneatexture", "$ambientoccltexture", "$dudvmap", "$refracttexture", "$reflecttexture", "$flowmap", "$tintmasktexture"];
 
 fn tokens(s: &str) -> Vec<String> {
     let mut out = Vec::new();

@@ -175,12 +175,13 @@ fn read_area(r: &mut Reader, version: u32) -> Result<RawArea, NavError> {
     if version >= 16 {
         let n = r.u32()?;
         let n = r.count(n as u64, 5)?;
-        area.visible_areas.reserve(n);
+        let mut visible_areas = Vec::with_capacity(n);
         for _ in 0..n {
             let id = r.u32()?;
             let attributes = r.u8()?;
-            area.visible_areas.push(AreaBind { id, attributes });
+            visible_areas.push(AreaBind { id, attributes });
         }
+        area.visible_areas = crate::area::VisibleAreas::from_bindings(visible_areas);
         area.inherit_visibility_from = r.u32()?;
     }
     Ok(RawArea { area, connect, ladders })
@@ -445,7 +446,7 @@ pub(crate) fn write(mesh: &NavMesh, version: u32) -> Result<Vec<u8>, NavError> {
         }
         if version >= 16 {
             w.len_u32(area.visible_areas.len())?;
-            for b in &area.visible_areas {
+            for b in area.visible_areas.iter() {
                 w.u32(b.id);
                 w.u8(b.attributes);
             }

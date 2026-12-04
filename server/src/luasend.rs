@@ -420,21 +420,9 @@ mod tests {
     }
 
     #[test]
-    fn prepare_modes() {
-        let src = b"-- secret comment\nlocal secret_value = 42\nreturn secret_value\n";
-        let (d0, o0) = prepare("addons/x/lua/a.lua", src, 0, 1, 5);
-        assert!(!o0);
-        assert_eq!(d0, with_nul(src.to_vec()));
-        let (d1, o1) = prepare("addons/x/lua/a.lua", src, 1, 1, 5);
-        assert!(o1);
-        let s1 = String::from_utf8_lossy(&d1[..d1.len() - 1]);
-        assert!(!s1.contains("secret comment"));
-        assert!(s1.contains("secret_value"));
-        assert_eq!(s1.lines().count(), 3);
-        let (d2, o2) = prepare("addons/x/lua/a.lua", src, 2, 1, 5);
-        assert!(o2);
-        assert!(!String::from_utf8_lossy(&d2).contains("secret_value"));
-        assert_eq!(*d2.last().unwrap(), 0);
+    fn prepare_preserves_small_files() {
+        let src = b"-- Addon comment\nlocal value = 42\nreturn value\n";
+        assert_eq!(prepare("addons/x/lua/a.lua", src, 5), with_nul(src.to_vec()));
     }
 
     #[test]
@@ -454,25 +442,23 @@ mod tests {
                 }
             }
         }
-        let sizes: Vec<[usize; 6]> = files
+        let sizes: Vec<[usize; 4]> = files
             .par_iter()
             .filter_map(|p| {
                 let raw = std::fs::read(p).ok()?;
-                let mut out = [0usize; 6];
-                for mode in 0..3u8 {
-                    let (d, _) = prepare("addons/x/lua/x.lua", &raw, mode, 7, 9);
-                    out[mode as usize] = d.len();
-                    out[3 + mode as usize] = gmod::lzma_compress(&d, 9)?.len() + 32;
-                }
-                Some(out)
+                let prepared = prepare(&p.to_string_lossy(), &raw, 9);
+                let plain = with_nul(raw);
+                let blob_size = |data: &[u8]| gmod::lzma_compress(data, 9).map(|d| d.len() + gmod::HASH_LEN);
+                Some([plain.len(), prepared.len(), blob_size(&plain)?, blob_size(&prepared)?])
             })
             .collect();
-        let mut t = [0usize; 6];
+        let mut totals = [0usize; 4];
         for s in &sizes {
-            for i in 0..6 {
-                t[i] += s[i];
+            for (total, size) in totals.iter_mut().zip(s) {
+                *total += size;
             }
         }
-        println!("files {} raw {} strip {} rename {} | blob raw {} strip {} rename {}", sizes.len(), t[0], t[1], t[2], t[3], t[4], t[5]);
+        let [plain, prepared, plain_blob, prepared_blob] = totals;
+        println!("files {} plain {plain} prepared {prepared} | blob plain {plain_blob} prepared {prepared_blob}", sizes.len());
     }
 }

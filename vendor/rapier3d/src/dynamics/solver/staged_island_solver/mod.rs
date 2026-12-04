@@ -175,6 +175,7 @@ struct SharedCtx<'a> {
     color_ranges: &'a [(u8, Range<usize>)],
     joint_color_ranges: &'a [(u8, Range<usize>)],
     joint_rows: &'a [Range<usize>],
+    tracked_joint_rows: &'a [(usize, JointIndex, Range<usize>)],
     /// Constraint-row range of each SIMD joint chunk in
     /// `joint_constraints.simd_velocity_constraints`.
     joint_chunk_rows: &'a [Range<usize>],
@@ -279,6 +280,7 @@ pub(crate) struct StagedIslandSolver {
     /// `joint_constraints.velocity_constraints` (a joint yields several rows which
     /// must be solved by a same worker since they touch the same bodies).
     joint_rows: Vec<Range<usize>>,
+    tracked_joint_rows: Vec<(usize, JointIndex, Range<usize>)>,
     // Staged joint-assembly persistence: coloring/chunk layout/builders reused while the joint
     // list, island layout, assembly inputs AND every parallel-joint-chunk body's
     // contact color mask are unchanged (a color-`c` joint chunk must still avoid contact-color-`c` bodies).
@@ -331,6 +333,7 @@ impl StagedIslandSolver {
             joint_overflow_workspace: Vec::new(),
             joint_overflow_range: 0..0,
             joint_rows: Vec::new(),
+            tracked_joint_rows: Vec::new(),
             staged_joints_valid: false,
             prev_staged_active_set_epoch: 0,
             prev_staged_assembly_epoch: 0,

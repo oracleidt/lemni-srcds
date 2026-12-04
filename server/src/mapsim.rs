@@ -15,6 +15,10 @@ pub const OBS_MODE_IN_EYE: i32 = 4;
 pub const OBS_MODE_CHASE: i32 = 5;
 pub const OBS_MODE_ROAMING: i32 = 6;
 const EF_NODRAW: i32 = 32;
+pub(crate) const TOUCH_PROPERTIES: [&str; 8] = [
+    "m_lifeState", "movetype", "m_usSolidFlags", "m_nSolidType",
+    "moveparent", "m_vecOrigin", "m_vecMins", "m_vecMaxs",
+];
 
 fn geti(g: &Game, idx: usize, n: &str) -> i32 {
     match g.world.get(idx, n) {
@@ -312,22 +316,10 @@ impl Game {
         let hw = self.world.high_water;
         let mut triggers: Vec<(usize, [f32; 3], [f32; 3], Option<usize>, bool)> = Vec::new();
         let mut touchers: Vec<(usize, [f32; 3], [f32; 3])> = Vec::new();
-        const SN: [&str; 8] = ["m_lifeState", "movetype", "m_usSolidFlags", "m_nSolidType", "moveparent", "m_vecOrigin", "m_vecMins", "m_vecMaxs"];
-        let mut slots: Vec<Option<[usize; 8]>> = vec![None; self.world.reg.classes.len()];
         let mut cand: Vec<(usize, [f32; 3], f32)> = Vec::new();
         for idx in 1..hw {
             let Some(e) = self.world.ents[idx].as_ref() else { continue };
-            let sl = match slots.get(e.class).copied().flatten() {
-                Some(v) => v,
-                None => {
-                    let def = &self.world.reg.classes[e.class];
-                    let v = SN.map(|n| def.index.get(n).copied().unwrap_or(usize::MAX));
-                    if let Some(x) = slots.get_mut(e.class) {
-                        *x = Some(v);
-                    }
-                    v
-                }
-            };
+            let sl = &self.touch_slots[e.class];
             let gi = |k: usize| match e.values.get(sl[k]) {
                 Some(Value::Int(v)) => *v,
                 _ => 0,

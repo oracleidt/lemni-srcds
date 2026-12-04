@@ -611,15 +611,17 @@ impl World {
 
     pub fn clone_entity(&mut self, template: &Ent, idx: usize) -> usize {
         self.next_serial[idx] = (self.next_serial[idx] + 1) & SERIAL_MASK;
-        let mut e = template.clone();
-        e.serial = self.next_serial[idx];
-        e.created = self.tick;
-        e.last_change = self.tick;
-        e.version = e.version.wrapping_add(1);
-        e.history.clear();
-        for t in e.prop_tick.iter_mut() {
-            *t = self.tick;
-        }
+        let e = Ent {
+            serial: self.next_serial[idx],
+            class: template.class,
+            values: template.values.clone(),
+            prop_tick: vec![self.tick; template.prop_tick.len()],
+            created: self.tick,
+            last_change: self.tick,
+            version: template.version.wrapping_add(1),
+            history: VecDeque::new(),
+            dontsend: template.dontsend,
+        };
         let serial = e.serial;
         if self.order_hold == Some(idx) {
             self.order_hold = None;

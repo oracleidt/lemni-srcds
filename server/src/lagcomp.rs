@@ -277,18 +277,19 @@ impl Game {
                 set.insert(h);
             }
         }
+        let interval = if self.lag.interval > 0.0 { self.lag.interval } else { 1.0 / 66.0 };
+        let history_capacity = ((self.lag.cfg.maxunlag as f64 / interval).ceil() as usize).saturating_add(2).min(256);
         for h in set {
             if self.lag_valid(h).is_none() {
                 continue;
             }
             let idx = h as usize & 0x1fff;
-            self.lag.ents.entry(h).or_insert_with(|| EntityLagData { track: VecDeque::new(), restore_flag: false, restore: LagRecord::default(), change: LagRecord::default() });
+            self.lag.ents.entry(h).or_insert_with(|| EntityLagData { track: VecDeque::with_capacity(history_capacity), restore_flag: false, restore: LagRecord::default(), change: LagRecord::default() });
             self.lag_record(idx, h, true);
         }
         let tick = self.world.tick as i64;
         if self.lag.next_cleanup < tick {
-            let it = if self.lag.interval > 0.0 { self.lag.interval } else { 1.0 / 66.0 };
-            self.lag.next_cleanup = tick + (60.0 / it + 0.5) as i64;
+            self.lag.next_cleanup = tick + (60.0 / interval + 0.5) as i64;
             self.lag_cleanup();
         }
     }

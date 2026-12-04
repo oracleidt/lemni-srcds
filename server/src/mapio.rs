@@ -162,7 +162,7 @@ impl Server {
                     }
                 }
                 Value::Array(items) if p.array_elem.as_ref().map(|e| is_handle(e)).unwrap_or(false) => {
-                    for it in items.iter_mut() {
+                    for it in std::sync::Arc::make_mut(items) {
                         if let Value::Int(h) = it {
                             if (*h as u32 & 0x1fff) != 0 {
                                 *h = 0x7f_ffff;
@@ -406,6 +406,7 @@ impl Server {
                         }
                     }
                 }
+                let _ = rt.call_global("__lemni_remove_flush", ());
             }
         }
         self.play_impact_sounds(&contacts, &handled);

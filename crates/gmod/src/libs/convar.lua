@@ -28,8 +28,10 @@ local function val(self)
 	local g = GENP[0]
 	local c = VC[name]
 	if c and c[1] == g then return c end
-	local v = cv.__Get(name)
-	c = { g, v or "", tonumber((v or ""):match("^%s*[-+]?%d*%.?%d+[eE]?[-+]?%d*")) or 0 }
+	local v, _, _, flags = cv.__Get(name)
+	local text = v or ""
+	local display = bit.band(flags or 0, FCVAR_NEVER_AS_STRING) ~= 0 and "FCVAR_NEVER_AS_STRING" or text
+	c = { g, display, tonumber(text:match("^%s*[-+]?%d*%.?%d+[eE]?[-+]?%d*")) or 0 }
 	VC[name] = c
 	return c
 end
@@ -46,7 +48,13 @@ function ConVarMeta:IsFlagSet(flag) return bit.band(self:GetFlags(), flag) ~= 0 
 function ConVarMeta:GetMin() local _, _, _, _, mn = get(self) if mn == nil then return end return mn end
 function ConVarMeta:GetMax() local _, _, _, _, _, mx = get(self) if mx == nil then return end return mx end
 function ConVarMeta:SetString(v) cv.__Set(NAMES[self], tostring(v)) end
-function ConVarMeta:SetFloat(v) cv.__Set(NAMES[self], tostring(v)) end
+function ConVarMeta:SetFloat(v)
+	local f32 = __lemni_f32
+	v = f32(tonumber(v) or 0)
+	if v == f32(self:GetFloat()) then return end
+	local format = v % 1 == 0 and v >= -2147483648 and v < 2147483648 and "%.0f" or "%.6f"
+	cv.__Set(NAMES[self], string.format(format, v))
+end
 function ConVarMeta:SetInt(v) cv.__Set(NAMES[self], tostring(math.floor(tonumber(v) or 0))) end
 function ConVarMeta:SetBool(v) cv.__Set(NAMES[self], v and "1" or "0") end
 function ConVarMeta:Revert() cv.__Revert(NAMES[self]) end

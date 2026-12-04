@@ -10,6 +10,7 @@ pub struct ClientRefresh {
     tx: Sender<Vec<(String, PathBuf)>>,
     rx: Receiver<String>,
     known: usize,
+    pub bundle_stale: bool,
 }
 
 impl ClientRefresh {
@@ -41,7 +42,13 @@ impl ClientRefresh {
                 std::thread::sleep(Duration::from_millis(500));
             }
         });
-        Self { tx, rx, known: 0 }
+        Self { tx, rx, known: 0, bundle_stale: false }
+    }
+
+    pub fn reset_manifest(&mut self) {
+        self.known = 0;
+        self.bundle_stale = false;
+        while self.rx.try_recv().is_ok() {}
     }
 }
 
@@ -74,7 +81,7 @@ impl Server {
     }
 
     pub fn refresh_file_command(&mut self, arg: &str) {
-        let path = format!("lua/{}", arg.trim().trim_matches('"').replace('\\', "/"));
+        let path = format!("lua/{}", vfs::normalize(arg.trim().trim_matches('"')));
         crate::conln!("Trying to auto refresh file '{path}'");
         let found = self.lua.as_ref().is_some_and(|rt| rt.refresh_file(&path));
         if !found {
@@ -96,6 +103,7 @@ impl Server {
             return;
         }
         let hashes = self.luasend.register_files(&self.vfs, &self.cvars, &changed);
+        let mut bundled_changes = Vec::new();
         {
             let mut g = self.game.lock();
             let tick = g.next_stamp();
@@ -108,20 +116,21 @@ impl Server {
                 }
                 if let Some(t) = g.lua_plain.as_mut() {
                     if let Some(i) = t.find(p) {
-                        let _ = t.set_userdata(i, Some(h.to_vec()), tick);
+                        if t.get(i).and_then(|e| e.userdata.as_deref()) != Some(h.as_slice()) {
+                            self.clrefresh.bundle_stale = true;
+                        }
+                        if t.set_userdata(i, Some(h.to_vec()), tick).is_ok() {
+                            bundled_changes.push(p);
+                        }
                     }
                 }
             }
         }
         let bundled: Vec<i64> = self.clients.iter().enumerate().filter_map(|(s, c)| c.as_ref().filter(|c| !c.nopack).map(|_| s as i64 + 1)).collect();
-        let bundles = self.game.lock().lua_plain.is_some();
-        for p in &changed {
-            if bundles && !bundled.is_empty() {
-                if let Some(rt) = &self.lua {
-                    if let Err(e) = rt.call_global("__lemni_cl_refresh", (p.as_str(), bundled.clone())) {
-                        rt.report_error(&e);
-                    }
-                }
+        let Some(rt) = self.lua.as_ref().filter(|_| !bundled.is_empty()) else { return };
+        for p in bundled_changes {
+            if let Err(e) = rt.call_global("__lemni_cl_refresh", (p.as_str(), bundled.clone())) {
+                rt.report_error(&e);
             }
         }
     }
