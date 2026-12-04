@@ -1836,7 +1836,7 @@ local function motion_think(dt)
 			end
 			if type(f) == "function" then
 				for _, p in ipairs(objs) do
-					if IsValid(p) and p:IsMotionEnabled() then
+					if IsValid(p) and p:IsMotionEnabled() and not p:IsAsleep() then
 						local ok, a, l, mode = pcall(f, e, p, dt)
 						if not ok then
 							ErrorNoHalt(tostring(a) .. "\n")
@@ -2273,11 +2273,29 @@ end
 I.propdata = propdata
 function EntityMeta:GetPropData() return propdata(self:GetModel()) end
 local PROP_CLASSES = { prop_physics = true, prop_physics_multiplayer = true, prop_physics_override = true, prop_physics_respawnable = true, prop_dynamic = true, prop_dynamic_override = true }
+local GIBS_DONE = {}
+local function precache_gibs(model)
+	if not model or model == "" or GIBS_DONE[model] then return end
+	GIBS_DONE[model] = true
+	local info = util.GetModelInfo and util.GetModelInfo(model)
+	local kv = info and info.KeyValues
+	if type(kv) ~= "string" then return end
+	for block in string.gmatch(kv, "break%s*(%b{})") do
+		local g = string.match(block, '"model"%s*"([^"]+)"')
+		if g then
+			g = string.gsub(g, "\\", "/")
+			if not string.find(string.lower(g), "^models/") then g = "models/" .. g end
+			if not string.find(string.lower(g), "%.mdl$") then g = g .. ".mdl" end
+			util.PrecacheModel(g)
+		end
+	end
+end
 local raw_spawn = EntityMeta.Spawn
 function EntityMeta:Spawn(...)
 	local first = not (STATE[self] and STATE[self].spawned)
 	local r = raw_spawn(self, ...)
 	if first and PROP_CLASSES[CLASSES[self] or ""] then
+		precache_gibs(self:GetModel())
 		local i = ix(self)
 		local pd = propdata(self:GetModel())
 		local hp = pd and tonumber(pd.health or "") or 0
@@ -2294,7 +2312,7 @@ function EntityMeta:Spawn(...)
 	end
 	return r
 end
-function I.prop_broken(cls, model, pos, ang, attacker, inflictor, vel, skin, effects)
+function I.prop_broken(cls, model, pos, ang, attacker, inflictor, vel, skin, effects, color, scale)
 	local pd = propdata(model)
 	if pd then
 		local dmg = tonumber(pd.explosive_damage or "") or 0
@@ -2312,8 +2330,9 @@ function I.prop_broken(cls, model, pos, ang, attacker, inflictor, vel, skin, eff
 	end
 	local mi = util.PrecacheModel(model) or 0
 	if mi > 0 then
+		precache_gibs(model)
 		local v = vel or Vector(0, 0, 0)
-		E.tempent("CTEPhysicsProp", { m_vecOrigin = { pos.x, pos.y, pos.z }, ["m_angRotation[0]"] = ang.p, ["m_angRotation[1]"] = ang.y, ["m_angRotation[2]"] = ang.r, m_vecVelocity = { v.x, v.y, v.z }, m_nModelIndex = mi, m_nSkin = skin or 0, m_nFlags = 1, m_nEffects = effects or 0 }, { pos.x, pos.y, pos.z }, nil)
+		E.tempent("CTEPhysicsProp", { m_vecOrigin = { pos.x, pos.y, pos.z }, ["m_angRotation[0]"] = ang.p, ["m_angRotation[1]"] = ang.y, ["m_angRotation[2]"] = ang.r, m_vecVelocity = { v.x, v.y, v.z }, m_nModelIndex = mi, m_nSkin = skin or 0, m_nFlags = 1, m_nEffects = effects or 0, m_clrRender = color or -1, m_fModelScale = scale or 1 }, { pos.x, pos.y, pos.z }, nil)
 	end
 	local m = minfo(model)
 	local sp = m and m.surfaceprop

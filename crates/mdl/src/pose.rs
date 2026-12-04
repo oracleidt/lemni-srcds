@@ -10,6 +10,7 @@ const ANIM_RAWROT2: u8 = 0x20;
 const STUDIO_LOOPING: i32 = 0x0001;
 const STUDIO_DELTA: i32 = 0x0004;
 const STUDIO_POST: i32 = 0x0008;
+const STUDIO_AUTOPLAY: i32 = 0x0008;
 const STUDIO_AL_POST: i32 = 0x0010;
 const STUDIO_OVERRIDE: i32 = 0x0800;
 const STUDIO_AL_SPLINE: i32 = 0x0040;
@@ -539,6 +540,11 @@ impl PoseModel {
         ordered.sort_by_key(|l| l.3);
         for l in ordered {
             self.accumulate(&mut pose, l.0 as usize, l.1, l.2, poses, 0);
+        }
+        for s in 0..self.seqs.len() {
+            if s as i32 != seq && self.seq_flags(s) & STUDIO_AUTOPLAY != 0 {
+                self.accumulate(&mut pose, s, 0.0, 1.0, poses, 0);
+            }
         }
         if seq >= 0 {
             self.autolayers(&mut pose, seq as usize, cycle, 1.0, poses, true, 0);

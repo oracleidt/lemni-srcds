@@ -66,6 +66,7 @@ pub struct Settings {
     pub maxspeed: f32,
     pub bounce: f32,
     pub air_speed_cap: f32,
+    pub stick_to_ground: bool,
 }
 
 impl Default for Settings {
@@ -83,6 +84,7 @@ impl Default for Settings {
             maxspeed: 10000.0,
             bounce: 0.0,
             air_speed_cap: 30.0,
+            stick_to_ground: true,
         }
     }
 }
@@ -720,7 +722,7 @@ impl<'a> Mover<'a> {
             st.flags &= !FL_ONGROUND;
             st.ground_entity = -1;
         }
-        if st.movetype == MOVETYPE_WALK && !st.on_ground() {
+        if !st.on_ground() {
             st.fall_velocity = -st.velocity[2];
         }
         if st.movetype != MOVETYPE_NOCLIP && st.flags & FL_DUCKING != 0 && st.on_ground() && !st.dead {
@@ -737,8 +739,10 @@ impl<'a> Mover<'a> {
             MOVETYPE_NOCLIP => m.full_noclip(&mut ctx),
             _ => m.full_walk(&mut ctx, speeds),
         }
-        if ctx.st.movetype == MOVETYPE_WALK && ctx.st.on_ground() && ctx.st.fall_velocity > 0.0 {
-            ctx.st.out_land_velocity = ctx.st.fall_velocity;
+        if ctx.st.movetype == MOVETYPE_WALK && ctx.st.on_ground() {
+            if ctx.st.fall_velocity > 0.0 {
+                ctx.st.out_land_velocity = ctx.st.fall_velocity;
+            }
             ctx.st.fall_velocity = 0.0;
         }
         if ctx.st.movetype != MOVETYPE_NOCLIP {
@@ -1095,16 +1099,18 @@ impl<'a> Mover<'a> {
     fn categorize_position(&self, c: &mut Ctx) {
         c.st.surface_friction = 1.0;
         let mut point = c.st.origin;
-        point[2] -= 0.96875;
+        point[2] -= 1.0;
+        let mut bump = c.st.origin;
+        bump[2] += 2.0;
         let zvel = c.st.velocity[2];
-        if zvel > NON_JUMP_VELOCITY {
+        if (!self.s.stick_to_ground && zvel > NON_JUMP_VELOCITY) || (zvel > 0.0 && c.st.movetype == MOVETYPE_LADDER) {
             self.set_ground(c, false);
             if c.st.movetype != MOVETYPE_NOCLIP {
                 c.st.surface_friction = 0.25;
             }
             return;
         }
-        let t = self.trace(c.st.origin, point);
+        let t = self.trace(bump, point);
         let standable = |t: &bsp::TraceResult| t.fraction < 1.0 && t.normal[2] >= 0.7;
         if standable(&t) {
             self.set_ground(c, true);
@@ -1121,7 +1127,7 @@ impl<'a> Mover<'a> {
             let mut q = *self;
             q.mins = qmin;
             q.maxs = qmax;
-            if standable(&q.trace(c.st.origin, point)) {
+            if standable(&q.trace(bump, point)) {
                 self.set_ground(c, true);
                 return;
             }

@@ -238,7 +238,11 @@ impl Runtime {
     }
 
     pub fn fire_game_event(&self, name: &str, fields: &[(&str, EventValue)]) {
-        {
+        self.fire_game_event_ex(name, fields, true)
+    }
+
+    pub fn fire_game_event_ex(&self, name: &str, fields: &[(&str, EventValue)], broadcast: bool) {
+        if broadcast {
             let kv: Vec<(String, String)> = fields
                 .iter()
                 .map(|(k, v)| {

@@ -15,6 +15,7 @@ pub struct TraceResult {
     pub contents: i32,
     pub hit_brush: Option<u32>,
     pub texinfo: i32,
+    pub fraction_left_solid: f32,
 }
 
 impl TraceResult {
@@ -352,6 +353,9 @@ impl CollisionModel {
             if !getout {
                 w.res.allsolid = true;
                 w.res.fraction = 0.0;
+                w.res.fraction_left_solid = 1.0;
+            } else if leave != 1.0 && leave > w.res.fraction_left_solid {
+                w.res.fraction_left_solid = leave;
             }
             return;
         }

@@ -501,6 +501,7 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                 best.entity = 0;
                 best.startsolid = r.startsolid;
                 best.allsolid = r.allsolid;
+                best.fraction_left_solid = r.fraction_left_solid;
                 best.contents = r.contents;
                 if let Some((flags, name)) = cm.surface(r.texinfo) {
                     best.surface_flags = *flags;

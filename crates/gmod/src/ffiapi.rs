@@ -267,7 +267,7 @@ extern "C" fn trace_ffi(buf: *mut f64, filt: *const u32, nfilt: i32, mask: i32, 
     if buf.is_null() {
         return 0;
     }
-    let b = unsafe { std::slice::from_raw_parts_mut(buf, 32) };
+    let b = unsafe { std::slice::from_raw_parts_mut(buf, 33) };
     let n = |i: usize| b[i] as f32;
     let filter = if filt.is_null() || nfilt <= 0 { Vec::new() } else { unsafe { std::slice::from_raw_parts(filt, nfilt.min(4096) as usize) }.to_vec() };
     let q = crate::engine::TraceQuery {
@@ -299,6 +299,7 @@ extern "C" fn trace_ffi(buf: *mut f64, filt: *const u32, nfilt: i32, mask: i32, 
     b[29] = h.surface_props as f64;
     b[30] = h.game_material as f64;
     b[31] = h.physics_bone.max(0) as f64 * 65536.0 + h.hitbox.max(0) as f64;
+    b[32] = h.fraction_left_solid as f64;
     1
 }
 

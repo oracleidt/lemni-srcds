@@ -17,6 +17,7 @@ const WATER_LIN_DRAG: f32 = 1.0;
 const WATER_ANG_DRAG: f32 = 2.0;
 const JOINT_SUBSTEPS: usize = 3;
 const CONTACT_SKIN: f32 = 0.25;
+const WELD_MASS_RATIO: f32 = 20.0;
 const JOINT_SUBSTEPS_FAST: usize = 8;
 const JOINT_FAST_SPEED: f32 = 500.0;
 const VEHICLE_SUBSTEPS: usize = 3;
@@ -247,10 +248,23 @@ impl PhysicsHooks for Hooks<'_> {
             let pa = self.players.get(&a);
             let pb = self.players.get(&b);
             if pa.is_none() && pb.is_none() {
-                if let (Some(ga), Some(gb)) = (self.cgroup.get(&a), self.cgroup.get(&b)) {
-                    if !crate::groups_collide(*ga, *gb) {
-                        return None;
+                match (self.cgroup.get(&a), self.cgroup.get(&b)) {
+                    (Some(ga), Some(gb)) => {
+                        if !crate::groups_collide(*ga, *gb) {
+                            return None;
+                        }
                     }
+                    (Some(20), None) => {
+                        if !ctx.bodies.get(b).is_some_and(|x| x.is_fixed()) {
+                            return None;
+                        }
+                    }
+                    (None, Some(20)) => {
+                        if !ctx.bodies.get(a).is_some_and(|x| x.is_fixed()) {
+                            return None;
+                        }
+                    }
+                    _ => {}
                 }
             }
             if pa.is_some() || pb.is_some() {
@@ -309,6 +323,7 @@ pub struct PhysWorld {
     player_ignore: HashSet<RigidBodyHandle>,
     cgroup: HashMap<RigidBodyHandle, i32>,
     wheels: HashMap<RigidBodyHandle, RigidBodyHandle>,
+    weld_boost: HashMap<ImpulseJointHandle, RigidBodyHandle>,
     slick: HashSet<RigidBodyHandle>,
     motion_bodies: Vec<RigidBodyHandle>,
     world: PhysicsWorld,
@@ -361,6 +376,7 @@ impl PhysWorld {
             player_ignore: HashSet::default(),
             cgroup: HashMap::default(),
             wheels: HashMap::default(),
+            weld_boost: HashMap::default(),
             slick: HashSet::default(),
             motion_bodies: Vec::new(),
             world,
@@ -840,6 +856,35 @@ impl PhysWorld {
         }
     }
 
+    pub fn reposition(&mut self, id: BodyId, pos: [f32; 3], ang: [f32; 3]) -> bool {
+        let Some(b) = self.world.bodies.get_mut(id.0) else { return false };
+        let target = make_pose(pos, ang);
+        let cur = *b.position();
+        let dp = (cur.translation - target.translation).length();
+        let dr = cur.rotation.angle_between(target.rotation);
+        if dp < 1e-4 && dr < 1e-5 {
+            return false;
+        }
+        let small = dp < 0.1 * INCHES_TO_METERS && dr < 0.002;
+        let wake = b.is_dynamic() || !small;
+        b.set_position(target, wake);
+        wake
+    }
+
+    pub fn follow_target(&mut self, id: BodyId, pos: [f32; 3], ang: [f32; 3]) {
+        let Some(b) = self.world.bodies.get_mut(id.0) else { return };
+        let target = make_pose(pos, ang);
+        let cur = *b.position();
+        if (cur.translation - target.translation).length() < 1e-4 && cur.rotation.angle_between(target.rotation) < 1e-5 {
+            return;
+        }
+        if b.is_kinematic() {
+            b.set_next_kinematic_position(target);
+        } else {
+            b.set_position(target, true);
+        }
+    }
+
     pub fn set_kinematic_target(&mut self, id: BodyId, pos: [f32; 3], ang: [f32; 3]) {
         if let Some(b) = self.world.bodies.get_mut(id.0) {
             if b.is_kinematic() {
@@ -895,9 +940,6 @@ impl PhysWorld {
         }
         e.motion_on = true;
         self.motion_bodies.push(id.0);
-        if let Some(b) = self.world.bodies.get_mut(id.0) {
-            b.wake_up(true);
-        }
     }
 
     pub fn add_velocity(&mut self, id: BodyId, vel: [f32; 3]) {
@@ -1535,7 +1577,19 @@ impl PhysWorld {
         let pa = self.pose_of(a.0);
         let pb = self.pose_of(b.0);
         let joint = GenericJointBuilder::new(JointAxesMask::LOCKED_FIXED_AXES).local_frame1(pa.inverse() * pb).local_frame2(Pose::IDENTITY).build();
-        self.insert_joint(ConstraintKind::Weld, a, b, joint, params)
+        let id = self.insert_joint(ConstraintKind::Weld, a, b, joint, params)?;
+        let ma = self.bodies.get(&a.0).map(|s| s.mass).unwrap_or(0.0);
+        let mb = self.bodies.get(&b.0).map(|s| s.mass).unwrap_or(0.0);
+        let (light, heavy_mass, light_mass) = if ma < mb { (a.0, mb, ma) } else { (b.0, ma, mb) };
+        if light_mass > 0.0 && heavy_mass > light_mass * WELD_MASS_RATIO && !self.weld_boost.values().any(|h| *h == light) {
+            if let Some(body) = self.world.bodies.get_mut(light) {
+                if body.is_dynamic() && body.gravity_scale() == 0.0 {
+                    body.set_additional_mass(heavy_mass / WELD_MASS_RATIO - light_mass, true);
+                    self.weld_boost.insert(id.0, light);
+                }
+            }
+        }
+        Some(id)
     }
 
     pub fn add_ballsocket(&mut self, a: BodyId, b: BodyId, local_a: [f32; 3], local_b: [f32; 3], params: ConstraintParams) -> Option<ConstraintId> {
@@ -1605,10 +1659,15 @@ impl PhysWorld {
     }
 
     pub fn set_spring_params(&mut self, id: ConstraintId, rest_length: Option<f32>, stiffness: Option<f32>, damping: Option<f32>) {
+        let Some(m) = self.world.impulse_joints.get(id.0).and_then(|j| j.data.motor(JointAxis::LinX).copied()) else { return };
+        let target = rest_length.map(|l| l.max(0.0) * INCHES_TO_METERS).unwrap_or(m.target_pos);
+        let k = stiffness.unwrap_or(m.stiffness);
+        let d = damping.unwrap_or(m.damping);
+        if (target - m.target_pos).abs() < 1e-6 && (k - m.stiffness).abs() <= 1e-6 * m.stiffness.abs().max(1.0) && (d - m.damping).abs() <= 1e-6 * m.damping.abs().max(1.0) {
+            return;
+        }
         if let Some(j) = self.world.impulse_joints.get_mut(id.0, true) {
-            let Some(m) = j.data.motor(JointAxis::LinX).copied() else { return };
-            let target = rest_length.map(|l| l.max(0.0) * INCHES_TO_METERS).unwrap_or(m.target_pos);
-            j.data.set_motor_position(JointAxis::LinX, target, stiffness.unwrap_or(m.stiffness), damping.unwrap_or(m.damping));
+            j.data.set_motor_position(JointAxis::LinX, target, k, d);
         }
     }
 
@@ -1743,6 +1802,11 @@ impl PhysWorld {
 
     pub fn remove_constraint(&mut self, id: ConstraintId) -> bool {
         self.constraints.remove(&id.0);
+        if let Some(h) = self.weld_boost.remove(&id.0) {
+            if let Some(body) = self.world.bodies.get_mut(h) {
+                body.set_additional_mass(0.0, true);
+            }
+        }
         self.world.impulse_joints.remove(id.0, true).is_some()
     }
 
@@ -1854,10 +1918,13 @@ impl PhysWorld {
                     if !b.is_dynamic() {
                         continue;
                     }
+                    if b.is_sleeping() {
+                        continue;
+                    }
                     let v = b.linvel() + e.motion_lin * dt;
                     let w = b.angvel() + b.rotation() * (e.motion_ang * dt);
-                    b.set_linvel(v, true);
-                    b.set_angvel(w, true);
+                    b.set_linvel(v, false);
+                    b.set_angvel(w, false);
                 }
             }
         }

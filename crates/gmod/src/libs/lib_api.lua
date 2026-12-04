@@ -818,12 +818,30 @@ if IMat and ITex then
 		end
 		return f
 	end
-	local ERRMAT
-	local function error_material()
-		if not ERRMAT then
-			ERRMAT = setmetatable({ _name = "___error", _shader = "UnlitGeneric", _vals = { ["$basetexture"] = "error", ["$flags"] = "2048", ["$alpha"] = "1", ["$color"] = "[1 1 1]", ["$color2"] = "[1 1 1]" }, _err = true, _tex = {} }, IMat)
+	local MD = setmetatable({}, { __mode = "k" })
+	local MWRAP = {}
+	IMat.__index = function(p, k)
+		local v = rawget(IMat, k)
+		if type(v) == "function" then
+			local w = MWRAP[k]
+			if not w then
+				w = function(self, ...) return v(MD[self] or self, ...) end
+				MWRAP[k] = w
+			end
+			return w
 		end
-		return ERRMAT
+		if v ~= nil then return v end
+		local d = MD[p]
+		if d then return d[k] end
+	end
+	local function mat_proxy(d)
+		local px = newproxy(false)
+		debug.setmetatable(px, IMat)
+		MD[px] = d
+		return px
+	end
+	local function error_material()
+		return mat_proxy(setmetatable({ _name = "___error", _shader = "UnlitGeneric", _vals = { ["$basetexture"] = "error", ["$flags"] = "2048", ["$alpha"] = "1", ["$color"] = "[1 1 1]", ["$color2"] = "[1 1 1]" }, _err = true, _tex = {} }, IMat))
 	end
 	local MATRAW = {}
 	function Material(name, flags)
@@ -841,11 +859,12 @@ if IMat and ITex then
 			if shader == nil and not string.find(key, "^debug/") then
 				m = error_material()
 			else
-				m = setmetatable({ _name = key, _shader = shader or "VertexLitGeneric", _vals = vals or {}, _err = shader == nil, _tex = {} }, IMat)
-				if m._vals["$flags"] == nil then m._vals["$flags"] = tostring(var_flags(m._vals)) end
-				if m._vals["$alpha"] == nil then m._vals["$alpha"] = "1" end
-				if m._vals["$color"] == nil then m._vals["$color"] = "[1 1 1]" end
-				if m._vals["$color2"] == nil then m._vals["$color2"] = "[1 1 1]" end
+				local d = setmetatable({ _name = key, _shader = shader or "VertexLitGeneric", _vals = vals or {}, _err = shader == nil, _tex = {} }, IMat)
+				if d._vals["$flags"] == nil then d._vals["$flags"] = tostring(var_flags(d._vals)) end
+				if d._vals["$alpha"] == nil then d._vals["$alpha"] = "1" end
+				if d._vals["$color"] == nil then d._vals["$color"] = "[1 1 1]" end
+				if d._vals["$color2"] == nil then d._vals["$color2"] = "[1 1 1]" end
+				m = mat_proxy(d)
 			end
 			MAT[key] = m
 		end
@@ -912,7 +931,7 @@ if IMat and ITex then
 	function IMat:Width() local t = self:GetTexture("$basetexture") return t and t:Width() or 0 end
 	function IMat:Height() local t = self:GetTexture("$basetexture") return t and t:Height() or 0 end
 	function IMat:Recompute() end
-	IMat.__tostring = function(s) return "Material [" .. s._name .. "]" end
+	IMat.__tostring = function(s) local d = MD[s] or s return "Material [" .. d._name .. "]" end
 end
 
 function __lemni_post_boot()

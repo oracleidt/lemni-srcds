@@ -347,15 +347,15 @@ impl DispCollision {
             }
             true
         };
-        if !test(&mut sw, 0, t.n) {
-            return None;
-        }
         for k in 0..3 {
             let mut a = [0.0; 3];
             a[k] = 1.0;
             if !test(&mut sw, 1 + k, a) {
                 return None;
             }
+        }
+        if !test(&mut sw, 0, t.n) {
+            return None;
         }
         let mut ai = 4;
         for i in 0..3 {
@@ -377,6 +377,9 @@ impl DispCollision {
             return None;
         }
         if sw.start_frac >= 0.0 && dot(delta, sw.normal) > 0.0 {
+            return None;
+        }
+        if cs != ce && sw.start_frac <= DIST_EPSILON && dot(delta, t.n) >= 0.0 {
             return None;
         }
         Some(sw)
@@ -646,11 +649,12 @@ impl DispCollision {
             }
             let Some(sw) = Self::box_tri(t, cs, ce, ext) else { continue };
             if sw.start_frac < 0.0 && moving {
-                if !sw.startout {
+                if dot(delta, t.n) >= 0.0 {
                     continue;
                 }
                 if best.as_ref().map(|b| !b.startsolid && (0.0 < b.fraction || (0.0 == b.fraction && i < best_i))).unwrap_or(true) {
-                    best = Some(DispHit { fraction: 0.0, normal: t.n, startsolid: false, allsolid: false, studio: false, texinfo: -1 });
+                    let n = if sw.startout && sw.normal != [0.0; 3] { sw.normal } else { t.n };
+                    best = Some(DispHit { fraction: 0.0, normal: n, startsolid: false, allsolid: false, studio: false, texinfo: -1 });
                     best_i = i;
                 }
                 continue;

@@ -788,8 +788,14 @@ local function take_events(self, dmg)
 	local isply = self:IsPlayer()
 	local hp0 = self:Health()
 	local alive0 = isply and self:Alive() or hp0 > 0
-	local cls0, model0, pos0, ang0, vel0, skin0, eff0
-	if not isply then cls0, model0, pos0, ang0, vel0, skin0, eff0 = I.CLASSES[self] or "", self:GetModel(), self:GetPos(), self:GetAngles(), self:GetVelocity(), self:GetSkin(), self:GetEffects() end
+	local cls0, model0, pos0, ang0, vel0, skin0, eff0, col0, sc0
+	if not isply then
+		cls0, model0, pos0, ang0, vel0, skin0, eff0 = I.CLASSES[self] or "", self:GetModel(), self:GetPos(), self:GetAngles(), self:GetVelocity(), self:GetSkin(), self:GetEffects()
+		local c = self:GetColor()
+		col0 = c.r + c.g * 256 + c.b * 65536 + c.a * 16777216
+		if col0 >= 2147483648 then col0 = col0 - 4294967296 end
+		sc0 = self:GetModelScale()
+	end
 	local took = raw_take(self, dmg)
 	local attacker = dmg:GetAttacker()
 	local inflictor = dmg:GetInflictor()
@@ -809,7 +815,7 @@ local function take_events(self, dmg)
 			fire("entity_killed", { entindex_killed = idx, entindex_attacker = IsValid(attacker) and attacker:EntIndex() or 0, entindex_inflictor = IsValid(inflictor) and inflictor:EntIndex() or 0, damagebits = dmg:GetDamageType() })
 			local c = I.CLASSES[self] or ""
 			if c:sub(1, 5) == "prop_" or c:sub(1, 11) == "func_breaka" then
-				if I.prop_broken and gone then I.prop_broken(cls0, model0, pos0, ang0, attacker, inflictor, vel0, skin0, eff0) end
+				if I.prop_broken and gone then I.prop_broken(cls0, model0, pos0, ang0, attacker, inflictor, vel0, skin0, eff0, col0, sc0) end
 				fire("break_prop", { entindex = idx, userid = (IsValid(attacker) and attacker:IsPlayer()) and attacker:UserID() or 0 })
 			end
 		end

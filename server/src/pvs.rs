@@ -356,10 +356,11 @@ impl Transmit {
         let vis = self.vis.as_ref()?;
         let cm = self.collision.as_ref()?;
         let leaf = cm.leaf_at(eye)?;
-        if leaf.cluster < 0 {
-            return None;
-        }
-        let mut row = vis.pvs_row(leaf.cluster as usize)?.to_vec();
+        let mut row = if leaf.cluster < 0 {
+            vec![0u8; vis.pvs_row(0).map(|r| r.len()).unwrap_or(0)]
+        } else {
+            vis.pvs_row(leaf.cluster as usize)?.to_vec()
+        };
         if self.sky_cluster >= 0 {
             if let Some(sky) = vis.pvs_row(self.sky_cluster as usize) {
                 for (a, b) in row.iter_mut().zip(sky.iter()) {

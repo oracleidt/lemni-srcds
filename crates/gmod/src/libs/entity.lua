@@ -89,7 +89,7 @@ if __lemni_cfunc and E.ffifn then
 	if ft.trace and ft.texname and E.trace_n then
 		local ctr = cf(ft.trace, "int(*)(double*, const uint32_t*, int, int, int)")
 		local ctn = cf(ft.texname, "int(*)(uint32_t, const uint8_t**)")
-		local tb = __lemni_f64buf(32)
+		local tb = __lemni_f64buf(33)
 		local fhold, faddr = __lemni_f64buf(2048)
 		local fb = faddr and cf(faddr, "uint32_t*")
 		E.TRFHOLD = fhold
@@ -100,9 +100,9 @@ if __lemni_cfunc and E.ffifn then
 		if tb and fb and fstr and sp then
 			local RAWTEX = ""
 			local function rawfill(...)
-				local a, b, c, d, e2, f, g, h, i2, j2, k, l, m, n, o, q = raw_tn(...)
+				local a, b, c, d, e2, f, g, h, i2, j2, k, l, m, n, o, q, fl = raw_tn(...)
 				tb[16], tb[17], tb[18], tb[19], tb[20], tb[21], tb[22], tb[23] = a, b, c, d, e2, f, g, h
-				tb[24], tb[25], tb[26], tb[27], tb[28], tb[29], tb[30], tb[31] = i2, j2, k, -1, m, n, o, q
+				tb[24], tb[25], tb[26], tb[27], tb[28], tb[29], tb[30], tb[31], tb[32] = i2, j2, k, -1, m, n, o, q, fl
 				RAWTEX = l
 				return a, h
 			end
@@ -1462,6 +1462,11 @@ function __lemni_remove_now(self)
 	s.removed = true
 	call_ent(self, "OnRemove")
 	__lemni_hrun("EntityRemoved", self, false)
+	local dor = s.dor
+	if dor then
+		s.dor = nil
+		for _, e in ipairs(dor) do if IsValid(e) then e:Remove() end end
+	end
 	SCRIPTED[i] = nil
 	THINK_NEXT[i] = nil
 	local q = E.RMQ
@@ -2063,15 +2068,6 @@ function EntityMeta:DontDeleteOnRemove(e)
 	for k, v in ipairs(s.dor) do if v == e then table.remove(s.dor, k) return end end
 end
 
-local base_remove = EntityMeta.Remove
-function EntityMeta:Remove()
-	local s = STATE[self]
-	local dor = s and s.dor
-	base_remove(self)
-	if dor then
-		for _, e in ipairs(dor) do if IsValid(e) then e:Remove() end end
-	end
-end
 function PlayerMeta:SetClassID(id) local i = eidx(self) if i then E.setint(i, "prop:m_PlayerClass", math.floor(tonumber(id) or 0)) end end
 function PlayerMeta:GetClassID()
 	local i = eidx(self)
@@ -2441,7 +2437,7 @@ end
 E.SLOWT = {}
 E.slow_fill = function(...)
 	local r = { E.trace_n(...) }
-	for k = 1, 16 do E.SLOWT[15 + k] = r[k] end
+	for k = 1, 17 do E.SLOWT[15 + k] = r[k] end
 	E.SLOWTEX = r[12]
 	return r[1], r[8]
 end
@@ -2517,7 +2513,7 @@ local function do_trace(t, hull)
 	out.Hit = hit
 	out.StartSolid = ss
 	out.AllSolid = bit.band(bits, 2) ~= 0
-	out.FractionLeftSolid = 0
+	out.FractionLeftSolid = T[32] or 0
 	out.Contents = T[25]
 	out.Entity = entv
 	out.HitWorld = ent == 0
@@ -2639,7 +2635,7 @@ end
 function EntityMeta:PhysicsInitSphere(r)
 	r = tonumber(r) or 1
 	self:SetCollisionBounds(Vector(-r, -r, -r), Vector(r, r, r))
-	self:SetSolid(SOLID_BBOX or 2)
+	self:SetSolid(SOLID_VPHYSICS or 6)
 	self:SetMoveType(MOVETYPE_VPHYSICS or 6)
 	return true
 end
@@ -3540,14 +3536,6 @@ function PhysMeta:Wake()
 	if not d then return end
 	d.asleep = false
 	local e = d.ent
-	local cs = E.c_physstate
-	if cs and (d.bone or 0) == 0 then
-		local i = IDX[e]
-		if i and i >= 0 then
-			local st = cs(i)
-			if st > 0 and st < 8 and st % 8 < 4 and IsValid(e) then return end
-		end
-	end
 	local be = backend()
 	if be and IsValid(e) then be.wake(__lemni_bi(self, e)) end
 end

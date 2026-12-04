@@ -26,7 +26,7 @@ pub fn groups_collide(a: i32, b: i32) -> bool {
     if g0 == 10 || g1 == 10 {
         return false;
     }
-    if g0 == 0 && g1 == 20 {
+    if g1 == 20 {
         return false;
     }
     if g0 == 1 {

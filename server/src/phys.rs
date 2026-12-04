@@ -436,7 +436,7 @@ impl Game {
             let pos = crate::vehicle::abs_origin(&self.world, idx);
             let ang = self.abs_angles(idx);
             if let Some(p) = self.phys.as_mut() {
-                p.world.set_pos_ang(b, pos, ang);
+                p.world.reposition(b, pos, ang);
             }
             return;
         }
@@ -448,7 +448,9 @@ impl Game {
             return;
         }
         let old = p.world.get_pos_ang(b);
-        p.world.set_pos_ang(b, pos, ang);
+        if !p.world.reposition(b, pos, ang) {
+            return;
+        }
         p.world.wake(b);
         if let (Some((op, oa)), Some(c)) = (old, self.vehicles.map.get_mut(&idx).and_then(|v| v.ctrl.as_mut())) {
             c.teleport(&mut p.world, op, oa, pos, ang);
@@ -645,7 +647,7 @@ impl Game {
                 let targets: Vec<(BodyId, [f32; 3], [f32; 3])> = follow.into_iter().map(|(b, i)| (b, crate::vehicle::abs_origin(&self.world, i), self.abs_angles(i))).collect();
                 if let Some(p) = self.phys.as_mut() {
                     for (b, pos, ang) in targets {
-                        p.world.set_kinematic_target(b, pos, ang);
+                        p.world.follow_target(b, pos, ang);
                     }
                 }
             }

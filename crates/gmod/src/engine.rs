@@ -343,4 +343,5 @@ pub struct TraceHit {
     pub physics_bone: i32,
     pub hitbox: i32,
     pub hitbox_tested: bool,
+    pub fraction_left_solid: f32,
 }

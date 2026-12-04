@@ -159,6 +159,7 @@ pub fn register_core_cvars(r: &Registry, cfg: &LaunchConfig) {
     r.register("sv_airaccelerate", "10", n | rep, "");
     r.register("sv_maxvelocity", "3500", rep, "Maximum speed any ballistically moving object is allowed to attain per axis.");
     r.register("sv_stepsize", "18", n | rep, "");
+    r.register("sv_sticktoground", "1", n | rep, "Fixes flying up in the air off of slopes.");
     r.register("sv_noclipspeed", "5", n | rep, "");
     r.register("sv_noclipaccelerate", "5", n | rep, "");
     r.register("sv_clockcorrection_msecs", "60", n, "");
@@ -1209,6 +1210,7 @@ impl Server {
                 stepsize: self.cvars.float("sv_stepsize"),
                 noclipspeed: self.cvars.float("sv_noclipspeed"),
                 noclipaccelerate: self.cvars.float("sv_noclipaccelerate"),
+                stick_to_ground: self.cvars.get("sv_sticktoground").map(|v| v.value.trim() != "0").unwrap_or(true),
                 ..Default::default()
             },
             max_move: self.cvars.float("sv_max_usercmd_move_magnitude"),
@@ -1981,7 +1983,7 @@ impl Server {
             if let Some(rt) = &self.lua {
                 use gmod::EventValue as Ev;
                 let uid = self.clients[slot].as_ref().map(|c| c.user_id).unwrap_or(0) as i64;
-                rt.fire_game_event("player_say", &[("userid", Ev::Int(uid)), ("text", Ev::Str(out.clone())), ("teamonly", Ev::Int(team as i64)), ("priority", Ev::Int(1))]);
+                rt.fire_game_event_ex("player_say", &[("userid", Ev::Int(uid)), ("text", Ev::Str(out.clone())), ("teamonly", Ev::Int(team as i64)), ("priority", Ev::Int(1))], false);
             }
             let mut w = bitbuf::BitWriter::with_capacity(64);
             w.write_u8(slot as u8 + 1);

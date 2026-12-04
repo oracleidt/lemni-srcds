@@ -481,7 +481,9 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             let h = c.engine.lock().trace(&q);
             let bits = (h.startsolid as i32) | ((h.allsolid as i32) << 1) | ((h.hitbox_tested as i32) << 2);
             let pbhb = h.physics_bone.max(0) as f64 * 65536.0 + h.hitbox.max(0) as f64;
-            Ok((h.fraction as f64, h.endpos[0] as f64, h.endpos[1] as f64, h.endpos[2] as f64, h.normal[0] as f64, h.normal[1] as f64, h.normal[2] as f64, h.entity, bits, h.contents, h.surface_flags, h.texture.to_string(), h.hitgroup, h.surface_props, h.game_material, pbhb))
+            let tex = lua.create_string(h.texture.as_bytes())?;
+            let v: Vec<Value> = vec![Value::Number(h.fraction as f64), Value::Number(h.endpos[0] as f64), Value::Number(h.endpos[1] as f64), Value::Number(h.endpos[2] as f64), Value::Number(h.normal[0] as f64), Value::Number(h.normal[1] as f64), Value::Number(h.normal[2] as f64), Value::Integer(h.entity as _), Value::Integer(bits as _), Value::Integer(h.contents as _), Value::Integer(h.surface_flags as _), Value::String(tex), Value::Integer(h.hitgroup as _), Value::Integer(h.surface_props as _), Value::Integer(h.game_material as _), Value::Number(pbhb), Value::Number(h.fraction_left_solid as f64)];
+            Ok(mlua::MultiValue::from_vec(v))
         })?,
     )?;
     e.set(
