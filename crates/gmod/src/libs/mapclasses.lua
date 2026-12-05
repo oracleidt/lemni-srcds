@@ -517,11 +517,11 @@ ROT.cont = function(e, s, t, dt)
 	local a = lang(e)
 	local d = s.cur * dt
 	local na = Angle(a.p + s.axis.p * d, a.y + s.axis.y * d, a.r + s.axis.r * d)
-	na = Angle(na.p % 360, na.y % 360, na.r % 360)
 	local blocker = M.push_to(e, lpos(e), na)
 	if blocker and isvalid(blocker) and s.dmg ~= 0 then hurt(blocker, s.dmg, DMG_CRUSH, e, e) end
 	if s.stopatstart and s.target == 0 then
-		local diff = Vector(na.p - s.startang.p, na.y - s.startang.y, na.r - s.startang.r):Length()
+		local function ad(x) x = x % 360 if x > 180 then x = x - 360 end return x end
+		local diff = Vector(ad(na.p - s.startang.p), ad(na.y - s.startang.y), ad(na.r - s.startang.r)):Length()
 		if diff < abs(d) * 2 then
 			M.push_to(e, lpos(e), s.startang)
 			s.cur = 0

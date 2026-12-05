@@ -586,6 +586,10 @@ impl<'a> Mover<'a> {
         let changed = st.old_buttons ^ cmd.buttons;
         let pressed = changed & cmd.buttons;
         let released = changed & st.old_buttons;
+        if pressed & IN_DUCK != 0 && st.flags & FL_DUCKING != 0 && self.can_unduck(st) {
+            st.flags &= !FL_DUCKING;
+            st.ducking = false;
+        }
         let in_air = !st.on_ground();
         let in_duck = st.flags & FL_DUCKING != 0;
         if st.dead {
@@ -599,12 +603,8 @@ impl<'a> Mover<'a> {
                     st.ducktime = 1000.0;
                     st.ducking = true;
                 }
-                if st.ducking || in_duck {
-                    st.flags |= FL_ANIMDUCKING;
-                } else {
-                    st.flags &= !FL_ANIMDUCKING;
-                }
                 if st.ducking {
+                    st.flags |= FL_ANIMDUCKING;
                     let secs = (1000.0 - st.ducktime).max(0.0) * 0.001;
                     if secs > t_duck || in_duck || in_air {
                         self.finish_duck(st);
@@ -625,6 +625,7 @@ impl<'a> Mover<'a> {
                 }
                 if self.can_unduck(st) {
                     if st.ducking || in_duck {
+                        st.flags &= !FL_ANIMDUCKING;
                         let secs = (1000.0 - st.ducktime).max(0.0) * 0.001;
                         if secs > t_unduck || in_air {
                             self.finish_unduck(st);
@@ -641,9 +642,6 @@ impl<'a> Mover<'a> {
                     st.flags |= FL_DUCKING;
                 }
             }
-        }
-        if cmd.buttons & IN_DUCK == 0 && (st.flags & FL_DUCKING == 0 || self.can_unduck(st)) {
-            st.flags &= !FL_ANIMDUCKING;
         }
     }
 
@@ -1339,6 +1337,14 @@ impl<'a> Mover<'a> {
     }
 
     fn full_noclip(&self, c: &mut Ctx) {
+        let mut f = [c.fwd[0] * c.cmd.forwardmove, c.fwd[1] * c.cmd.forwardmove, c.fwd[2] * c.cmd.forwardmove];
+        let mut r = [c.right[0] * c.cmd.sidemove, c.right[1] * c.cmd.sidemove, c.right[2] * c.cmd.sidemove];
+        let mut u = [0.0, 0.0, if c.cmd.buttons & IN_JUMP != 0 { 1.0 } else { 0.0 }];
+        normalize(&mut f);
+        normalize(&mut r);
+        normalize(&mut u);
+        let mut wish = [f[0] + r[0] + u[0], f[1] + r[1] + u[1], f[2] + r[2] + u[2]];
+        normalize(&mut wish);
         let mut speed = self.s.noclipspeed * 100.0;
         if c.cmd.buttons & IN_SPEED != 0 {
             speed *= 3.0;
@@ -1346,23 +1352,7 @@ impl<'a> Mover<'a> {
         if c.cmd.buttons & IN_DUCK != 0 {
             speed *= 0.1;
         }
-        let up = c.cmd.upmove + if c.cmd.buttons & IN_JUMP != 0 { c.cmd.forwardmove.abs().max(c.cmd.sidemove.abs()).max(c.cmd.upmove.abs()).max(1.0) } else { 0.0 };
-        let m = c.cmd.forwardmove.abs().max(c.cmd.sidemove.abs()).max(up.abs());
-        let mut f = c.fwd;
-        let mut r = c.right;
-        normalize(&mut f);
-        normalize(&mut r);
-        if m <= 0.0 {
-            c.st.velocity = [0.0; 3];
-        } else {
-            let (fm, sm, um) = (c.cmd.forwardmove / m, c.cmd.sidemove / m, up / m);
-            let mut dir = [f[0] * fm + r[0] * sm, f[1] * fm + r[1] * sm, f[2] * fm + r[2] * sm + um];
-            if normalize(&mut dir) <= 0.0 {
-                c.st.velocity = [0.0; 3];
-            } else {
-                c.st.velocity = [dir[0] * speed, dir[1] * speed, dir[2] * speed];
-            }
-        }
+        c.st.velocity = [wish[0] * speed, wish[1] * speed, wish[2] * speed];
         let _ = (c.up, self.s.noclipaccelerate);
         for i in 0..3 {
             c.st.origin[i] += c.ft * c.st.velocity[i];

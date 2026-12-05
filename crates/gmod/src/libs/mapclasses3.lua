@@ -1051,6 +1051,7 @@ function __lemni_cleanup_map(dontSend, filters)
 		if not keep[d.cls] then
 			local ne = ents.Create(d.cls)
 			if isvalid(ne) then
+				if d.mcid then E.MCID[ne] = d.mcid end
 				for _, p in ipairs(d.kvlist) do if lower(p[1]) ~= "classname" then ne:SetKeyValue(p[1], p[2]) end end
 				local s = state(ne)
 				s.mapent = true
@@ -1066,6 +1067,7 @@ function __lemni_cleanup_map(dontSend, filters)
 	for _, ne in ipairs(made) do if isvalid(ne) then ne:Spawn() end end
 	M.end_batch()
 	for _, ne in ipairs(made) do if isvalid(ne) then ne:Activate() end end
+	if E.resolve_map_parents then E.resolve_map_parents() end
 	__lemni_cleanup_round = false
 end
 

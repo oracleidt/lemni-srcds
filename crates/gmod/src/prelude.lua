@@ -686,6 +686,10 @@ do
 		l[#l + 1] = fn
 	end
 	__lemni_ihook_run = run
+	function __lemni_prun(ev, ...)
+		local ok, a, b, c, d, e, f = xpcall(hook.Call, __lemni_errhandler, ev, gmod and gmod.GetGamemode and gmod.GetGamemode() or GAMEMODE, ...)
+		if ok then return a, b, c, d, e, f end
+	end
 	function __lemni_hrun(ev, ...)
 		run(ev, ...)
 		local ok, a, b, c, d, e, f = xpcall(hook.Call, __lemni_errhandler, ev, gmod and gmod.GetGamemode and gmod.GetGamemode() or GAMEMODE, ...)

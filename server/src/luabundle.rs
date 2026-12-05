@@ -559,6 +559,15 @@ local function runall(dir)
 		end
 	end
 end
+function B.autorun()
+	if B.autoran then return end
+	B.autoran = true
+	if notification == nil and require then pcall(require, "notification") end
+	runall("lua/autorun")
+	runall("lua/autorun/client")
+	runall("lua/postprocess")
+	runall("lua/matproxy")
+end
 function B.afterbase()
 	if B.based then return end
 	B.based = true
@@ -570,10 +579,7 @@ function B.afterbase()
 			if s then B.refresh(p, s) end
 		end)
 	end
-	runall("lua/autorun")
-	runall("lua/autorun/client")
-	runall("lua/postprocess")
-	runall("lua/matproxy")
+	B.autorun()
 	runall("lua/skins")
 end
 local function rethrow(d, ok, e, ...)
@@ -611,6 +617,7 @@ function B.run(p, v, ...)
 	if d == 0 and lower(p) == "lua/derma/init.lua" then
 		local r = { pcall(f, ...) }
 		pop(d)
+		B.autorun()
 		runall("lua/vgui")
 		if not r[1] then err(r[2], 0) end
 		return unpack(r, 2, table.maxn(r))
@@ -643,6 +650,7 @@ pub struct BundleFile {
     pub path: String,
     pub data: Vec<u8>,
     pub custom: bool,
+    pub chunk: Option<String>,
 }
 
 pub struct Bundle {
@@ -667,10 +675,11 @@ fn long_bracket(s: &str) -> usize {
     }
 }
 
-fn entry_text(path: &str, ver: &str, src: &str) -> String {
+fn entry_text(path: &str, ver: &str, src: &str, chunk: Option<&str>) -> String {
     let n = long_bracket(src);
     let eq = "=".repeat(n);
-    format!("S[\"{}\"]=[{eq}[\n{}]{eq}]\nV[\"{}\"]=\"{}\"\n", lua_escape(path), src, lua_escape(path), ver)
+    let cn = chunk.map(|c| format!("N[\"{}\"]=\"{}\"\n", lua_escape(path), lua_escape(c))).unwrap_or_default();
+    format!("S[\"{}\"]=[{eq}[\n{}]{eq}]\nV[\"{}\"]=\"{}\"\n{cn}", lua_escape(path), src, lua_escape(path), ver)
 }
 
 fn lua_escape(s: &str) -> String {
@@ -697,7 +706,7 @@ pub fn build(files: &[BundleFile], level: u32, pack_dir: Option<&str>) -> Option
             let raw = f.data.strip_suffix(&[0u8]).unwrap_or(&f.data);
             let Ok(src) = std::str::from_utf8(raw) else { return Some(None) };
             let ver = hex8(&sha2::Sha256::digest(raw));
-            let text = entry_text(&f.path, &ver, src);
+            let text = entry_text(&f.path, &ver, src, f.chunk.as_deref());
             if !use_pack && fits(&format!("{header}{text}"), level)? > limit {
                 return Some(None);
             }
@@ -828,7 +837,7 @@ pub fn build(files: &[BundleFile], level: u32, pack_dir: Option<&str>) -> Option
 
 pub fn input_key(files: &[BundleFile], level: u32, pack_dir: Option<&str>) -> String {
     let mut h = sha2::Sha256::new();
-    h.update(b"lemni-bundle-v3");
+    h.update(b"lemni-bundle-v4");
     h.update(level.to_le_bytes());
     h.update(pack_dir.unwrap_or("").as_bytes());
     h.update([0u8]);
@@ -838,6 +847,8 @@ pub fn input_key(files: &[BundleFile], level: u32, pack_dir: Option<&str>) -> St
         h.update(f.path.as_bytes());
         h.update((f.data.len() as u64).to_le_bytes());
         h.update(&f.data);
+        h.update(f.chunk.as_deref().unwrap_or("").as_bytes());
+        h.update([0u8]);
     }
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }

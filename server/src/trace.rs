@@ -5,6 +5,7 @@ use sendtable::Value;
 pub const CONTENTS_SOLID: i32 = 0x1;
 pub const CONTENTS_MONSTER: i32 = 0x2000000;
 pub const CONTENTS_DEBRIS: i32 = 0x4000000;
+pub const CONTENTS_MOVEABLE: i32 = 0x4000;
 pub const CONTENTS_HITBOX: i32 = 0x40000000;
 pub const SURF_SKY: i32 = 0x4;
 pub const SURF_HITBOX: i32 = 0x8000;
@@ -300,6 +301,27 @@ fn trace_candidates(g: &Game, bidx: &[ClassIdx]) -> std::sync::Arc<Vec<(u32, u32
                                     r = r.max(mn[k].abs()).max(mx[k].abs());
                                 }
                                 pre = (po as u32, r * 1.7321 + 2.0);
+                            }
+                        }
+                        if pre.1 < 0.0 {
+                            if let (Some(Value::Vector(o)), Some(body), Some(p)) = (e.values.get(po), g.phys_body(idx), g.phys.as_ref()) {
+                                if let Some((mut amn, mut amx)) = p.world.get_aabb(body) {
+                                    if p.world.is_sphere_body(body) {
+                                        if let Some(h) = g.phys_model_trace_hull(idx, body) {
+                                            for k in 0..3 {
+                                                amn[k] = amn[k].min(h.mins[k]);
+                                                amx[k] = amx[k].max(h.maxs[k]);
+                                            }
+                                        }
+                                    }
+                                    let mut r2 = 0.0f32;
+                                    for corner in 0..8 {
+                                        let c = [if corner & 1 == 0 { amn[0] } else { amx[0] }, if corner & 2 == 0 { amn[1] } else { amx[1] }, if corner & 4 == 0 { amn[2] } else { amx[2] }];
+                                        let d = (c[0] - o[0]).powi(2) + (c[1] - o[1]).powi(2) + (c[2] - o[2]).powi(2);
+                                        r2 = r2.max(d);
+                                    }
+                                    pre = (po as u32, r2.sqrt() + 4.0);
+                                }
                             }
                         }
                     }
@@ -654,7 +676,17 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                 continue;
             }
             let cix = &bidx[e.class];
-            if q.collision_group > 0 && !should_collide(q.collision_group, fi(e, cix.collision_group) as i32) {
+            let egroup = fi(e, cix.collision_group) as i32;
+            if !should_collide(q.collision_group.max(0), egroup) {
+                continue;
+            }
+            if egroup == 1 && q.mask & CONTENTS_DEBRIS == 0 {
+                continue;
+            }
+            if !(coi > 0 && matches!(fi(e, cix.solid_type), 1 | 6)) && q.mask & CONTENTS_MONSTER == 0 {
+                continue;
+            }
+            if q.mask & CONTENTS_MOVEABLE == 0 && fi(e, cix.movetype) == 7 {
                 continue;
             }
             let is_player = idx <= nplayers;

@@ -121,6 +121,10 @@ mod imp {
                     }
                 }
             }
+            crate::luawatch::crash_report(&mut |x: &[u8]| {
+                b.s(x);
+                b.flush();
+            });
             b.s(b"\n[Lemni] the module named above is the most likely cause of this crash\n");
             b.flush();
         }

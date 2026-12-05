@@ -28,6 +28,12 @@ const VEHICLE_SUBSTEPS: usize = 3;
 const SLICK_WALL_FRICTION: f32 = 0.2;
 pub(crate) const WHEEL_GROUND_DOT: f32 = 0.5;
 const VEHICLE_SUBSTEP_SPEED: f32 = 50.0;
+const SETTLE_EVERY: u32 = 33;
+const SETTLE_WINDOWS: u8 = 2;
+const SETTLE_MAX_SPEED: f32 = 4.0;
+const SETTLE_MAX_MOVE: f32 = 0.05;
+const SETTLE_MAX_SPIN: f32 = 0.15;
+const SETTLE_MAX_TURN: f32 = 0.004;
 const MAX_SPRING_RELATIVE_DAMPING: f32 = 1000.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -368,6 +374,8 @@ pub struct PhysWorld {
     water: Vec<(Vector, Vector)>,
     sim_time: f32,
     step_id: u32,
+    settle: HashMap<RigidBodyHandle, (Vector, Rotation, u8)>,
+    settle_steps: u32,
     max_events: usize,
     min_event_speed: f32,
     broken: Vec<BrokenConstraint>,
@@ -426,6 +434,8 @@ impl PhysWorld {
             water: Vec::new(),
             sim_time: 0.0,
             step_id: 1,
+            settle: HashMap::default(),
+            settle_steps: 0,
             max_events: 512,
             min_event_speed: 5.0 * INCHES_TO_METERS,
             broken: Vec::new(),
@@ -2063,6 +2073,83 @@ impl PhysWorld {
         if self.pairs.len() > 4096 {
             let now = self.sim_time;
             self.pairs.retain(|_, s| now - s.last_time < 5.0);
+        }
+        self.settle_steps += 1;
+        if self.settle_steps >= SETTLE_EVERY {
+            self.settle_steps = 0;
+            self.settle_sleep();
+        }
+    }
+
+    fn settle_sleep(&mut self) {
+        let max_v = SETTLE_MAX_SPEED * INCHES_TO_METERS;
+        let max_d = SETTLE_MAX_MOVE * INCHES_TO_METERS;
+        let mut next: HashMap<RigidBodyHandle, (Vector, Rotation, u8)> = HashMap::default();
+        let mut still: HashSet<RigidBodyHandle> = HashSet::default();
+        let active: Vec<RigidBodyHandle> = self.world.islands.active_bodies().collect();
+        for h in active {
+            let Some(b) = self.world.bodies.get(h) else { continue };
+            if !b.is_dynamic() || b.is_sleeping() || b.activation().normalized_linear_threshold < 0.0 || self.shadows.contains_key(&h) {
+                continue;
+            }
+            let p = b.translation();
+            let r = *b.rotation();
+            let calm = b.linvel().length() < max_v && b.angvel().length() < SETTLE_MAX_SPIN;
+            let n = match self.settle.get(&h) {
+                Some((p0, r0, n0)) if calm && (p - *p0).length() < max_d && r0.angle_between(r) < SETTLE_MAX_TURN => n0.saturating_add(1),
+                _ => 0,
+            };
+            if n >= SETTLE_WINDOWS {
+                still.insert(h);
+            }
+            next.insert(h, (p, r, n));
+        }
+        self.settle = next;
+        if still.is_empty() {
+            return;
+        }
+        let mut done: HashSet<RigidBodyHandle> = HashSet::default();
+        let starts: Vec<RigidBodyHandle> = still.iter().copied().collect();
+        for start in starts {
+            if done.contains(&start) {
+                continue;
+            }
+            let mut group = vec![start];
+            let mut seen: HashSet<RigidBodyHandle> = HashSet::default();
+            seen.insert(start);
+            let mut ok = true;
+            let mut i = 0;
+            while i < group.len() {
+                let h = group[i];
+                i += 1;
+                for (a, b, _, _) in self.world.impulse_joints.attached_joints(h) {
+                    let o = if a == h { b } else { a };
+                    if seen.insert(o) {
+                        let Some(ob) = self.world.bodies.get(o) else { continue };
+                        if !ob.is_dynamic() || ob.is_sleeping() {
+                            continue;
+                        }
+                        if !still.contains(&o) {
+                            ok = false;
+                        }
+                        group.push(o);
+                    }
+                }
+            }
+            for h in &group {
+                done.insert(*h);
+            }
+            if !ok {
+                continue;
+            }
+            for h in group {
+                if let Some(b) = self.world.bodies.get_mut(h) {
+                    if b.is_dynamic() {
+                        b.sleep();
+                    }
+                }
+                self.settle.remove(&h);
+            }
         }
     }
 

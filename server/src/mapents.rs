@@ -860,6 +860,10 @@ pub fn spawn_profile(game: &mut Game, idx: usize, cls: &str, e: &Entity) {
                 add_bits(game, idx, "m_usSolidFlags", FSOLID_NOT_SOLID);
             }
         }
+        "func_button" if spawnflags & 16384 != 0 => {
+            set(game, idx, "m_nSolidType", Value::Int(0));
+            add_bits(game, idx, "m_usSolidFlags", FSOLID_NOT_SOLID);
+        }
         "func_button" | "func_breakable" | "func_platrot" | "func_plat" | "func_guntarget" => {
             set(game, idx, "m_nSolidType", Value::Int(SOLID_BSP));
         }

@@ -50,7 +50,7 @@ local function sf(s) return s.sf or 0 end
 local function hasf(s, f) return band(s.sf or 0, f) ~= 0 end
 
 local function lpos(e) local i = IDX[e] local x, y, z = E.get(i, "prop:m_vecOrigin") return Vector(x or 0, y or 0, z or 0) end
-local function lang(e) local i = IDX[e] local x, y, z = E.get(i, "prop:m_angRotation") return Angle(x or 0, y or 0, z or 0) end
+local function lang(e) local i = IDX[e] local x, y, z = E.get(i, "prop:m_angRotation") if x == nil and i then local a = e:GetLocalAngles() return Angle(a.p, a.y, a.r) end return Angle(x or 0, y or 0, z or 0) end
 local function setprop(e, k, v)
 	local i = IDX[e]
 	if not i then return false end
@@ -562,7 +562,7 @@ local function run_pending_inits()
 		local s = state(e)
 		local copy = {}
 		for _, kv in ipairs(x[2]) do copy[#copy + 1] = { kv[1], kv[2] } end
-		MAPDATA[#MAPDATA + 1] = { cls = CLASSES[e], kvlist = copy }
+		MAPDATA[#MAPDATA + 1] = { cls = CLASSES[e], kvlist = copy, mcid = E.MCID[e], ent = not E.MCID[e] and e or nil }
 		s.mapent = true
 		s.kvlist = {}
 		s.lkv = {}
@@ -699,7 +699,30 @@ function __lemni_touch(starts, ends, stays)
 	for i = 1, #stays, 2 do touch_dispatch(1, wrap(stays[i]), wrap(stays[i + 1])) end
 end
 
-__lemni_map_ents_ready = function() run_pending_inits() end
+E.resolve_map_parents = function()
+	for _, e in ipairs(ents.GetAll()) do
+		if e:MapCreationID() >= 0 and not isvalid(e:GetParent()) then
+			local kv = e:GetKeyValues()
+			local pn = kv and kv.parentname
+			if type(pn) == "string" and pn ~= "" then
+				local name, att = pn:match("^([^,]+),(.+)$")
+				local par = find_by_name(name or pn)[1]
+				if isvalid(par) and par ~= e then
+					e:SetParent(par)
+					if att then
+						local a = par:LookupAttachment(att)
+						if a and a > 0 then
+							e:SetParent(par, a)
+							e:SetLocalPos(Vector(0, 0, 0))
+							e:SetLocalAngles(Angle(0, 0, 0))
+						end
+					end
+				end
+			end
+		end
+	end
+end
+__lemni_map_ents_ready = function() run_pending_inits() E.resolve_map_parents() end
 function __lemni_io_tick(t)
 	run_pending_inits()
 	local dt = engine.TickInterval()
@@ -748,13 +771,27 @@ local function end_batch()
 	end
 end
 local function clear_queue() for i = #QUEUE, 1, -1 do QUEUE[i] = nil end end
+function __lemni_map_created_ids(t)
+	local M2 = E.MCID
+	for idx, id in pairs(t) do
+		local e = wrap(idx)
+		if IsValid(e) or idx == 0 then M2[e] = id end
+	end
+	for _, d in ipairs(MAPDATA) do
+		if d.ent then
+			if M2[d.ent] then d.mcid = M2[d.ent] end
+			d.ent = nil
+		end
+	end
+end
 local prev_spawn_sent = __lemni_spawn_map_ent
 function __lemni_spawn_map_ent(class, kv)
 	local copy = {}
 	for _, p in ipairs(kv) do copy[#copy + 1] = { p[1], p[2] } end
-	MAPDATA[#MAPDATA + 1] = { cls = class, kvlist = copy, sent = true }
+	local d = { cls = class, kvlist = copy, sent = true }
+	MAPDATA[#MAPDATA + 1] = d
 	local idx = prev_spawn_sent(class, kv)
-	if idx and idx >= 0 then local e = wrap(idx) if IsValid(e) then state(e).mapent = true end end
+	if idx and idx >= 0 then local e = wrap(idx) if IsValid(e) then state(e).mapent = true d.ent = e end end
 	return idx
 end
 

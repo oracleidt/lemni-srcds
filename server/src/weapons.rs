@@ -192,10 +192,10 @@ impl Game {
         ] {
             self.world.set(w, k, Value::Int(v));
         }
-        if wm > 0 {
-            self.world.set(w, "m_nModelIndex", Value::Int(wm));
-        } else if vm > 0 {
+        if vm > 0 {
             self.world.set(w, "m_nModelIndex", Value::Int(vm));
+        } else if wm > 0 {
+            self.world.set(w, "m_nModelIndex", Value::Int(wm));
         }
         if let Some(ew) = engine_weapon(&cls) {
             if geti(self, w, "m_iPrimaryAmmoType") == 0 {

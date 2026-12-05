@@ -607,7 +607,16 @@ impl DispCollision {
             (std::mem::take(&mut c.0), std::mem::take(&mut c.1), c.2)
         });
         cand.clear();
-        self.candidates(start, end, [mins[0] - 1.0, mins[1] - 1.0], [maxs[0] + 1.0, maxs[1] + 1.0], blo, bhi, &mut cand, &mut stamp, gen);
+        let mut cend = end;
+        if maxf < 1.0 {
+            let f = (maxf + 1e-3).min(1.0);
+            for k in 0..3 {
+                cend[k] = start[k] + (end[k] - start[k]) * f;
+                blo[k] = blo[k].max(start[k].min(cend[k]) + mins[k] - 1.0);
+                bhi[k] = bhi[k].min(start[k].max(cend[k]) + maxs[k] + 1.0);
+            }
+        }
+        self.candidates(start, cend, [mins[0] - 1.0, mins[1] - 1.0], [maxs[0] + 1.0, maxs[1] + 1.0], blo, bhi, &mut cand, &mut stamp, gen);
         let mut best_i = u32::MAX;
         let rank = |b: &DispHit| if b.allsolid { 0u8 } else if b.startsolid { 1 } else { 2 };
         let off = [(maxs[0] + mins[0]) * 0.5, (maxs[1] + mins[1]) * 0.5, (maxs[2] + mins[2]) * 0.5];
@@ -620,7 +629,22 @@ impl DispCollision {
         let up = moving && ce[2] >= cs[2];
         let down = moving && ce[2] <= cs[2];
         let mut best: Option<DispHit> = None;
+        let mut order: Vec<(f32, u32)> = Vec::with_capacity(cand.len());
         for &i in &cand {
+            let t = &self.tris[i as usize];
+            let lo = [t.lo[0] - ext[0] - 1.0, t.lo[1] - ext[1] - 1.0, t.lo[2] - ext[2] - 1.0];
+            let hi = [t.hi[0] + ext[0] + 1.0, t.hi[1] + ext[1] + 1.0, t.hi[2] + ext[2] + 1.0];
+            if let Some(te) = seg_enter(cs, delta, lo, hi) {
+                order.push((te, i));
+            }
+        }
+        order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        for &(te, i) in &order {
+            if let Some(b) = best.as_ref() {
+                if !b.startsolid && te > b.fraction + 1e-4 {
+                    break;
+                }
+            }
             let t = &self.tris[i as usize];
             if (up && t.hi[2] < zbot) || (down && t.lo[2] > ztop) {
                 continue;
@@ -642,6 +666,13 @@ impl DispCollision {
                         best_i = i;
                     }
                 }
+                continue;
+            }
+            let pr = ext[0] * t.n[0].abs() + ext[1] * t.n[1].abs() + ext[2] * t.n[2].abs() + 1.0;
+            let pd = dot(t.v[0], t.n);
+            let d0 = dot(cs, t.n) - pd;
+            let d1 = dot(ce, t.n) - pd;
+            if (d0 > pr && d1 > pr) || (d0 < -pr && d1 < -pr) {
                 continue;
             }
             let Some(sw) = Self::box_tri(t, cs, ce, ext) else { continue };
@@ -817,4 +848,28 @@ mod tests {
         }
         assert!(hits > 1000, "too few hits {hits}");
     }
+}
+
+fn seg_enter(o: [f32; 3], d: [f32; 3], lo: [f32; 3], hi: [f32; 3]) -> Option<f32> {
+    let mut t0 = 0.0f32;
+    let mut t1 = 1.0f32;
+    for k in 0..3 {
+        if d[k].abs() < 1e-12 {
+            if o[k] < lo[k] || o[k] > hi[k] {
+                return None;
+            }
+            continue;
+        }
+        let inv = 1.0 / d[k];
+        let (mut a, mut b) = ((lo[k] - o[k]) * inv, (hi[k] - o[k]) * inv);
+        if a > b {
+            std::mem::swap(&mut a, &mut b);
+        }
+        t0 = t0.max(a);
+        t1 = t1.min(b);
+        if t0 > t1 {
+            return None;
+        }
+    }
+    Some(t0)
 }

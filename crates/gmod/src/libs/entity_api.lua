@@ -339,7 +339,7 @@ local function nw2push(i, kind, k, v)
 	elseif kind == "String" then E.setstr(i, key, v) end
 end
 
-local function nw2hook(e, k, o, v) hook.Run("EntityNetworkedVarChanged", e, k, o, v) end
+local function nw2hook(e, k, o, v) __lemni_prun("EntityNetworkedVarChanged", e, k, o, v) end
 local function nw2set(self, kind, k, v)
 	local i = ix(self)
 	if not i then return end
@@ -409,7 +409,6 @@ for _, kind in ipairs({ "Angle", "Bool", "Entity", "Float", "Int", "String", "Ve
 	local base = EntityMeta["SetNW" .. kind]
 	local setter = function(self, k, v)
 		k = tostring(k)
-		if kind ~= "Var" then v = conv(kind, v) end
 		local t = NWVARS[self]
 		local old = t and t[k]
 		local p = NWP[self] and NWP[self][k]
@@ -419,8 +418,6 @@ for _, kind in ipairs({ "Angle", "Bool", "Entity", "Float", "Int", "String", "Ve
 	EntityMeta["SetNW" .. kind] = setter
 	EntityMeta["SetNetworked" .. kind] = setter
 end
-local getint = EntityMeta.GetNWInt
-function EntityMeta:GetNWInt(k, def) local v = getint(self, k, def) if type(v) == "number" then return floor(v) end return v end
 EntityMeta.GetNetworkedInt = EntityMeta.GetNWInt
 EntityMeta.SetNetworkedNumber = EntityMeta.SetNWFloat
 EntityMeta.GetNetworkedNumber = EntityMeta.GetNWFloat
@@ -473,7 +470,7 @@ end
 function EntityMeta:SetNetworkOrigin(v) self:SetPos(v) end
 function EntityMeta:SetNetworkAngles(a) self:SetAngles(a) end
 function EntityMeta:SetLocalVelocity(v) self:SetVelocity(v) end
-function EntityMeta:SetAbsVelocity(v) self:SetVelocity(v) end
+function EntityMeta:SetAbsVelocity(v) local i = IDX[self] if i and i >= 1 and self:IsPlayer() then E.setvec(i, "velocity", v.x, v.y, v.z) else self:SetVelocity(v) end end
 function EntityMeta:GetBaseVelocity()
 	local i = ix(self)
 	if not i then return V(0, 0, 0) end
@@ -1319,8 +1316,9 @@ function EntityMeta:FindTransitionSequence(cur, goal)
 	local a, b = m.sequences[(tonumber(cur) or -1) + 1], m.sequences[(tonumber(goal) or -1) + 1]
 	if not a or not b then return goal end
 	if a.exit == b.entry or (a.exit or 0) == 0 or (b.entry or 0) == 0 then return goal end
-	for k, s in ipairs(m.sequences) do
-		if s.entry == a.exit and s.exit == b.entry then return k - 1 end
+	local en, ex = m.seqentry, m.seqexit
+	for k = 1, m.seqcount do
+		if en[k] == a.exit and ex[k] == b.entry then return k - 1 end
 	end
 	return goal
 end

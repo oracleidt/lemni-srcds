@@ -8,6 +8,7 @@ pub struct DirIndex {
     pub root: PathBuf,
     files: HashMap<String, (PathBuf, u64, u64)>,
     dirs: HashSet<String>,
+    dir_names: HashMap<String, String>,
     children: OnceLock<HashMap<String, (Vec<String>, Vec<String>)>>,
     neg: parking_lot::Mutex<HashMap<String, std::time::Instant>>,
 }
@@ -16,6 +17,7 @@ impl DirIndex {
     pub fn build(root: &Path) -> std::io::Result<Self> {
         let mut files = HashMap::new();
         let mut dirs = HashSet::new();
+        let mut dir_names = HashMap::new();
         dirs.insert(String::new());
         let mut stack = vec![(root.to_path_buf(), String::new())];
         while let Some((dir, rel)) = stack.pop() {
@@ -33,6 +35,7 @@ impl DirIndex {
                     if rel.is_empty() && (name.eq_ignore_ascii_case("addons") || name.eq_ignore_ascii_case("download") || name.eq_ignore_ascii_case("cache")) {
                         continue;
                     }
+                    dir_names.insert(normalize(&r), name.clone());
                     dirs.insert(normalize(&r));
                     stack.push((e.path(), r));
                 } else if let Ok(md) = e.metadata() {
@@ -41,7 +44,7 @@ impl DirIndex {
                 }
             }
         }
-        Ok(Self { root: root.to_path_buf(), files, dirs, children: OnceLock::new(), neg: parking_lot::Mutex::new(HashMap::new()) })
+        Ok(Self { root: root.to_path_buf(), files, dirs, dir_names, children: OnceLock::new(), neg: parking_lot::Mutex::new(HashMap::new()) })
     }
 
     pub fn len(&self) -> usize {
@@ -136,16 +139,18 @@ impl DirIndex {
                 Some(i) => (k[..i].to_string(), k[i + 1..].to_string()),
                 None => (String::new(), k.to_string()),
             };
-            for k in self.files.keys() {
+            for (k, v) in self.files.iter() {
                 let (d, n) = split(k);
-                m.entry(d).or_default().0.push(n);
+                let orig = v.0.file_name().map(|f| f.to_string_lossy().to_string()).filter(|f| f.eq_ignore_ascii_case(&n)).unwrap_or(n);
+                m.entry(d).or_default().0.push(orig);
             }
             for k in &self.dirs {
                 if k.is_empty() {
                     continue;
                 }
                 let (d, n) = split(k);
-                m.entry(d).or_default().1.push(n);
+                let orig = self.dir_names.get(k).filter(|f| f.eq_ignore_ascii_case(&n)).cloned().unwrap_or(n);
+                m.entry(d).or_default().1.push(orig);
             }
             m
         })
@@ -171,7 +176,7 @@ impl DirIndex {
         let real = if dir.is_empty() { self.root.clone() } else { self.root.join(dir) };
         if let Ok(rd) = std::fs::read_dir(&real) {
             for e in rd.flatten() {
-                let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+                let n = e.file_name().to_string_lossy().to_string();
                 if e.file_type().map(|t| t.is_dir() || (t.is_symlink() && e.path().is_dir())).unwrap_or(false) {
                     dirs.insert(n);
                 } else {

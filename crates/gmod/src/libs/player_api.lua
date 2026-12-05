@@ -248,7 +248,7 @@ function PlayerMeta:GetPlayerInfo()
 end
 function PlayerMeta:GetPreferredCarryAngles(ent)
 	if not IsValid(ent) then return nil end
-	local r = hook.Run("GetPreferredCarryAngles", ent, self)
+	local r = __lemni_prun("GetPreferredCarryAngles", ent, self)
 	if r ~= nil then return r end
 	local t = TABLES[ent]
 	local f = t and rawget(t, "GetPreferredCarryAngles")
@@ -312,7 +312,7 @@ function PlayerMeta:Say(text, teamonly)
 	text = tostring(text or "")
 	local out = text
 	if hook and hook.Run then
-		local r = hook.Run("PlayerSay", self, text, teamonly and true or false)
+		local r = __lemni_prun("PlayerSay", self, text, teamonly and true or false)
 		if type(r) == "string" then out = r end
 	end
 	if out == "" then return end
@@ -560,7 +560,7 @@ function PlayerMeta:PickupObject(ent)
 	if self:InVehicle() then return end
 	if self:GetGroundEntity() == ent then return end
 	if not __lemni_can_pickup(self, ent, 35, 128) then return end
-	if hook.Run("AllowPlayerPickup", self, ent) == false then return end
+	if __lemni_prun("AllowPlayerPickup", self, ent) == false then return end
 	local phys = ent:GetPhysicsObject()
 	if not IsValid(phys) then return end
 	if not carry_hide_weapon(self, true) then return end
@@ -674,7 +674,7 @@ local function grab_update(p, c)
 	local ang = to_world_space(c.angps, p)
 	local pref = p.GetPreferredCarryAngles and p:GetPreferredCarryAngles(ent) or nil
 	if hook.Run then
-		local hp = hook.Run("GetPreferredCarryAngles", ent, p)
+		local hp = __lemni_prun("GetPreferredCarryAngles", ent, p)
 		if hp then pref = hp end
 	end
 	if pref then ang = to_world_space(pref, p) end
@@ -771,7 +771,7 @@ function __lemni_impulse(idx, imp)
 			if now >= (s.nextspray or 0) then
 				local eye = ply:EyePos()
 				local tr = util.TraceLine({ start = eye, endpos = eye + ply:GetAimVector() * 128, filter = ply, mask = MASK_SOLID_BRUSHONLY or 16395 })
-				if tr.Hit and not tr.HitSky and hook.Run("PlayerSpray", ply) ~= true then
+				if tr.Hit and not tr.HitSky and __lemni_prun("PlayerSpray", ply) ~= true then
 					s.nextspray = now + (GetConVarNumber and GetConVarNumber("decalfrequency") or 10)
 					ply:SprayDecal(eye, eye + ply:GetAimVector() * 128)
 				end
@@ -824,9 +824,9 @@ local function take_events(self, dmg)
 end
 function EntityMeta:TakeDamageInfo(dmg)
 	if not IsValid(self) and self ~= game.GetWorld() then return end
-	if hook.Run("EntityTakeDamage", self, dmg) == true then return end
+	if __lemni_prun("EntityTakeDamage", self, dmg) == true then return end
 	local took = take_events(self, dmg) == true
-	hook.Run("PostEntityTakeDamage", self, dmg, took)
+	__lemni_prun("PostEntityTakeDamage", self, dmg, took)
 end
 
 local raw_setteam = PlayerMeta.SetTeam
@@ -855,10 +855,11 @@ function PlayerMeta:IPAddress()
 	return raw_ipaddress(self)
 end
 local raw_uniqueid = PlayerMeta.UniqueID
+local raw_engine_nick = PlayerMeta.Nick
 local BOTUID = setmetatable({}, { __mode = "k" })
 function PlayerMeta:UniqueID()
 	if self:IsBot() then
-		local n = self:Nick()
+		local n = raw_engine_nick(self)
 		local c = BOTUID[self]
 		if c and c[1] == n then return c[2] end
 		local r = util.CRC(n)
@@ -878,7 +879,7 @@ function __lemni_create_engine_bot(name)
 end
 function __lemni_engine_bot_think(i)
 	local p = Entity(i)
-	if IsValid(p) and not p:Alive() then hook.Run("PlayerDeathThink", p) end
+	if IsValid(p) and not p:Alive() then __lemni_prun("PlayerDeathThink", p) end
 end
 do
 	local BOTDATA = setmetatable({}, { __mode = "k" })
@@ -991,10 +992,10 @@ function player.CreateNextBot(name)
 	fire("player_connect", { name = name, index = i - 1, userid = p:UserID(), networkid = "BOT", address = "none", bot = 1 })
 	fire("player_connect_client", { name = name, index = i - 1, userid = p:UserID(), networkid = "BOT", bot = 1 })
 	if hook and hook.Run then
-		hook.Run("PlayerConnect", name, "none")
+		__lemni_prun("PlayerConnect", name, "none")
 		__lemni_hrun("OnEntityCreated", p)
 		__lemni_fire_pending_created()
-		hook.Run("PlayerAuthed", p, "BOT", p:UniqueID())
+		__lemni_prun("PlayerAuthed", p, "BOT", p:UniqueID())
 		__lemni_hrun("PlayerInitialSpawn", p, false)
 	end
 	p:Spawn()
@@ -1119,7 +1120,7 @@ local function can_pickup(ply, ent)
 	if ply:GetGroundEntity() == ent then return false end
 	local p = ent:GetPhysicsObject()
 	if IsValid(p) and p:HasGameFlag(FVPHYSICS_PLAYER_HELD or 4) then return false end
-	if hook.Run("GravGunPickupAllowed", ply, ent) == false then return false end
+	if __lemni_prun("GravGunPickupAllowed", ply, ent) == false then return false end
 	local maxmass = cv("physcannon_maxmass", 250)
 	if ent:GetClass() == "prop_combine_ball" then maxmass = 0 end
 	return __lemni_can_pickup(ply, ent, maxmass, 0)

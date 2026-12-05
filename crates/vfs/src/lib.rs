@@ -444,8 +444,10 @@ impl Vfs {
                 m.list(full, &mut files, &mut dirs);
             }
         }
-        let f: Vec<String> = files.into_iter().filter(|n| wildcard(mask, n)).collect();
-        let d: Vec<String> = dirs.into_iter().filter(|n| wildcard(mask, n)).collect();
+        let mut seen = std::collections::HashSet::new();
+        let f: Vec<String> = files.into_iter().filter(|n| wildcard(mask, &n.to_ascii_lowercase()) && seen.insert(n.to_ascii_lowercase())).collect();
+        let mut seen = std::collections::HashSet::new();
+        let d: Vec<String> = dirs.into_iter().filter(|n| wildcard(mask, &n.to_ascii_lowercase()) && seen.insert(n.to_ascii_lowercase())).collect();
         (f, d)
     }
 }

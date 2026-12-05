@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
+const UDP_HEADER_BYTES: f32 = 28.0;
 pub const PROTOCOL_VERSION: u32 = 24;
 pub const PRODUCT_VERSION: &str = "2026.04.29";
 pub const ENGINE_BUILD: u32 = 10215;
@@ -816,7 +817,7 @@ impl Server {
         let mut made_plain = false;
         if self.lua_synced == (0, 0) && self.cvars.bool("sv_lua_bundle") {
             let level = self.luasend.level(&self.cvars);
-            let inputs: Vec<crate::luabundle::BundleFile> = rows.iter().filter_map(|(p, h)| self.luasend.data_of(h).map(|d| { let custom = crate::luasend::is_custom(&self.vfs, p); crate::luabundle::BundleFile { path: p.clone(), data: d, custom } })).collect();
+            let inputs: Vec<crate::luabundle::BundleFile> = rows.iter().filter_map(|(p, h)| self.luasend.data_of(h).map(|d| { let custom = crate::luasend::is_custom(&self.vfs, p); crate::luabundle::BundleFile { path: p.clone(), data: d, custom, chunk: crate::luasend::addon_chunk(&self.vfs, p) } })).collect();
             let t0 = Instant::now();
             let pack_dir = (self.cvars.bool("sv_allowdownload") && self.cvars.string("sv_downloadurl").trim().is_empty()).then(|| self.pack_dir());
             let key = crate::luabundle::input_key(&inputs, level, pack_dir.as_deref());
@@ -1460,9 +1461,6 @@ impl Server {
             if c.impulse != 0 && !noclip_req {
                 impulses.push(c.impulse);
             }
-            if noclip_req {
-                impulses.push(154);
-            }
             {
                 let mut g = self.game.lock();
                 let mut observer_cmd: Option<proto::usercmd::UserCmd> = None;
@@ -1557,6 +1555,9 @@ impl Server {
                     }
                 }
             }
+            if noclip_req {
+                self.noclip_toggle(slot);
+            }
         }
         if let Some((rt, _, _, _)) = &lua {
             rt.shared.lock().curtime = self.net_tick as f64 * self.cfg.interval() as f64;
@@ -1576,9 +1577,7 @@ impl Server {
         near.clear();
         self.near_buf = near;
         for imp in impulses {
-            if imp == 154 {
-                self.client_command(slot, "noclip");
-            } else if let Some(rt) = &self.lua {
+            if let Some(rt) = &self.lua {
                 let _ = rt.call_global("__lemni_impulse", (idx, imp as i32));
             }
         }
@@ -1591,6 +1590,29 @@ impl Server {
         }
         if let (Some(w), Some(rt)) = (sel, &self.lua) {
             let _ = rt.call_global("__lemni_select_weapon", (slot as u32 + 1, w));
+        }
+    }
+
+    fn noclip_toggle(&self, slot: usize) {
+        if self.game.lock().vehicle_of_driver(slot + 1).is_some() {
+            return;
+        }
+        let cur = self.game.lock().players.get(slot).and_then(|p| p.as_ref()).map(|p| p.mv.movetype).unwrap_or(0);
+        let want = cur != movement::MOVETYPE_NOCLIP;
+        let mut allow = self.cvars.bool("sbox_noclip");
+        if let Some(rt) = &self.lua {
+            let ply = rt.entity_value(slot as u32 + 1);
+            let r = rt.hook_call("PlayerNoClip", (ply, want));
+            if let Some(mlua::Value::Boolean(b)) = r.into_iter().next() {
+                allow = b;
+            }
+        }
+        if allow {
+            let mut g = self.game.lock();
+            if let Some(Some(p)) = g.players.get_mut(slot) {
+                p.mv.movetype = if want { movement::MOVETYPE_NOCLIP } else { movement::MOVETYPE_WALK };
+            }
+            g.sync_player_props(slot);
         }
     }
 
@@ -1923,25 +1945,7 @@ impl Server {
             }
             "vmodenable" | "vban" | "spec_mode" | "spec_next" | "spec_prev" | "menuselect" | "joingame" => {}
             "noclip" if self.game.lock().vehicle_of_driver(slot + 1).is_some() => {}
-            "noclip" => {
-                let cur = self.game.lock().players.get(slot).and_then(|p| p.as_ref()).map(|p| p.mv.movetype).unwrap_or(0);
-                let want = cur != movement::MOVETYPE_NOCLIP;
-                let mut allow = self.cvars.bool("sbox_noclip");
-                if let Some(rt) = &self.lua {
-                    let ply = rt.entity_value(slot as u32 + 1);
-                    let r = rt.hook_call("PlayerNoClip", (ply, want));
-                    if let Some(mlua::Value::Boolean(b)) = r.into_iter().next() {
-                        allow = b;
-                    }
-                }
-                if allow {
-                    let mut g = self.game.lock();
-                    if let Some(Some(p)) = g.players.get_mut(slot) {
-                        p.mv.movetype = if want { movement::MOVETYPE_NOCLIP } else { movement::MOVETYPE_WALK };
-                    }
-                    g.sync_player_props(slot);
-                }
-            }
+            "noclip" => self.noclip_toggle(slot),
             _ if self.lua_stock_cmd(Some(slot), &cmd, &toks[1..]) => {}
             _ => {
                 let is_lua = self.cvars.command(&cmd).is_some_and(|c| c.flags & cvar::flags::LUA_SERVER != 0);
@@ -2505,6 +2509,7 @@ impl Server {
     }
 
     pub fn change_level(&mut self, map: &str) {
+        crate::luawatch::disarm();
         let path = self.cfg.game_dir.join("maps").join(format!("{map}.bsp"));
         let vpath = format!("maps/{map}.bsp");
         let opened = if path.is_file() {
@@ -2920,8 +2925,8 @@ impl Server {
                     rate = rate.min(maxrate);
                 }
                 let upd = c.update_rate.clamp(minupd, maxupd);
-                let wait = (bytes / rate).max(1.0 / upd - 0.001);
-                let base = if c.next_send + Duration::from_millis(250) < wall { wall } else { c.next_send.max(wall - Duration::from_millis(15)) };
+                let wait = ((bytes + UDP_HEADER_BYTES) / rate).max(1.0 / upd - 0.001);
+                let base = c.next_send.max(wall);
                 c.next_send = base + Duration::from_secs_f32(wait.min(1.0));
             }
         };
@@ -3032,6 +3037,28 @@ impl Server {
         rt.set_engine(Box::new(crate::game::GameEngine(self.game.clone())));
         gmod::set_direct_engine(Some(Arc::new(crate::game::GameEngine(self.game.clone())) as gmod::DirectEngine));
         let gm = self.cvars.string("gamemode");
+        {
+            let mut lp: *mut std::ffi::c_void = std::ptr::null_mut();
+            unsafe {
+                let _ = rt.lua.exec_raw::<()>((), |l| lp = l as *mut std::ffi::c_void);
+            }
+            crate::luawatch::set_state(lp);
+            let q = crate::luawatch::load_quarantine();
+            if !q.is_empty() {
+                if let Ok(t) = rt.lua.create_table() {
+                    for (i, (s, a, b)) in q.iter().enumerate() {
+                        if let Ok(e) = rt.lua.create_table() {
+                            let _ = e.raw_set(1, s.as_str());
+                            let _ = e.raw_set(2, *a);
+                            let _ = e.raw_set(3, *b);
+                            let _ = t.raw_set(i + 1, e);
+                        }
+                    }
+                    let _ = rt.lua.globals().set("__lemni_quarantine", t);
+                }
+                warn!("{} hooks or timers are quarantined because they crashed or froze the server before (data/lemni_quarantine.txt)", q.len());
+            }
+        }
         let t = Instant::now();
         vfs::set_frozen(true);
         let ok = rt.boot_server(&gm);
@@ -3059,6 +3086,7 @@ impl Server {
         let tick_interval = Duration::from_secs_f64(1.0 / self.cfg.tickrate as f64);
         let mut next = Instant::now();
         while !self.quit && !crate::watchdog::close_requested() {
+            crate::luawatch::beat();
             crate::steam::frame(self);
             while let Ok(line) = self.console_rx.try_recv() {
                 self.exec(&line);
@@ -3131,6 +3159,14 @@ impl Server {
             let mut pd = self.pdetail;
             let pd_before = self.pdetail;
             if let Some(rt) = &self.lua {
+                for c in crate::luawatch::take_pending() {
+                    crate::luawatch::note_added();
+                    warn!("the hook or timer defined at {}:{} froze the server ({}) and was removed (data/lemni_quarantine.txt)", c.source, c.first, c.at);
+                    let _ = rt.call_global("__lemni_quarantine_add", (c.source.clone(), c.first, c.last));
+                }
+                if crate::luawatch::quarantine_count() > 0 && self.net_tick % 128 == 0 {
+                    let _ = rt.call_global("__lemni_quarantine_scan", ());
+                }
                 let now = self.net_tick as f64 * self.cfg.interval() as f64;
                 rt.think_at(now, self.frame_time as f64, self.net_tick as u64);
                 rt.hook_call("Think", ());

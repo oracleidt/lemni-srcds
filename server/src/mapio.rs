@@ -77,6 +77,7 @@ impl Server {
                 if let Some(idx) = e.index {
                     st.ent_map.insert(idx, i);
                     g.map_entities.insert(idx);
+                    g.world.set(idx, "m_iMapCreatedID", Value::Int(1235 + i as i32));
                 }
             }
             let hw = g.world.high_water;
@@ -88,6 +89,16 @@ impl Server {
             }
         }
         if let Some(rt) = &self.lua {
+            if let (Ok(f), Ok(t)) = (gmod::ienv(&rt.lua).get::<Function>("__lemni_map_created_ids"), rt.lua.create_table()) {
+                for (i, e) in st.ents.iter().enumerate() {
+                    if let Some(idx) = e.index {
+                        let _ = t.raw_set(idx, 1235 + i as i64);
+                    }
+                }
+                if let Err(e) = f.call::<()>(t) {
+                    rt.report_error(&e);
+                }
+            }
             rt.set_map_load_info("newgame", self.spawn_count.max(0) as u32, None);
         }
         {
@@ -214,6 +225,7 @@ impl Server {
         if let Some(rt) = &self.lua {
             rt.hook_call("ShutDown", ());
         }
+        crate::luawatch::set_state(std::ptr::null_mut());
         self.lua = None;
         self.lua_synced = (0, 0);
         self.mapstate = None;

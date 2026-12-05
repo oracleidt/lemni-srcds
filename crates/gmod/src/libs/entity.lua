@@ -614,7 +614,8 @@ function EntityMeta:IsWorld() local i = IDX[self] return i == 0 or (i ~= nil and
 function EntityMeta:IsDormant() return false end
 function EntityMeta:IsSolid() return true end
 function EntityMeta:GetCreationID() return (IDX[self] or 0) * 1024 + (SERIAL[self] or 0) end
-function EntityMeta:MapCreationID() local v = num(self, "prop:m_iMapCreatedID", -1) if v == nil then return -1 end return v end
+E.MCID = setmetatable({}, { __mode = "k" })
+function EntityMeta:MapCreationID() local m = E.MCID[self] if m then return m end local v = num(self, "prop:m_iMapCreatedID", -1) if v == nil or v == 0 then return -1 end return v end
 function EntityMeta:CreatedByMap() return self:MapCreationID() >= 0 end
 function EntityMeta:GetWorkshopID() return nil end
 function EntityMeta:Remove() local i = IDX[self] if i and i > 0 and valid(self) then __lemni_hrun("EntityRemoved", self) E.remove(i) end end
@@ -682,7 +683,7 @@ for _, kind in ipairs({ "Angle", "Bool", "Entity", "Float", "Int", "String", "Ve
 				if kind == "Entity" then return NULL elseif kind == "Angle" then return Angle(0, 0, 0) elseif kind == "Vector" then return Vector(0, 0, 0) end
 				return defaults[kind]
 			end
-			if kind == "Entity" and not IsValid(v) then return def or NULL end
+			if kind == "Entity" and IsEntity(v) and not IsValid(v) then return def or NULL end
 			return E.nwcopy(v)
 		end
 	end
@@ -692,7 +693,7 @@ for _, kind in ipairs({ "Angle", "Bool", "Entity", "Float", "Int", "String", "Ve
 		v = E.nwcopy(v)
 		t[k] = v
 		if old ~= v and __lemni_send_nwvar and IDX[self] and IDX[self] >= 0 then
-			__lemni_send_nwvar(nil, self, kind, k, v)
+			__lemni_send_nwvar(nil, self, v == nil and kind or nil, k, v)
 		end
 	end
 	EntityMeta["GetNW2" .. kind] = EntityMeta["GetNW" .. kind]
@@ -868,7 +869,7 @@ function PlayerMeta:Ban(minutes, kick) if kick then self:Kick("Banned") end end
 function PlayerMeta:SendLua(code) local i = IDX[self] if i and i > 0 then E.sendlua(i, code) end end
 function PlayerMeta:ConCommand(cmd) local i = IDX[self] if i and i > 0 then E.clientcmd(i, cmd) end end
 function PlayerMeta:Kill() self:SetHealth(0) __lemni_hrun("PlayerDeath", self, self, self) end
-function PlayerMeta:KillSilent() self:SetHealth(0) hook.Run("PlayerSilentDeath", self) end
+function PlayerMeta:KillSilent() self:SetHealth(0) __lemni_prun("PlayerSilentDeath", self) end
 function PlayerMeta:GetShootPos() return self:EyePos() end
 function PlayerMeta:EyeAngles()
 	local i, hp = IDX[self], E.HOTP
@@ -1342,7 +1343,7 @@ end
 
 function EntityMeta:SetKeyValue(k, v)
 	k = tostring(k) v = tostring(v)
-	local r = hook.Run("EntityKeyValue", self, k, v)
+	local r = __lemni_prun("EntityKeyValue", self, k, v)
 	if r ~= nil then
 		if r == true then return end
 		v = tostring(r)
@@ -1372,7 +1373,7 @@ function __lemni_accept_input(idx, input, param, activator, caller, direct)
 	if not IsValid(e) and idx ~= 0 then return false end
 	activator = activator or NULL
 	caller = caller or NULL
-	if hook.Run("AcceptInput", e, input, activator, caller, param) == true then return true end
+	if __lemni_prun("AcceptInput", e, input, activator, caller, param) == true then return true end
 	if call_ent(e, "AcceptInput", input, activator, caller, param) == true then return true end
 	if string.lower(input) == "kill" or string.lower(input) == "killhierarchy" then
 		if SCRIPTED[idx] then e:Remove() return true end
@@ -1395,7 +1396,7 @@ function __lemni_map_ent_created(idx, kv)
 	local s = state(e)
 	for _, p in ipairs(kv) do
 		local k, v = p[1], p[2]
-		local r = hook.Run("EntityKeyValue", e, k, v)
+		local r = __lemni_prun("EntityKeyValue", e, k, v)
 		if r ~= nil and r ~= true then v = tostring(r) end
 		s.kv[k] = v
 		if string.lower(k) == "targetname" then s.name = v end
@@ -1819,7 +1820,7 @@ function PlayerMeta:GiveAmmo(n, t, hidden)
 	if add < 1 then return 0 end
 	if not hidden then self:EmitSound("BaseCombatCharacter.AmmoPickup") end
 	self:SetAmmo(old + add, id)
-	hook.Run("PlayerAmmoChanged", self, id, old, old + add)
+	__lemni_prun("PlayerAmmoChanged", self, id, old, old + add)
 	return add
 end
 function PlayerMeta:RemoveAmmo(n, t) self:SetAmmo(math.max(0, self:GetAmmoCount(t) - (tonumber(n) or 0)), t) end
@@ -1934,7 +1935,7 @@ function PlayerMeta:SelectWeapon(class)
 	local old = self:GetActiveWeapon()
 	if old == w then return end
 	if __lemni_can_switch and not __lemni_can_switch(self, old, w) then return end
-	if hook.Run("PlayerSwitchWeapon", self, old, w) == true then return end
+	if __lemni_prun("PlayerSwitchWeapon", self, old, w) == true then return end
 	if IsValid(old) then
 		if __lemni_holster then
 			if __lemni_holster(self, old, w) == false then return end
@@ -1970,8 +1971,8 @@ function PlayerMeta:Give(class, noAmmo)
 	w:SetPos(self:GetPos())
 	w:Spawn()
 	if not w:IsWeapon() then return w end
-	if hook.Run("PlayerCanPickupWeapon", self, w) == false then w:Remove() return NULL end
-	hook.Run("WeaponEquip", w, self)
+	if __lemni_prun("PlayerCanPickupWeapon", self, w) == false then w:Remove() return NULL end
+	__lemni_prun("WeaponEquip", w, self)
 	if not IsValid(w) then return NULL end
 	if not E.setint(i, "give", IDX[w]) then w:Remove() return NULL end
 	if t then
@@ -2051,7 +2052,7 @@ end
 function PlayerMeta:DropNamedWeapon(class) self:DropWeapon(self:GetWeapon(class)) end
 function __lemni_pickup_weapon(ply, w)
 	if not IsValid(ply) or not IsValid(w) then return false end
-	hook.Run("WeaponEquip", w, ply)
+	__lemni_prun("WeaponEquip", w, ply)
 	if IsValid(ply) and IsValid(w) and E.setint(IDX[ply], "give", IDX[w]) then
 		if __lemni_engine_equip then __lemni_engine_equip(w, ply, false) end
 		call_ent(w, "Equip", ply)
@@ -2061,7 +2062,7 @@ function __lemni_pickup_weapon(ply, w)
 end
 function PlayerMeta:PickupWeapon(w)
 	if not IsValid(w) then return false end
-	if hook.Run("PlayerCanPickupWeapon", self, w) == false then return false end
+	if __lemni_prun("PlayerCanPickupWeapon", self, w) == false then return false end
 	return __lemni_pickup_weapon(self, w)
 end
 
@@ -2152,12 +2153,13 @@ function __lemni_model_info(path)
 		if m then
 			m.seqbyname = {}
 			m.seqbyact = {}
-			for i, s in ipairs(m.sequences) do
+			local names, acts = m.seqnames, m.seqacts
+			for i = 1, m.seqcount do
 				local idx = i - 1
-				local ln = string.lower(s.name)
+				local ln = string.lower(names[i])
 				if m.seqbyname[ln] == nil then m.seqbyname[ln] = idx end
-				if s.act ~= "" then
-					local la = string.lower(s.act)
+				if acts[i] ~= "" then
+					local la = string.lower(acts[i])
 					m.seqbyact[la] = m.seqbyact[la] or {}
 					table.insert(m.seqbyact[la], idx)
 				end
@@ -2267,12 +2269,12 @@ function EntityMeta:LookupSequence(name)
 	if idx == nil then return -1, 0 end
 	return idx, m.sequences[idx + 1].duration
 end
-function EntityMeta:GetSequenceCount() local m = emdl(self) return m and #m.sequences or 0 end
+function EntityMeta:GetSequenceCount() local m = emdl(self) return m and m.seqcount or 0 end
 function EntityMeta:GetSequenceName(i) local m = emdl(self) local s = m and m.sequences[(tonumber(i) or 0) + 1] if s then return s.name end return m and "Not Found!" or "Unknown" end
 function EntityMeta:GetSequenceList()
 	local m = emdl(self)
 	local out = {}
-	if m then for i, s in ipairs(m.sequences) do out[i - 1] = s.name end end
+	if m then for i = 1, m.seqcount do out[i - 1] = m.seqnames[i] end end
 	return out
 end
 function EntityMeta:SequenceDuration(i)
@@ -2301,7 +2303,7 @@ function E.select_weighted_sequence(self, act, seed)
 	if not m or not an then return -1 end
 	local list = m.seqbyact[an]
 	if not list or #list == 0 then return -1 end
-	if #m.sequences == 1 then return list[1] end
+	if m.seqcount == 1 then return list[1] end
 	local cur = num(self, "prop:m_nSequence")
 	local cs = m.sequences[cur + 1]
 	if cs and cs.act == an and (cs.weight or 0) < 0 then return cur end
@@ -2472,7 +2474,7 @@ function __lemni_pre_deploy(ply, now, before)
 		if now:GetNextPrimaryFire() < ready then now:SetNextPrimaryFire(ready) end
 		if now:GetNextSecondaryFire() < ready then now:SetNextSecondaryFire(ready) end
 	end
-	hook.Run("OnViewModelChanged", vm, nil, vm:GetModel())
+	__lemni_prun("OnViewModelChanged", vm, nil, vm:GetModel())
 end
 
 local TQ = {}
@@ -2525,7 +2527,7 @@ local function do_trace(t, hull)
 		local mn, mx = t.mins or vector_origin, t.maxs or vector_origin
 		ax, ay, az, bx, by, bz = mn.x, mn.y, mn.z, mx.x, mx.y, mx.z
 	end
-	local mask = t.mask or MASK_SOLID or 33570827
+	local mask = t.mask or MASK_SOLID or 33570827 if mask > 2147483647 then mask = mask - 4294967296 end
 	local flags = 0
 	if t.ignoreworld then flags = flags + 1 end
 	local cg = t.collisiongroup
@@ -2911,13 +2913,13 @@ function __lemni_cmd_pre(idx)
 	cf.impulse, cf.mx, cf.my, cf.wheel, cf.num, cf.tick, cf.wsel = IO[8], IO[9], IO[10], IO[11], IO[12], IO[13], IO[22]
 	cf.seed = IO[23] or -1
 	__lemni_pred_seed = cf.seed
-	local op, oy, orr = cf.p, cf.y, cf.r
 	local g0 = E.MVGEN
 	local clkw = E.CLKW
 	local ct = clkw and clkw[0]
 	if ct then clkw[0] = IO[35] end
-	hook.Run("StartCommand", ply, cmd)
+	__lemni_prun("StartCommand", ply, cmd)
 	if ct then clkw[0] = ct end
+	local op, oy, orr = cf.p, cf.y, cf.r
 	local mv = MVS[idx]
 	if not mv then mv = newmv() MVS[idx] = mv end
 	local mf = MF[mv]
@@ -2941,7 +2943,7 @@ function __lemni_cmd_pre(idx)
 	mf.maxclient = base
 	IO[20] = base or 0
 	mf.dirty = false
-	hook.Run("SetupMove", ply, mv, cmd)
+	__lemni_prun("SetupMove", ply, mv, cmd)
 	if bit.band(cf.buttons, IN_JUMP) ~= 0 and bit.band(old, IN_JUMP) == 0 and (GetConVarNumber("anti_bhop") or 0) > 0 and ply:OnGround() then
 		local v = mv:GetVelocity()
 		local mx = mv:GetMaxClientSpeed()
@@ -2956,13 +2958,13 @@ function __lemni_cmd_pre(idx)
 	if pressed ~= 0 or released ~= 0 then
 		local b = 1
 		for _ = 0, 25 do
-			if bit.band(pressed, b) ~= 0 then hook.Run("KeyPress", ply, b) end
-			if bit.band(released, b) ~= 0 then hook.Run("KeyRelease", ply, b) end
+			if bit.band(pressed, b) ~= 0 then __lemni_prun("KeyPress", ply, b) end
+			if bit.band(released, b) ~= 0 then __lemni_prun("KeyRelease", ply, b) end
 			b = b * 2
 		end
 	end
 	local skip
-	if __lemni_vehicle_move and __lemni_vehicle_move(ply, mv) then skip = true else skip = hook.Run("Move", ply, mv) == true end
+	if __lemni_vehicle_move and __lemni_vehicle_move(ply, mv) then skip = true else skip = __lemni_prun("Move", ply, mv) == true end
 	local aw = ply:GetActiveWeapon()
 	local awt = IsValid(aw) and SCRIPTED[IDX[aw]] and TABLES[aw]
 	if awt and rawget(awt, "FreezeMovement") and call_ent(aw, "FreezeMovement") == true then
@@ -3001,8 +3003,8 @@ function __lemni_cmd_post(idx)
 	if mvv then mvv.x, mvv.y, mvv.z = IO[17], IO[18], IO[19] else mf.vel = Vector(IO[17], IO[18], IO[19]) end
 	mf.fwd, mf.side, mf.up = IO[27], IO[28], IO[29]
 	mf.dirty = false
-	hook.Run("PlayerTick", ply, mv)
-	local fin = hook.Run("FinishMove", ply, mv)
+	__lemni_prun("PlayerTick", ply, mv)
+	local fin = __lemni_prun("FinishMove", ply, mv)
 	local buttons = mf.buttons or 0
 	local old = OLDBTN[idx] or 0
 	OLDBTN.cur[idx] = buttons
@@ -3014,9 +3016,9 @@ function __lemni_cmd_post(idx)
 	IO[17], IO[18], IO[19] = mf.vel.x, mf.vel.y, mf.vel.z
 	if mf.dirty or fin == true then E.setvec(idx, "velocity", mf.vel.x, mf.vel.y, mf.vel.z) end
 	if E.alive_i(idx) then
-		hook.Run("PlayerPostThink", ply)
+		__lemni_prun("PlayerPostThink", ply)
 	elseif not __lemni_should_deaththink or __lemni_should_deaththink(idx) then
-		hook.Run("PlayerDeathThink", ply)
+		__lemni_prun("PlayerDeathThink", ply)
 	end
 	if mf.dirty or fin == true then return 1 end
 	return 0
@@ -3128,8 +3130,8 @@ local function player_die(ply, dmg)
 	local active = ply:GetActiveWeapon()
 	E.setint(i, "die", 1)
 	if __lemni_physgun_drop then __lemni_physgun_drop(ply, false) end
-	hook.Run("DoPlayerDeath", ply, attacker, dmg)
-	local drop = hook.Run("ShouldDropWeapon", ply) == true or ply.m_bDropWeapon
+	__lemni_prun("DoPlayerDeath", ply, attacker, dmg)
+	local drop = __lemni_prun("ShouldDropWeapon", ply) == true or ply.m_bDropWeapon
 	ply:SetMoveType(MOVETYPE_FLYGRAVITY or 5)
 	ply:RemoveFlags(FL_ONGROUND or 1)
 	if IsValid(active) then
@@ -3147,8 +3149,8 @@ local function player_die(ply, dmg)
 		end
 	end
 	__lemni_hrun("PlayerDeath", ply, inflictor, attacker)
-	if IsValid(active) then hook.Run("PlayerSwitchWeapon", ply, active, NULL) end
-	hook.Run("PostPlayerDeath", ply)
+	if IsValid(active) then __lemni_prun("PlayerSwitchWeapon", ply, active, NULL) end
+	__lemni_prun("PostPlayerDeath", ply)
 	if ply:Health() < 0 then E.setint(i, "health", 0) end
 	ply.m_flDeathTime = CurTime()
 end
@@ -3159,7 +3161,7 @@ function EntityMeta:TakeDamageInfo(dmg)
 	if self:IsPlayer() then
 		if not E.alive_i(i) then return false end
 		local attacker = dmg:GetAttacker()
-		if hook.Run("PlayerShouldTakeDamage", self, attacker) == false then return false end
+		if __lemni_prun("PlayerShouldTakeDamage", self, attacker) == false then return false end
 		if self:HasGodMode() then return false end
 		local amount = dmg:GetDamage()
 		if amount <= 0 then return false end
@@ -3263,15 +3265,38 @@ end
 function PlayerMeta:KillSilent()
 	if not self:Alive() then return end
 	local i = IDX[self]
+	__lemni_prun("PlayerSilentDeath", self)
 	E.setint(i, "health", 0)
 	E.setint(i, "die", 1)
 	for _, w in ipairs(self:GetWeapons()) do E.setint(i, "strip", IDX[w]) w:Remove() end
 	self:SetMoveType(MOVETYPE_NONE or 0)
 	self:RemoveFlags(FL_ONGROUND or 1)
 	self:SetNoDraw(false)
-	hook.Run("PlayerSilentDeath", self)
-	hook.Run("PostPlayerDeath", self)
+	__lemni_prun("PostPlayerDeath", self)
 	self.m_flDeathTime = CurTime()
+end
+do
+local player_ent_velocity = EntityMeta.GetVelocity
+function PlayerMeta:GetVelocity()
+	local v = player_ent_velocity(self)
+	if self:InVehicle() then
+		local p = self:GetVehicle()
+		if IsValid(p) then return p:WorldToLocal(p:GetPos() + v) end
+	end
+	return v
+end
+function PlayerMeta:GetAbsVelocity() return player_ent_velocity(self) end
+end
+do
+local ent_getmodel = EntityMeta.GetModel
+function WeaponMeta:GetModel()
+	local o = self:GetOwner()
+	if IsValid(o) and o:IsPlayer() then
+		local wm = self:GetWeaponWorldModel()
+		if wm and wm ~= "" then return wm end
+	end
+	return ent_getmodel(self)
+end
 end
 function PlayerMeta:CreateRagdoll()
 	local i = IDX[self]
@@ -3304,7 +3329,7 @@ function PlayerMeta:Spawn()
 	if respawn then self:AddFlags(FL_AIMTARGET or 131072) end
 	self.__lemni_spawned = true
 	self.__lemni_dmgacc = 0
-	local sp = hook.Run("PlayerSelectSpawn", self, false)
+	local sp = __lemni_prun("PlayerSelectSpawn", self, false)
 	if IsValid(sp) then
 		local sp0 = sp:GetPos()
 		self:SetPos(Vector(sp0.x, sp0.y, sp0.z + 1))
@@ -3336,9 +3361,9 @@ function __lemni_hit_ground(idx, speed)
 	local ply = wrap(idx)
 	if not IsValid(ply) or not ply:Alive() then return end
 	local inwater = ply:WaterLevel() > 0
-	if hook.Run("OnPlayerHitGround", ply, inwater, false, speed) == true then return end
+	if __lemni_prun("OnPlayerHitGround", ply, inwater, false, speed) == true then return end
 	if speed <= 526.5 or inwater then return end
-	local dmg = hook.Run("GetFallDamage", ply, speed)
+	local dmg = __lemni_prun("GetFallDamage", ply, speed)
 	if dmg == nil then dmg = (speed - 526.5) * (100 / (922.5 - 526.5)) end
 	dmg = tonumber(dmg) or 0
 	if dmg <= 0 then return end
@@ -3387,7 +3412,7 @@ function EntityMeta:FireBullets(bullet, suppress)
 	return fire_bullets_body(self, bullet, suppress)
 end
 fire_bullets_body = function(self, bullet, suppress)
-	if hook.Run("EntityFireBullets", self, bullet) == false then return end
+	if __lemni_prun("EntityFireBullets", self, bullet) == false then return end
 	local attacker = bullet.Attacker
 	if not IsValid(attacker) then attacker = self end
 	local inflictor = bullet.Inflictor
@@ -3425,13 +3450,13 @@ fire_bullets_body = function(self, bullet, suppress)
 
 				local hg = tr.HitGroup or 0
 				if ent.SetLastHitGroup then ent:SetLastHitGroup(hg) end
-				if hook.Run("ScalePlayerDamage", ent, hg, dmg) == true then dmg:SetDamage(0) end
+				if __lemni_prun("ScalePlayerDamage", ent, hg, dmg) == true then dmg:SetDamage(0) end
 			elseif ent:IsNPC() then
-				hook.Run("ScaleNPCDamage", ent, tr.HitGroup or 0, dmg)
+				__lemni_prun("ScaleNPCDamage", ent, tr.HitGroup or 0, dmg)
 			end
 			if dmg:GetDamage() > 0 then ent:TakeDamageInfo(dmg) end
 		end
-		hook.Run("PostEntityFireBullets", self, { Trace = tr, AmmoType = bullet.AmmoType, Tracer = bullet.Tracer, Damage = damage, Force = force, Attacker = attacker, TracerName = bullet.TracerName })
+		__lemni_prun("PostEntityFireBullets", self, { Trace = tr, AmmoType = bullet.AmmoType, Tracer = bullet.Tracer, Damage = damage, Force = force, Attacker = attacker, TracerName = bullet.TracerName })
 	end
 end
 
@@ -3764,7 +3789,7 @@ function E.emit_hooked(name, ent, eobj, pos, level, pitch, volume, channel, flag
 	if not w then return end
 	local t = { Ambient = false, Channel = ch, DSP = dsp, Entity = eobj, Flags = flags, OriginalSoundName = name, Pitch = pit, SoundLevel = lvl, SoundName = w, SoundTime = 0, Volume = vol }
 	if pos then t.Pos = Vector(pos[1], pos[2], pos[3]) end
-	local r = hook.Run("EntityEmitSound", t)
+	local r = __lemni_prun("EntityEmitSound", t)
 	if r == false then return end
 	if r == true then
 		w = tostring(t.SoundName or w)
@@ -4107,7 +4132,7 @@ function __lemni_physgun_frame(ply, w, buttons, old, cmd)
 			do
 				local tr = eye_trace(ply, range)
 				local ent = tr.Entity
-				if IsValid(ent) and not tr.HitWorld and hook.Run("PhysgunPickup", ply, ent) ~= false then
+				if IsValid(ent) and not tr.HitWorld and __lemni_prun("PhysgunPickup", ply, ent) ~= false then
 					local eye = ply:EyePos()
 					local ea = ply:EyeAngles()
 					local bone = (IDX[ent] and E.get(IDX[ent], "physrag_is") == true) and (tr.PhysicsBone or 0) or 0
@@ -4170,7 +4195,7 @@ function __lemni_physgun_frame(ply, w, buttons, old, cmd)
 			if bit.band(pressed, IN_ATTACK2_) ~= 0 then
 				local phys = (h.bone or 0) > 0 and ent:GetPhysicsObjectNum(h.bone) or ent:GetPhysicsObject()
 				if IsValid(phys) then
-					local fr = hook.Run("OnPhysgunFreeze", w, phys, ent, ply)
+					local fr = __lemni_prun("OnPhysgunFreeze", w, phys, ent, ply)
 					if fr ~= false and phys:IsMotionEnabled() then phys:EnableMotion(false) end
 					FROZEN_BY[ply] = FROZEN_BY[ply] or setmetatable({}, { __mode = "k" })
 					FROZEN_BY[ply][ent] = true
@@ -4185,7 +4210,7 @@ function __lemni_physgun_frame(ply, w, buttons, old, cmd)
 		local s = STATE[w]
 		if s and IsValid(s.beam) and num(s.beam, "prop:m_bIsOn") ~= 0 then set_beam(ply, w, false, nil) end
 		if bit.band(pressed, IN_RELOAD_) ~= 0 then
-			hook.Run("OnPhysgunReload", w, ply)
+			__lemni_prun("OnPhysgunReload", w, ply)
 		end
 	end
 end
@@ -4719,7 +4744,7 @@ local function use_caps(e)
 	local i = IDX[e]
 	if i and SCRIPTED[i] then local t = TABLES[e] if t and t.Use then caps = bit.bor(caps, 0x10) end end
 	local st = STATE[e]
-	if st and st.def and st.def.use then caps = bit.bor(caps, 0x10) end
+	if st and st.def and st.def.use then caps = bit.bor(caps, 0x10) end if c == "func_button" and bit.band(e:GetSpawnFlags(), 16384) ~= 0 then caps = bit.bor(caps, 0x10, 0x200) end
 	return caps
 end
 local function usable(e, required)
@@ -4770,7 +4795,7 @@ find_use = function(ply)
 			if d:Length() < USE_RADIUS then
 				nearest = obj
 				if k == 1 then
-					local r = hook.Run("FindUseEntity", ply, obj)
+					local r = __lemni_prun("FindUseEntity", ply, obj)
 					if r ~= nil then return IsValid(r) and r or nil end
 					return obj
 				end
@@ -4797,14 +4822,14 @@ find_use = function(ply)
 		local tr = util.TraceLine({ start = center, endpos = center + fwd * USE_RADIUS, filter = ply, mask = MASK_OPAQUE_AND_NPCS or 33579137 })
 		if IsValid(tr.Entity) and tr.Entity:IsNPC() and usable(tr.Entity, 0) then nearest = tr.Entity end
 	end
-	local r = hook.Run("FindUseEntity", ply, nearest)
+	local r = __lemni_prun("FindUseEntity", ply, nearest)
 	if r ~= nil then nearest = r end
 	if IsValid(nearest) then return nearest end
 end
 end
 __lemni_pickup_use = { prop_physics = 512, prop_physics_multiplayer = 512, prop_physics_override = 512, prop_physics_respawnable = 512, func_physbox = 0, func_physbox_multiplayer = 0 }
 local function do_use(ply, ent, first)
-	if hook.Run("PlayerUse", ply, ent) == false then return end
+	if __lemni_prun("PlayerUse", ply, ent) == false then return end
 	if __lemni_isveh(ent) then if first and __lemni_vehicle_use then __lemni_vehicle_use(ply, ent) end return end
 	local i = IDX[ent]
 	local pu = __lemni_pickup_use[CLASSES[ent] or ""]
@@ -4936,7 +4961,7 @@ end
 function PlayerMeta:EnterVehicle(veh)
 	if not IsValid(veh) or not veh:IsVehicle() or self:InVehicle() or not self:Alive() then return end
 	if IsValid(veh:GetDriver()) then return end
-	if hook.Run("CanPlayerEnterVehicle", self, veh, 0) == false then return end
+	if __lemni_prun("CanPlayerEnterVehicle", self, veh, 0) == false then return end
 	local pi, vi = IDX[self], IDX[veh]
 	IN_VEH[self] = veh
 	state(veh).driver = self
@@ -4950,7 +4975,7 @@ function PlayerMeta:EnterVehicle(veh)
 	end
 	local pos = seat_pos(veh)
 	self:SetPos(pos)
-	hook.Run("PlayerEnteredVehicle", self, veh, 0)
+	__lemni_prun("PlayerEnteredVehicle", self, veh, 0)
 end
 
 local function exit_spot(ply, veh)
@@ -4977,7 +5002,7 @@ function PlayerMeta:ExitVehicle()
 	E.setint(pi, "movetype", 2)
 	if IsValid(veh) then
 		local p = exit_spot(self, veh)
-		local hp = hook.Run("PlayerLeaveVehicle", self, veh)
+		local hp = __lemni_prun("PlayerLeaveVehicle", self, veh)
 		self:SetPos(p)
 		self:SetEyeAngles(Angle(0, veh:GetAngles().y + 90, 0))
 	end
@@ -4989,7 +5014,7 @@ end
 function __lemni_vehicle_use(ply, ent)
 	if ply:InVehicle() then
 		local veh = ply:GetVehicle()
-		if hook.Run("CanExitVehicle", veh, ply) == false then return true end
+		if __lemni_prun("CanExitVehicle", veh, ply) == false then return true end
 		ply:ExitVehicle()
 		return true
 	end
@@ -5085,7 +5110,7 @@ end
 function PlayerMeta:DoAnimationEvent(ev, data)
 	local i = IDX[self]
 	if not i or i <= 0 then return end
-	local r = hook.Run("DoAnimationEvent", self, ev, data or 0)
+	local r = __lemni_prun("DoAnimationEvent", self, ev, data or 0)
 	E.animevent(i, math.floor(tonumber(ev) or 0), math.floor(tonumber(data) or 0))
 end
 function PlayerMeta:AnimRestartGesture(slot, act, autokill) end
@@ -5545,7 +5570,7 @@ function __lemni_impulse(idx, imp)
 	if not IsValid(ply) then return end
 	if imp == 100 then
 		local on = not ply:FlashlightIsOn()
-		if hook.Run("PlayerSwitchFlashlight", ply, on) == false then return end
+		if __lemni_prun("PlayerSwitchFlashlight", ply, on) == false then return end
 		ply:Flashlight(on)
 	end
 end

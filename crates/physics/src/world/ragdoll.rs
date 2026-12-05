@@ -102,8 +102,14 @@ impl PhysWorld {
         let cub = rapier3d::parry::shape::Cuboid::new(to_m([half[0].max(0.01), half[1].max(0.01), half[2].max(0.01)]));
         let pos1 = Pose::from_translation(to_m(ctr));
         let mut best: Option<(f32, [f32; 3], bool)> = None;
+        let o = to_m(ctr);
+        let hm = to_m(half) + Vector::splat(0.03);
         for c in rb.colliders() {
             let Some(co) = self.world.colliders.get(*c) else { continue };
+            let bb = co.compute_aabb();
+            if !seg_hits_box(o, d, bb.mins - hm, bb.maxs + hm) {
+                continue;
+            }
             if line {
                 let len = d.length();
                 if len < 1e-9 {
@@ -166,4 +172,28 @@ impl PhysWorld {
     pub fn body_world_aabb(&self, id: BodyId) -> Option<([f32; 3], [f32; 3])> {
         self.get_aabb(id)
     }
+}
+
+fn seg_hits_box(o: Vector, d: Vector, mn: Vector, mx: Vector) -> bool {
+    let mut t0 = 0.0f32;
+    let mut t1 = 1.0f32;
+    for (oo, dd, lo, hi) in [(o.x, d.x, mn.x, mx.x), (o.y, d.y, mn.y, mx.y), (o.z, d.z, mn.z, mx.z)] {
+        if dd.abs() < 1e-12 {
+            if oo < lo || oo > hi {
+                return false;
+            }
+            continue;
+        }
+        let inv = 1.0 / dd;
+        let (mut a, mut b) = ((lo - oo) * inv, (hi - oo) * inv);
+        if a > b {
+            std::mem::swap(&mut a, &mut b);
+        }
+        t0 = t0.max(a);
+        t1 = t1.min(b);
+        if t0 > t1 {
+            return false;
+        }
+    }
+    true
 }

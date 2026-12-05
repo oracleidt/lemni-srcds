@@ -472,9 +472,10 @@ local function find_transition(m, cur, goal)
 	if endn == gs.entry then return goal end
 	local inter = m.transitions and m.transitions[(endn - 1) * nn + gs.entry] or 0
 	if inter == 0 then return goal end
-	for i, sq in ipairs(m.sequences) do
-		if sq.entry == endn and sq.exit == inter then return i - 1 end
-		if (sq.nodeflags or 0) ~= 0 and sq.exit == endn and sq.entry == inter then return -1 end
+	local en, ex, nf = m.seqentry, m.seqexit, m.seqnodeflags
+	for i = 1, m.seqcount do
+		if en[i] == endn and ex[i] == inter then return i - 1 end
+		if (nf[i] or 0) ~= 0 and ex[i] == endn and en[i] == inter then return -1 end
 	end
 	return goal
 end
@@ -999,7 +1000,7 @@ local function pistol_dryfire(W)
 	local S = W.s
 	wsound(W, "empty")
 	send(W, "ACT_VM_DRYFIRE")
-	S.soonest = W.t + f32(0.2)
+	S.soonest = W.t + 0.2
 	nv(W, "m_flSoonestPrimaryAttack", S.soonest, true)
 	S.np = W.t + cur_dur(W)
 end
@@ -1026,14 +1027,15 @@ CL.weapon_pistol = {
 		if S.inReload then return end
 		local b = W.P.buttons
 		if band(b, IN_ATTACK2) ~= 0 then
-			S.last = t + f32(0.1)
-			S.soonest = t + f32(0.1)
-			S.np = t + f32(0.1)
+			S.last = t + 0.1
+			S.soonest = t + 0.1
+			S.np = t + 0.1
 			nv(W, "m_flLastAttackTime", S.last, true)
 			nv(W, "m_flSoonestPrimaryAttack", S.soonest, true)
 		end
 		if band(b, IN_ATTACK) == 0 and S.soonest < t then
-			if S.np > t then S.np = t - f32(0.1) end
+			local x = t - f32(0.1)
+			if x < S.np then S.np = x end
 		elseif band(b, IN_ATTACK) ~= 0 and S.np < t and W.clip1 <= 0 then
 			pistol_dryfire(W)
 		end
@@ -1044,7 +1046,7 @@ CL.weapon_pistol = {
 		nv(W, "m_nNumShotsFired", S.nshots)
 		S.last = t
 		nv(W, "m_flLastAttackTime", S.last, true)
-		S.soonest = t + f32(0.1)
+		S.soonest = t + 0.1
 		nv(W, "m_flSoonestPrimaryAttack", S.soonest, true)
 		view_punch_reset(W.ply, 0)
 		mg_primary(W)
@@ -1084,7 +1086,7 @@ end
 CL.weapon_smg1 = {
 	rate = function() return f32(0.075) end,
 	spread = function() return { C5, C5 } end,
-	pact = function(W) return recoil_act(W.s.shots or 0, 2, 3, 4) end,
+	pact = function(W) return recoil_act(W.s.shots or 0, 2, 3, 3) end,
 	kick = function(W) mg_kick(W, 0.5, 1.0, W.s.fireDur, 2.0) end,
 	post = mg_post,
 	primary = mg_primary,
@@ -1212,9 +1214,7 @@ CL.weapon_357 = {
 		W.clip1 = W.clip1 - 1
 		local src, dir = ply:GetShootPos(), aim(W)
 		fire_bullets(W, 1, src, dir, { 0, 0 }, 4)
-		rseed(band(pseed(), 255))
-		spread_xy()
-		view_punch(ply, -8, rfloat(-2, 2), 0)
+		view_punch(ply, -8, shared_float("357Punch", -2, 2), 0)
 	end,
 }
 
@@ -2639,7 +2639,7 @@ local function weapon_cmd_body(ply, P, t, buttons, wsel)
 	local hp = E.HOTP
 	local ws = pi and (hp and pi <= 255 and hp[pi * 32 + 18] or E.get(pi, "weapons")) or ""
 	local H = P.hol
-	if not H or H.ws ~= ws or H.active ~= active or H.art ~= art or (t - H.minht) > art then
+	if game.SinglePlayer() and (not H or H.ws ~= ws or H.active ~= active or H.art ~= art or (t - H.minht) > art) then
 		local minht = math.huge
 		for _, w in ipairs(ply:GetWeapons()) do
 			if w ~= active and engine_w(w) then

@@ -5,6 +5,7 @@
 
 #define lj_record_c
 #define LUA_CORE
+#define LUAJIT_ENABLE_CHECKHOOK
 
 #include <stdlib.h>
 #include "lj_obj.h"

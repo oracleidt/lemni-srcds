@@ -2,6 +2,64 @@ use crate::{ctx, Runtime};
 use mlua::{Lua, Table, Value};
 use std::collections::{HashMap, HashSet};
 
+fn seq_table(lua: &Lua, s: &mdl::Sequence) -> mlua::Result<Table> {
+    let st = lua.create_table()?;
+    st.set("name", s.label.as_str())?;
+    st.set("act", s.activity_name.as_str())?;
+    st.set("weight", s.activity_weight)?;
+    st.set("flags", s.flags)?;
+    st.set("duration", s.duration)?;
+    st.set("fps", s.fps)?;
+    st.set("frames", s.frames)?;
+    st.set("actid", s.activity)?;
+    st.set("bbmin", v3(lua, s.bbmin)?)?;
+    st.set("bbmax", v3(lua, s.bbmax)?)?;
+    st.set("blends", s.num_blends)?;
+    st.set("speed", s.ground_speed)?;
+    st.set("looping", s.looping())?;
+    st.set("move", v3(lua, s.movement)?)?;
+    st.set("fadein", s.fade_in)?;
+    st.set("fadeout", s.fade_out)?;
+    st.set("entry", s.entry_node)?;
+    st.set("exit", s.exit_node)?;
+    st.set("nodeflags", s.node_flags)?;
+    if !s.keyvalues.is_empty() {
+        st.set("keyvalues", s.keyvalues.as_str())?;
+    }
+    st.set("animflags", s.anim_flags)?;
+    st.set("anims", lua.create_sequence_from(s.anims.iter().copied())?)?;
+    let mv = lua.create_table_with_capacity(s.movements.len(), 0)?;
+    for (k, m) in s.movements.iter().enumerate() {
+        let mt = lua.create_table()?;
+        mt.set("endframe", m.end_frame)?;
+        mt.set("flags", m.flags)?;
+        mt.set("v0", m.v0)?;
+        mt.set("v1", m.v1)?;
+        mt.set("angle", m.angle)?;
+        mt.set("vector", v3(lua, m.vector)?)?;
+        mt.set("pos", v3(lua, m.position)?)?;
+        mv.raw_set(k + 1, mt)?;
+    }
+    st.set("movements", mv)?;
+    if !s.events.is_empty() {
+        let evs = lua.create_table_with_capacity(s.events.len(), 0)?;
+        for (k, ev) in s.events.iter().enumerate() {
+            let et = lua.create_table()?;
+            et.set("cycle", ev.cycle)?;
+            et.set("event", ev.event)?;
+            et.set("type", ev.kind)?;
+            et.set("name", ev.name.as_str())?;
+            et.set("options", ev.options.as_str())?;
+            evs.raw_set(k + 1, et)?;
+        }
+        st.set("events", evs)?;
+    }
+    st.set("groundspeed", s.ground_speed)?;
+    st.set("bbmin", v3(lua, s.bbmin)?)?;
+    st.set("bbmax", v3(lua, s.bbmax)?)?;
+    Ok(st)
+}
+
 fn load(lua: &Lua, path: &str) -> Option<mdl::Model> {
     let c = ctx(lua);
     let vfs = c.shared.lock().vfs.clone();
@@ -124,64 +182,45 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 anims.raw_set(i + 1, at)?;
             }
             t.set("anims", anims)?;
-            let seqs = lua.create_table_with_capacity(m.sequences.len(), 0)?;
+            let n = m.sequences.len();
+            let names = lua.create_table_with_capacity(n, 0)?;
+            let acts = lua.create_table_with_capacity(n, 0)?;
+            let entry = lua.create_table_with_capacity(n, 0)?;
+            let exit = lua.create_table_with_capacity(n, 0)?;
+            let nflags = lua.create_table_with_capacity(n, 0)?;
             for (i, s) in m.sequences.iter().enumerate() {
-                let st = lua.create_table()?;
-                st.set("name", s.label.as_str())?;
-                st.set("act", s.activity_name.as_str())?;
-                st.set("weight", s.activity_weight)?;
-                st.set("flags", s.flags)?;
-                st.set("duration", s.duration)?;
-                st.set("fps", s.fps)?;
-                st.set("frames", s.frames)?;
-                st.set("actid", s.activity)?;
-                st.set("bbmin", v3(lua, s.bbmin)?)?;
-                st.set("bbmax", v3(lua, s.bbmax)?)?;
-                st.set("blends", s.num_blends)?;
-                st.set("speed", s.ground_speed)?;
-                st.set("looping", s.looping())?;
-                st.set("move", v3(lua, s.movement)?)?;
-                st.set("fadein", s.fade_in)?;
-                st.set("fadeout", s.fade_out)?;
-                st.set("entry", s.entry_node)?;
-                st.set("exit", s.exit_node)?;
-                st.set("nodeflags", s.node_flags)?;
-                if !s.keyvalues.is_empty() {
-                    st.set("keyvalues", s.keyvalues.as_str())?;
-                }
-                st.set("animflags", s.anim_flags)?;
-                st.set("anims", lua.create_sequence_from(s.anims.iter().copied())?)?;
-                let mv = lua.create_table_with_capacity(s.movements.len(), 0)?;
-                for (k, m) in s.movements.iter().enumerate() {
-                    let mt = lua.create_table()?;
-                    mt.set("endframe", m.end_frame)?;
-                    mt.set("flags", m.flags)?;
-                    mt.set("v0", m.v0)?;
-                    mt.set("v1", m.v1)?;
-                    mt.set("angle", m.angle)?;
-                    mt.set("vector", v3(lua, m.vector)?)?;
-                    mt.set("pos", v3(lua, m.position)?)?;
-                    mv.raw_set(k + 1, mt)?;
-                }
-                st.set("movements", mv)?;
-                if !s.events.is_empty() {
-                    let evs = lua.create_table_with_capacity(s.events.len(), 0)?;
-                    for (k, ev) in s.events.iter().enumerate() {
-                        let et = lua.create_table()?;
-                        et.set("cycle", ev.cycle)?;
-                        et.set("event", ev.event)?;
-                        et.set("type", ev.kind)?;
-                        et.set("name", ev.name.as_str())?;
-                        et.set("options", ev.options.as_str())?;
-                        evs.raw_set(k + 1, et)?;
-                    }
-                    st.set("events", evs)?;
-                }
-                st.set("groundspeed", s.ground_speed)?;
-                st.set("bbmin", v3(lua, s.bbmin)?)?;
-                st.set("bbmax", v3(lua, s.bbmax)?)?;
-                seqs.raw_set(i + 1, st)?;
+                names.raw_set(i + 1, s.label.as_str())?;
+                acts.raw_set(i + 1, s.activity_name.as_str())?;
+                entry.raw_set(i + 1, s.entry_node)?;
+                exit.raw_set(i + 1, s.exit_node)?;
+                nflags.raw_set(i + 1, s.node_flags)?;
             }
+            t.set("seqcount", n)?;
+            t.set("seqnames", names)?;
+            t.set("seqacts", acts)?;
+            t.set("seqentry", entry)?;
+            t.set("seqexit", exit)?;
+            t.set("seqnodeflags", nflags)?;
+            let shared = std::sync::Arc::new(m.sequences.clone());
+            let seqs = lua.create_table()?;
+            let mt = lua.create_table()?;
+            mt.set(
+                "__index",
+                lua.create_function(move |lua, (tbl, k): (Table, Value)| {
+                    let i = match k {
+                        Value::Integer(i) => i,
+                        Value::Number(f) if f.fract() == 0.0 => f as i64,
+                        _ => return Ok(Value::Nil),
+                    };
+                    if i < 1 || i as usize > shared.len() {
+                        return Ok(Value::Nil);
+                    }
+                    let st = seq_table(lua, &shared[i as usize - 1])?;
+                    tbl.raw_set(i, st.clone())?;
+                    Ok(Value::Table(st))
+                })?,
+            )?;
+            seqs.set_metatable(Some(mt));
             t.set("sequences", seqs)?;
             t.set("numnodes", m.num_nodes)?;
             if m.num_nodes > 0 {

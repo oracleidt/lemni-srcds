@@ -57,6 +57,9 @@ pub struct VehicleEnt {
     pub max_reverse_throttle: f32,
     pub has_brake_pedal: bool,
     pub snd_throttle: bool,
+    pub engine_attach: Option<[f32; 3]>,
+    pub wheel_water: Vec<bool>,
+    pub next_ripple: f64,
 }
 
 #[derive(Default)]
@@ -390,6 +393,7 @@ impl Game {
             self.phys_create(idx, "model", [0.0; 3], true);
         }
         let mut seat = ([0.0; 3], [0.0; 3]);
+        let mut engine_attach = None;
         let mut poses = Vec::new();
         let mut wheel_points = Vec::new();
         let mut ray_points: Vec<[f32; 3]> = Vec::new();
@@ -398,6 +402,7 @@ impl Game {
             if let Some(a) = m.find_attachment("vehicle_feet_passenger0").and_then(|i| m.attachment_pos_ang(i)) {
                 seat = a;
             }
+            engine_attach = m.find_attachment("vehicle_engine").and_then(|i| m.attachment_pos_ang(i)).map(|a| a.0);
             for (i, p) in m.pose_params.iter().enumerate() {
                 poses.push((p.name.to_ascii_lowercase(), PoseRef { index: i, start: p.start, end: p.end }));
             }
@@ -547,6 +552,9 @@ impl Game {
                 max_throttle: 1.0,
                 max_reverse_throttle: -1.0,
                 has_brake_pedal: true,
+                engine_attach,
+                wheel_water: Vec::new(),
+                next_ripple: 0.0,
             },
         );
         true
@@ -751,8 +759,50 @@ impl Game {
                 None
             }
         };
+        let mut fx: Vec<gmod::engine::EffectCmd> = Vec::new();
+        let curtime = self.curtime;
         for (idx, v) in map.iter_mut() {
             let Some(body) = self.phys_body(*idx) else { continue };
+            if v.kind == Kind::Jeep && v.driver.is_some() {
+                if let (Some(local), Some(cm)) = (v.engine_attach, self.collision.as_ref()) {
+                    let (o, a) = self.world_transform(*idx);
+                    let p = crate::game::local_to_world(local, o, a);
+                    if cm.point_contents(p) & CONTENTS_WATER != 0 {
+                        v.engine_enabled = false;
+                    } else if !v.engine_enabled {
+                        v.engine_enabled = true;
+                    }
+                }
+                if let (Some(ctrl), Some(ph), Some(cm)) = (v.ctrl.as_ref(), self.phys.as_ref(), self.collision.as_ref()) {
+                    let n = ctrl.wheel_count();
+                    v.wheel_water.resize(n, false);
+                    let wheels: Vec<Option<([f32; 3], bool, i32)>> = (0..n)
+                        .map(|wi| {
+                            ctrl.wheel_contact_point(&ph.world, wi).map(|(pt, _)| {
+                                let contents = cm.point_contents(pt);
+                                (pt, contents & (CONTENTS_WATER | 0x10) != 0, if contents & 0x10 != 0 { 1 } else { 0 })
+                            })
+                        })
+                        .collect();
+                    let any_wet = wheels.iter().flatten().any(|w| w.1);
+                    for (wi, w) in wheels.into_iter().enumerate() {
+                        let Some((pt, wet, slime)) = w else { continue };
+                        let was = v.wheel_water[wi];
+                        let fxc = |name: &str, flags: i32| gmod::engine::EffectCmd { name: name.to_string(), origin: pt, normal: [0.0, 0.0, 1.0], angles: [-90.0, 0.0, 0.0], scale: 10.0 + rand::random::<f32>() * 2.0, flags, ..Default::default() };
+                        if any_wet {
+                            if wet != was {
+                                fx.push(fxc("watersplash", 0));
+                                fx.push(fxc("waterripple", slime));
+                            }
+                            if wet && was && v.next_ripple < curtime {
+                                v.next_ripple = curtime + 0.1 + rand::random::<f64>() * 0.2;
+                                fx.push(fxc("waterripple", slime));
+                            }
+                        }
+                        v.wheel_water[wi] = wet;
+                    }
+                }
+            }
             let Some(ctrl) = v.ctrl.as_mut() else { continue };
             let Some(ph) = self.phys.as_mut() else { continue };
             let has_driver = v.driver.is_some();
@@ -833,6 +883,9 @@ impl Game {
             }
         }
         self.vehicles.map = map;
+        for e in fx {
+            self.outbox.push(gmod::engine::EngineCmd::Effect(e));
+        }
     }
 
     fn set_pose(&mut self, idx: usize, poses: &[(String, f32)], refs: &[(String, PoseRef)]) {

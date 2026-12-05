@@ -6,6 +6,7 @@ mod voicefx;
 mod napi_host;
 mod lineedit;
 mod crashlog;
+mod luawatch;
 mod config;
 mod matsys;
 mod settings;
@@ -116,6 +117,7 @@ fn main() -> Result<()> {
     watchdog::run_if_enabled(lemni.auto_restart);
     watchdog::child_setup();
     crashlog::install();
+    luawatch::install_panic_hook();
     let native_alias = gmod::native::preload_aliases();
     sampler::start();
     enable_vt();
@@ -232,6 +234,7 @@ fn main() -> Result<()> {
     let tables_json = std::fs::read_to_string(data_dir.join("sendtables.json")).unwrap_or_else(|_| include_str!("../../data/sendtables.json").to_string());
     let tables = Arc::new(sendtable::Registry::load_json(&tables_json).context("sendtables.json")?);
     tracing::info!("loaded {} server classes, sendtable crc {:08x}", tables.classes.len(), tables.crc());
+    luawatch::configure(lemni.lua_loop_timeout, lemni.crash_quarantine, cfg.game_dir.join("data"));
     let vfs = Arc::new(vfs::Vfs::new());
     let t = std::time::Instant::now();
     let mounted = vfs::GameLayout { base: cfg.game_dir.clone() }.mount_standard(&vfs);

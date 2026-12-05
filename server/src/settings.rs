@@ -7,6 +7,8 @@ pub struct Settings {
     pub fast_join: bool,
     pub workshop_auto_download: bool,
     pub auto_restart: bool,
+    pub lua_loop_timeout: u64,
+    pub crash_quarantine: bool,
     pub p2p: bool,
     pub auto_update: bool,
     pub update_check_minutes: u64,
@@ -50,6 +52,8 @@ impl Default for Settings {
             fast_join: true,
             workshop_auto_download: true,
             auto_restart: true,
+            lua_loop_timeout: 10,
+            crash_quarantine: true,
             p2p: false,
             auto_update: true,
             update_check_minutes: 30,
@@ -104,6 +108,14 @@ workshop_auto_download = true
 ; Anti-crash: restart the server automatically if it crashes or stops unexpectedly.
 ; Stopping it on purpose (quit, Ctrl+C, panel stop) is not restarted.
 auto_restart = true
+; Anti-freeze: Lua code (a hook, timer, command...) that runs this many seconds without
+; returning, like an infinite loop in an addon, is stopped with a normal Lua error that names
+; the file and line, instead of freezing the server. 0 = off.
+lua_loop_timeout = 10
+; If a hook or timer crashes or freezes the server, it is removed after recovering so it
+; cannot take the server down again. The removed ones are listed in data/lemni_quarantine.txt,
+; delete a line there to allow that hook or timer again.
+crash_quarantine = true
 ; Peer to peer hosting through Steam (same as the -p2p launch option): players join with
 ; connect p2p:<server steam id>, printed at startup, without any port forwarding.
 ; Needs Steam (not sv_lan 1). Normal IP connections keep working.
@@ -271,6 +283,8 @@ impl Settings {
             ("general", "fast_join") => self.fast_join = b.unwrap_or(self.fast_join),
             ("general", "workshop_auto_download") => self.workshop_auto_download = b.unwrap_or(self.workshop_auto_download),
             ("general", "auto_restart") => self.auto_restart = b.unwrap_or(self.auto_restart),
+            ("general", "lua_loop_timeout") => self.lua_loop_timeout = n.map(|v| v.clamp(0, 3600) as u64).unwrap_or(self.lua_loop_timeout),
+            ("general", "crash_quarantine") => self.crash_quarantine = b.unwrap_or(self.crash_quarantine),
             ("general", "p2p") => self.p2p = b.unwrap_or(self.p2p),
             ("updates", "auto_update") => self.auto_update = b.unwrap_or(self.auto_update),
             ("updates", "check_minutes") => self.update_check_minutes = n.map(|v| v.max(0) as u64).unwrap_or(self.update_check_minutes),

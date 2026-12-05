@@ -291,6 +291,14 @@ fn prepare(path: &str, raw: &[u8], level: u32) -> Vec<u8> {
     plain
 }
 
+pub fn addon_chunk(vfs: &vfs::Vfs, path: &str) -> Option<String> {
+    let (mount, rel) = vfs.locate(path, vfs::PathId::Game)?;
+    if mount.tag != vfs::Tag::Addon || !matches!(mount.source, vfs::Source::Dir(_)) || mount.name.contains(':') {
+        return None;
+    }
+    Some(format!("addons/{}/{}", mount.name, rel.replace('\\', "/")).to_ascii_lowercase())
+}
+
 pub fn is_custom(vfs: &vfs::Vfs, path: &str) -> bool {
     let Some((mount, _)) = vfs.locate(path, vfs::PathId::Game) else { return false };
     match mount.tag {

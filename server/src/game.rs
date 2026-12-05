@@ -2245,6 +2245,7 @@ fn player_life(g: &mut Game, idx: usize, key: &str, v: EVal) -> bool {
             g.world.set(r, "m_hPlayer", Value::Int(ph));
             g.world.set(r, "m_nModelIndex", Value::Int(model));
             g.world.set(r, "m_vecRagdollOrigin", Value::Vector(origin));
+            g.set_origin(r, origin);
             g.world.set(r, "m_vecRagdollVelocity", Value::Vector(vel));
             g.world.set(r, "m_vecForce", Value::Vector(force));
             g.world.set(r, "m_nForceBone", Value::Int(0));

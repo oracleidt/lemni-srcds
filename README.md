@@ -11,9 +11,12 @@
   <a href="https://discord.gg/8b3Skdhdtx">Discord</a> |
   <a href="https://github.com/oracleidt/cdn-lemni-srcds">Downloads (CDN)</a> |
   <a href="patch-notes/">Patch notes</a> |
+  <a href="benchmark/">Benchmarks</a> |
   <a href="docs/README.fr.md">Français</a> |
   <a href="docs/README.ru.md">Русский</a>
 </p>
+
+<p align="center"><b><a href="benchmark/">Benchmarks</a>: with 100 players Lemni uses less than half of one CPU core where the stock server needs a full core, about a quarter of the CPU for physics, and less RAM in most tests. Every test against stock is in the <a href="benchmark/">benchmark</a> folder.</b></p>
 
 ---
 
@@ -102,6 +105,8 @@ Options that map to a console variable only change its default value, so `server
 | `fast_join` | `true` | Send clientside Lua as a few compressed packs instead of hundreds of files. See [Fast join](#fast-join). |
 | `workshop_auto_download` | `true` | Players automatically download the `host_workshop_collection` addons the server mounts when they contain models, materials, sounds or maps, so no `resource.AddWorkshop` file is needed. Lua only addons are skipped (`lemni_workshop_auto_download`). |
 | `auto_restart` | `true` | Restart the server automatically when it crashes. See [Anti-crash](#anti-crash). |
+| `lua_loop_timeout` | `10` | Stop Lua code that runs this many seconds without returning (an infinite loop) with a normal Lua error naming the file and line, instead of freezing the server. `0` turns it off. See [Anti-crash](#anti-crash). |
+| `crash_quarantine` | `true` | Remove a hook or timer that crashed or froze the server, so it cannot take it down again. See [Anti-crash](#anti-crash). |
 | `p2p` | `false` | Let players join through Steam peer to peer, without port forwarding. Same as the `-p2p` launch option. See [Peer to peer (P2P)](#peer-to-peer-p2p). |
 
 ### [updates]
@@ -111,6 +116,7 @@ Options that map to a console variable only change its default value, so `server
 | `auto_update` | `true` | Download and install new versions automatically. |
 | `check_minutes` | `30` | How often a running server checks for a new version, in minutes. `0` checks only at startup. |
 | `restart_when_empty` | `true` | Restart into a downloaded update as soon as the server is empty. |
+| `url` | `https://github.com/oracleidt/cdn-lemni-srcds/raw/HEAD` | Where `version.txt`, `windows.zip` and `linux.zip` are downloaded from. |
 | `url` | CDN address | Where `version.txt` and the builds are downloaded from. |
 
 ### [console]
@@ -152,7 +158,6 @@ Options that map to a console variable only change its default value, so `server
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `lua_obfuscate` | `3` | Clientside Lua obfuscation level (`sv_lua_obfuscate`), see [Security settings](#security-settings). |
 | `anti_decompress_crash` | `true` | Protect `util.Decompress` against decompression bombs (`anti_decompress_crash`). |
 | `anti_esp` | `false` | Only send other players to a client when they are visible from its eyes (`anti_esp`). |
 | `anti_esp_bypass` | `superadmin` | Usergroups that always see every player even with `anti_esp` on, so staff tools (spectate, admin modes) keep working. Comma separated; groups that inherit one of them count too (`anti_esp_bypass`). |
@@ -172,12 +177,15 @@ Options that map to a console variable only change its default value, so `server
 fast_join = true
 workshop_auto_download = true
 auto_restart = true
+lua_loop_timeout = 10
+crash_quarantine = true
 p2p = false
 
 [updates]
 auto_update = true
 check_minutes = 30
 restart_when_empty = true
+url = https://github.com/oracleidt/cdn-lemni-srcds/raw/HEAD
 
 [console]
 banner = true
@@ -206,7 +214,6 @@ entity_hibernation_interval = 1
 cpu_cores =
 
 [security]
-lua_obfuscate = 3
 anti_decompress_crash = true
 anti_esp = false
 anti_esp_bypass = superadmin
@@ -249,6 +256,12 @@ With `auto_restart = true` (the default), Lemni SRCDS runs the server under a sm
 If the server keeps crashing right after starting (for example a broken addon or a port already in use), the delay grows up to 60 seconds between attempts instead of restarting in a loop.
 
 Set `auto_restart = false`, or add `-norestart` to the launch options, to disable it.
+
+When the server crashes, the console (and `lemni_crash.log`) shows the Lua file and line that was running, for example `addons/myaddon/lua/autorun/server/sv_props.lua:128`, so you know which addon to look at.
+
+Infinite loops cannot freeze the server: Lua code that runs `lua_loop_timeout` seconds (10 by default) without the server finishing a frame is stopped with a normal Lua error naming the file and line, and the server keeps running. This also works inside loops compiled by LuaJIT.
+
+With `crash_quarantine = true` (the default), the hook or timer that crashed or froze the server is removed after recovering (right away for a freeze, after the restart for a crash) and a console line names it. The removed ones are listed in `garrysmod/data/lemni_quarantine.txt`: delete a line to allow that hook or timer again, for example after updating the addon.
 
 ## Peer to peer (P2P)
 
@@ -336,7 +349,6 @@ Every Lemni command and setting below works in the server console, over rcon and
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `sv_lua_obfuscate` | `3` | Obfuscates clientside and shared Lua from addons and custom gamemodes before it is sent. `3`: locals renamed, every string literal, field name and table key moved into a per-file encrypted string table, numbers encoded, each file packed on one line and compiled under a scrambled name, so Lua dumpers such as glua-steal save unreadable files with no folder structure (client Lua errors are still shown with the real file names on the server). `2`: locals renamed. `1`: comments and whitespace removed. `0`: off. Files that cannot be transformed safely use the next level down. A client always has to receive the code it runs, so this makes dumped code unreadable rather than impossible to dump. |
 | `anti_decompress_crash` | `1` | Protects `util.Decompress` against decompression bombs (the "decompress crash" where a client sends a tiny compressed net message that expands to gigabytes and crashes the server). Output is limited to 64 MB unless the addon asks for more, the decoder memory is limited and nothing is allocated from the size the data claims. `0` = stock behaviour. |
 | `anti_esp` | `0` | `1` sends another player to a client only when that player is actually visible from the client's eyes. Visibility is tested in Rust against world brushes, terrain, closed doors and opaque props anyone placed (glass, fences and translucent props do not hide anyone). If any part of the player shows, even a hand, a foot or the weapon they hold, they are visible, at any distance. Movement is predicted so players do not pop in late when they come around a corner. Wallhacks and ESP cheats get nothing to draw for players behind walls. |
 | `anti_esp_bypass` | `superadmin` | Usergroups that always see every player even with `anti_esp` on (comma separated, inherited groups count). |

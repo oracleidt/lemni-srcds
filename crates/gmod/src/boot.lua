@@ -92,36 +92,37 @@ local function registerFolder(kind, global, registerFn, dirs)
 		local files, folders = file.Find(dir .. "/*", "LUA")
 		for _, f in ipairs(files or {}) do
 			if f:sub(-4) == ".lua" then
-				local cls = f:sub(1, -5)
+				local cls = f:sub(1, -5):lower()
 				if not seen[cls] then
 					seen[cls] = true
 					local t = { Folder = dir .. "/" .. cls, ClassName = cls }
 					if kind == "weapons" then t.Primary = {} t.Secondary = {} if t.ClassName ~= "weapon_base" then t.Base = "weapon_base" end end
 					_G[global] = t
-					hook.Run("PreRegister" .. (kind == "weapons" and "SWEP" or "SENT"), t, cls)
-					local ok, err = xpcall(include, __lemni_errhandler, dir .. "/" .. f)
+					local ok, err = xpcall(__lemni_include_checked, __lemni_errhandler, dir .. "/" .. f)
 					if not ok and err ~= nil then __lemni_report(err) end
-					if _G[global] and (kind == "weapons" or _G[global].Type ~= nil or _G[global].Base ~= nil) then registerFn(_G[global], cls) end
+					ok = ok and err == true
+					if ok and _G[global] and (kind == "weapons" or _G[global].Type ~= nil or _G[global].Base ~= nil) then registerFn(_G[global], cls) end
 					_G[global] = nil
 				end
 			end
 		end
-		for _, f in ipairs(folders or {}) do
+		for _, fo in ipairs(folders or {}) do
+			local f = fo:lower()
 			if not seen[f] then
-				local base = dir .. "/" .. f .. "/"
+				local base = dir .. "/" .. fo .. "/"
 				local entry = file.Exists(base .. "init.lua", "LUA") and "init.lua" or (file.Exists(base .. "shared.lua", "LUA") and "shared.lua")
 				if entry then
 					seen[f] = true
 					local t = { Folder = dir .. "/" .. f, ClassName = f }
 					if kind == "weapons" then t.Primary = {} t.Secondary = {} if t.ClassName ~= "weapon_base" then t.Base = "weapon_base" end end
 					_G[global] = t
-					hook.Run("PreRegister" .. (kind == "weapons" and "SWEP" or "SENT"), t, f)
-					local ok, err = xpcall(include, __lemni_errhandler, base .. entry)
+					local ok, err = xpcall(__lemni_include_checked, __lemni_errhandler, base .. entry)
 					if not ok and err ~= nil then __lemni_report(err) end
+					ok = ok and err == true
 					if kind == "weapons" and entry == "init.lua" and not file.Exists(base .. "cl_init.lua", "LUA") then
 						Msg("\n[ERROR] AddCSLuaFile: Couldn't find '" .. base .. "cl_init.lua'\n\n")
 					end
-					if _G[global] and (kind == "weapons" or _G[global].Type ~= nil or _G[global].Base ~= nil) then registerFn(_G[global], f) end
+					if ok and _G[global] and (kind == "weapons" or _G[global].Type ~= nil or _G[global].Base ~= nil) then registerFn(_G[global], f) end
 					_G[global] = nil
 				end
 			end
@@ -131,6 +132,89 @@ end
 
 if package then package.path = nil package.cpath = nil end
 include("includes/init.lua")
+do
+	local Q, qn, wrapped = {}, 0, false
+	local getinfo, type, tostring, pairs = debug.getinfo, type, tostring, pairs
+	local function key(f)
+		local i = getinfo(f, "S")
+		if not i then return nil end
+		local src = i.source or ""
+		if src:sub(1, 1) == "@" then src = src:sub(2) end
+		return src .. "	" .. tostring(i.linedefined) .. "	" .. tostring(i.lastlinedefined)
+	end
+	local function blocked(f)
+		if qn == 0 or type(f) ~= "function" then return false end
+		local k = key(f)
+		return k ~= nil and Q[k] == true
+	end
+	local function where(f)
+		local i = getinfo(f, "S")
+		return i and (i.short_src .. ":" .. tostring(i.linedefined)) or "?"
+	end
+	local function wrap()
+		if wrapped or not timer then return end
+		wrapped = true
+		local tc, ts = timer.Create, timer.Simple
+		timer.Create = function(id, delay, reps, f, ...)
+			if blocked(f) then
+				MsgN("[Lemni] timer " .. tostring(id) .. " from " .. where(f) .. " was not created: it crashed or froze the server before (data/lemni_quarantine.txt)")
+				return
+			end
+			return tc(id, delay, reps, f, ...)
+		end
+		timer.Simple = function(delay, f, ...)
+			if blocked(f) then return end
+			return ts(delay, f, ...)
+		end
+	end
+	function __lemni_quarantine_scan()
+		if qn == 0 then return end
+		local ht = hook and hook.GetTable and hook.GetTable()
+		if type(ht) == "table" then
+			for ev, t in pairs(ht) do
+				if type(t) == "table" then
+					for name, f in pairs(t) do
+						if blocked(f) then
+							hook.Remove(ev, name)
+							MsgN("[Lemni] removed hook " .. tostring(ev) .. " " .. tostring(name) .. " from " .. where(f) .. ": it crashed or froze the server before (data/lemni_quarantine.txt)")
+						end
+					end
+				end
+			end
+		end
+		local fns, ids = nil, nil
+		if __lemni_timer_tables then fns, ids = __lemni_timer_tables() end
+		if type(fns) == "table" then
+			local byorder = {}
+			if type(ids) == "table" then for id, o in pairs(ids) do byorder[o] = id end end
+			for o, f in pairs(fns) do
+				if blocked(f) then
+					local id = byorder[o]
+					MsgN("[Lemni] removed timer " .. tostring(id or "(simple)") .. " from " .. where(f) .. ": it crashed or froze the server before (data/lemni_quarantine.txt)")
+					if id ~= nil then timer.Remove(id) else fns[o] = nil end
+				end
+			end
+		end
+	end
+	function __lemni_quarantine_add(src, first, last)
+		local k = tostring(src) .. "	" .. tostring(first) .. "	" .. tostring(last)
+		if not Q[k] then
+			Q[k] = true
+			qn = qn + 1
+		end
+		wrap()
+		__lemni_quarantine_scan()
+	end
+	local pre = __lemni_quarantine
+	__lemni_quarantine = nil
+	if type(pre) == "table" then
+		for _, e in ipairs(pre) do
+			local k = tostring(e[1]) .. "	" .. tostring(e[2]) .. "	" .. tostring(e[3])
+			if not Q[k] then Q[k] = true qn = qn + 1 end
+		end
+		if qn > 0 then wrap() end
+	end
+end
 do
 	local E = __lemni_int and __lemni_int.E
 	if ents and E and E.ents_gen then
@@ -149,32 +233,6 @@ do
 	end
 end
 if util and util.AddNetworkString then util.AddNetworkString("lemni_luarefresh") end
-autorun("autorun")
-autorun("autorun/server")
-autorun("autorun/server/sensorbones")
-
-local gm = loadGamemode(gmName)
-if not gm then
-	MsgN("Couldn't load gamemode '", gmName, "', falling back to base")
-	gm = loadGamemode("base")
-end
-currentGM = gm
-GAMEMODE = gm
-
-registerFolder("weapons", "SWEP", function(t, n) weapons.Register(t, n) end, { "weapons" })
-if weapons.OnLoaded then weapons.OnLoaded() end
-registerFolder("entities", "ENT", function(t, n) scripted_ents.Register(t, n) end, { "entities" })
-if scripted_ents.OnLoaded then scripted_ents.OnLoaded() end
-
-if TOOL == nil and file.Exists("weapons/gmod_tool/stools", "LUA") then end
-
-hook.Call("CreateTeams", GAMEMODE)
-hook.Call("PreGamemodeLoaded", GAMEMODE)
-hook.Call("OnGamemodeLoaded", GAMEMODE)
-hook.Call("PostGamemodeLoaded", GAMEMODE)
-hook.Call("Initialize", GAMEMODE)
-if __lemni_build_ammo then __lemni_build_ammo() end
-if __lemni_post_boot then __lemni_post_boot() end
 
 function __lemni_cl_refresh(path, targets)
 	local src = file.Read(path, "GAME")
@@ -210,6 +268,7 @@ function __lemni_autorefresh(full, rooted)
 	if kind and cls then
 		local folder = full:match("^(.*)/[^/]+$")
 		local global = kind == "weapons" and "SWEP" or "ENT"
+		cls = cls:lower()
 		local t = { Folder = kind .. "/" .. cls, ClassName = cls }
 		if kind == "weapons" then t.Primary = {} t.Secondary = {} if t.ClassName ~= "weapon_base" then t.Base = "weapon_base" end end
 		local entry = full
@@ -218,9 +277,9 @@ function __lemni_autorefresh(full, rooted)
 		end
 		local prev = _G[global]
 		_G[global] = t
-		local ok, err = pcall(include, entry)
+		local ok, err = pcall(__lemni_include_checked, entry)
 		if not ok then ErrorNoHalt(tostring(err) .. "\n") end
-		if _G[global] then
+		if ok and err == true and _G[global] then
 			if kind == "weapons" then weapons.Register(_G[global], cls) elseif _G[global].Type ~= nil or _G[global].Base ~= nil then scripted_ents.Register(_G[global], cls) end
 		end
 		_G[global] = prev
@@ -243,3 +302,36 @@ function __lemni_autorefresh(full, rooted)
 	end
 	return false
 end
+
+autorun("autorun")
+autorun("autorun/server")
+autorun("autorun/server/sensorbones")
+__lemni_quarantine_scan()
+
+local gm = loadGamemode(gmName)
+if not gm then
+	MsgN("Couldn't load gamemode '", gmName, "', falling back to base")
+	gm = loadGamemode("base")
+end
+currentGM = gm
+GAMEMODE = gm
+
+registerFolder("weapons", "SWEP", function(t, n) weapons.Register(t, n) end, { "weapons" })
+if weapons.OnLoaded then weapons.OnLoaded() end
+registerFolder("entities", "ENT", function(t, n) scripted_ents.Register(t, n) end, { "entities" })
+if scripted_ents.OnLoaded then scripted_ents.OnLoaded() end
+
+if TOOL == nil and file.Exists("weapons/gmod_tool/stools", "LUA") then end
+
+local function bootcall(f, ...)
+	local ok, err = xpcall(f, __lemni_errhandler, ...)
+	if not ok and err ~= nil then __lemni_report(err) end
+end
+bootcall(hook.Call, "CreateTeams", GAMEMODE)
+bootcall(hook.Call, "PreGamemodeLoaded", GAMEMODE)
+bootcall(hook.Call, "OnGamemodeLoaded", GAMEMODE)
+bootcall(hook.Call, "PostGamemodeLoaded", GAMEMODE)
+bootcall(hook.Call, "Initialize", GAMEMODE)
+if __lemni_build_ammo then bootcall(__lemni_build_ammo) end
+if __lemni_post_boot then bootcall(__lemni_post_boot) end
+__lemni_quarantine_scan()

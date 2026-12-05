@@ -39,6 +39,7 @@ pub struct Shared {
     pub cs_files: Vec<String>,
     pub cs_set: HashSet<String>,
     pub include_stack: Vec<String>,
+    pub checked_include: Option<(usize, bool)>,
     pub loaded_modules: HashSet<String>,
     pub net_strings: Vec<String>,
     pub net_lookup: HashMap<String, u16>,
@@ -280,7 +281,7 @@ impl Ctx {
         if d.len() > r.len() + 1 && d.to_ascii_lowercase().starts_with(r) && d.as_bytes()[r.len()] == b'/' {
             let rel = &d[r.len() + 1..];
             if rel.starts_with("addons/") {
-                return rel.to_string();
+                return rel.to_ascii_lowercase();
             }
         }
         name.to_string()
@@ -341,6 +342,7 @@ impl Ctx {
         let f = match self.compile(lua, &full, &data) {
             Ok(f) => f,
             Err(e) => {
+                self.mark_include_failed();
                 self.report_error_caller(lua, &e);
                 return Ok(MultiValue::new());
             }
@@ -383,10 +385,34 @@ impl Ctx {
                 Ok(v)
             }
             Err(e) => {
+                self.mark_include_failed();
                 self.report_runtime(lua, &e);
                 Ok(MultiValue::new())
             }
         }
+    }
+
+    fn mark_include_failed(&self) {
+        let mut sh = self.shared.lock();
+        let depth = sh.include_stack.len();
+        if let Some((d, failed)) = sh.checked_include.as_mut() {
+            if *d == depth {
+                *failed = true;
+            }
+        }
+    }
+
+    pub fn include_checked(&self, lua: &Lua, path: &str) -> bool {
+        let prev = {
+            let mut sh = self.shared.lock();
+            let depth = sh.include_stack.len();
+            sh.checked_include.replace((depth, false))
+        };
+        let _ = self.include(lua, path);
+        let mut sh = self.shared.lock();
+        let failed = sh.checked_include.map(|c| c.1).unwrap_or(false);
+        sh.checked_include = prev;
+        !failed
     }
 
     pub fn report_runtime(&self, lua: &Lua, e: &mlua::Error) {
@@ -514,6 +540,7 @@ impl Runtime {
             cs_files: Vec::new(),
             cs_set: HashSet::new(),
             include_stack: Vec::new(),
+            checked_include: None,
             loaded_modules: HashSet::new(),
             net_strings: vec![String::new()],
             net_lookup: HashMap::new(),
