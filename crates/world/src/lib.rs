@@ -748,7 +748,7 @@ impl World {
                 e.values[prop] = v;
                 e.prop_tick[prop] = tick;
                 e.record(tick, prop);
-                watched = self.watch.get(e.class).is_some_and(|w| w.contains(&prop));
+                watched = parent_changed || self.watch.get(e.class).is_some_and(|w| w.contains(&prop));
                 if parent_changed && idx < MAX_EDICTS {
                     let pf = self.pos_flags(idx);
                     hset(&mut self.hot, idx * HOT_STRIDE + HOT_POSFLAGS, pf);

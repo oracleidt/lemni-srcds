@@ -145,7 +145,7 @@ Options that map to a console variable only change its default value, so `server
 | --- | --- | --- |
 | `perf_report` | `false` | Print a frame time breakdown every 10 seconds (`lemni_perf`). |
 | `trim_memory` | `true` | Give unused memory back to the system every 30 seconds (`lemni_trim_memory`). |
-| `lua_gc_pause` | `200` | Lua garbage collector pause in percent, 50 to 1000. Lower uses less memory and more CPU (`lemni_lua_gc_pause`). |
+| `lua_gc_pause` | `130` | Lua garbage collector pause in percent, 50 to 1000. Lower uses less memory and more CPU (`lemni_lua_gc_pause`). |
 | `auto_purge_minutes` | `0` | Free unused cached data every N minutes like `lemni_purge`. `0` = off (`lemni_auto_purge`). |
 | `entity_streaming` | `false` | Do not send entities farther than `entity_streaming_distance` from a player (`lemni_entity_streaming`). |
 | `entity_streaming_distance` | `6000` | Distance used by `entity_streaming`. |
@@ -204,7 +204,7 @@ acoustics_range = 2000
 [performance]
 perf_report = false
 trim_memory = true
-lua_gc_pause = 200
+lua_gc_pause = 130
 auto_purge_minutes = 0
 entity_streaming = false
 entity_streaming_distance = 6000
@@ -337,7 +337,7 @@ Every Lemni command and setting below works in the server console, over rcon and
 | --- | --- | --- |
 | `lemni_perf` | `0` | `1` prints a frame time breakdown per subsystem every 10 seconds. |
 | `lemni_trim_memory` | `1` | Gives unused memory back to the system every 30 seconds. |
-| `lemni_lua_gc_pause` | `200` | Lua garbage collector pause in percent (50 to 1000). Lower uses less memory and more CPU. Applied live. |
+| `lemni_lua_gc_pause` | `130` | Lua garbage collector pause in percent (50 to 1000). Lower uses less memory and more CPU. Applied live. |
 | `lemni_auto_purge` | `0` | Runs `lemni_purge` every N minutes. `0` turns it off. |
 | `lemni_entity_streaming` | `0` | `1` stops sending entities that are farther than `lemni_entity_streaming_distance` from a player. Players, their vehicles and map brushes are always sent. Far entities go dormant on the client exactly like entities outside the PVS. |
 | `lemni_entity_streaming_distance` | `6000` | Distance in units used by `lemni_entity_streaming` (minimum 256). |

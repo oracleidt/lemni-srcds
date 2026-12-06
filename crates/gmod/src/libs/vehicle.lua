@@ -1354,3 +1354,19 @@ function __lemni_accept_input(idx, input, param, activator, caller, direct)
 	end
 	return base_accept(idx, input, param, activator, caller, direct)
 end
+
+local SMOOTHCAM = "if __lemni_smoothcam then return end __lemni_smoothcam = true\nlocal P, A, active, t_in, freeP, freeA\nlocal function ishl2(v) return IsValid(v) and string.sub(v:GetClass(), 1, 13) == \"prop_vehicle_\" end\nhook.Add(\"CalcView\", \"__lemni_smoothcam_free\", function(ply, origin, angles) if not ply:InVehicle() then freeP, freeA, active = origin, angles, false end end)\nlocal function wrap()\n	local GM = GAMEMODE\n	if not GM or GM.__lemni_smoothcam or not GM.CalcVehicleView then return end\n	GM.__lemni_smoothcam = true\n	local orig = GM.CalcVehicleView\n	GM.CalcVehicleView = function(self, veh, ply, view)\n		local v = orig(self, veh, ply, view)\n		if not istable(v) or not ishl2(veh) or not v.origin or not v.angles then return v end\n		local ft = math.Clamp(FrameTime(), 0, 0.1)\n		local third = veh.GetThirdPersonMode and veh:GetThirdPersonMode()\n		if not active then\n			active = true\n			t_in = RealTime()\n			P = freeP or v.origin\n			A = freeA or v.angles\n		end\n		local entering = RealTime() - t_in < 0.6\n		local tp = third and (entering and 0.15 or 0.09) or 0.03\n		local ta = third and (entering and 0.15 or 0.07) or 0\n		P = LerpVector(1 - math.exp(-ft / tp), P, v.origin)\n		if ta > 0 then A = LerpAngle(1 - math.exp(-ft / ta), A, v.angles) else A = v.angles end\n		v.origin = P\n		v.angles = A\n		return v\n	end\nend\nhook.Add(\"Think\", \"__lemni_smoothcam_wrap\", function() if GAMEMODE then wrap() hook.Remove(\"Think\", \"__lemni_smoothcam_wrap\") end end)"
+local function send_smoothcam(p)
+	if not IsValid(p) or p:IsBot() then return end
+	p:SendLua("__lemni_sc=''")
+	for i = 1, #SMOOTHCAM, 180 do
+		p:SendLua("__lemni_sc=__lemni_sc.." .. string.format("%q", string.sub(SMOOTHCAM, i, i + 179)))
+	end
+	p:SendLua("RunString(__lemni_sc,'lemni_smoothcam') __lemni_sc=nil")
+end
+if __lemni_ihook_add then
+	__lemni_ihook_add("PlayerInitialSpawn", function(p)
+		if not __lemni_smooth_vehicles then return end
+		timer.Simple(2, function() send_smoothcam(p) end)
+	end)
+end

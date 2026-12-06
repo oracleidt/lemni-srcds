@@ -84,6 +84,10 @@ impl ColliderSet {
     /// Should not be used if this [`ColliderSet`] will be used with a
     /// [`PhysicsPipeline`](crate::pipeline::PhysicsPipeline), which handles
     /// broadphase updates automatically.
+    pub fn has_pending_changes(&self) -> bool {
+        !self.modified_colliders.is_empty() || !self.removed_colliders.is_empty()
+    }
+
     pub fn take_modified(&mut self) -> ModifiedColliders {
         core::mem::take(&mut self.modified_colliders)
     }

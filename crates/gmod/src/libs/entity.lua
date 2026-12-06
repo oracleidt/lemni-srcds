@@ -1897,7 +1897,14 @@ function WeaponMeta:GetNextSecondaryFire()
 	if hp and hd and i and i > 0 and i < 8192 and hp[i * 32] ~= 0 and bit.band(hp[i * 32 + 19], 2) ~= 0 then return hd[i * 16 + 11] end
 	local v = i and E.get(i, "prop:m_flNextSecondaryAttack") if type(v) == "number" then return v end return state(self).nsf or 0
 end
-function WeaponMeta:SetHoldType(h) state(self).holdtype = h end
+function WeaponMeta:SetHoldType(h)
+	state(self).holdtype = h
+	local f = self.SetWeaponHoldType
+	if type(f) == "function" then
+		local ok, err = pcall(f, self, h)
+		if not ok then ErrorNoHalt(tostring(err) .. "\n") end
+	end
+end
 function WeaponMeta:GetHoldType() local t = TABLES[self] return state(self).holdtype or (t and t.HoldType) or "normal" end
 function WeaponMeta:SetLastShootTime(t) state(self).lastshoot = t or CurTime() end
 function WeaponMeta:LastShootTime() return state(self).lastshoot or 0 end

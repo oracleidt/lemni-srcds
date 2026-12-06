@@ -145,7 +145,7 @@ Les options liées à une variable console ne changent que sa valeur par défaut
 | --- | --- | --- |
 | `perf_report` | `false` | Affiche le détail du temps par frame toutes les 10 secondes (`lemni_perf`). |
 | `trim_memory` | `true` | Rend la mémoire inutilisée au système toutes les 30 secondes (`lemni_trim_memory`). |
-| `lua_gc_pause` | `200` | Pause du ramasse miettes Lua en pourcentage, de 50 à 1000. Plus bas utilise moins de mémoire et plus de CPU (`lemni_lua_gc_pause`). |
+| `lua_gc_pause` | `130` | Pause du ramasse miettes Lua en pourcentage, de 50 à 1000. Plus bas utilise moins de mémoire et plus de CPU (`lemni_lua_gc_pause`). |
 | `auto_purge_minutes` | `0` | Libère les données en cache inutilisées toutes les N minutes comme `lemni_purge`. `0` = désactivé (`lemni_auto_purge`). |
 | `entity_streaming` | `false` | N'envoie pas les entités plus loin que `entity_streaming_distance` d'un joueur (`lemni_entity_streaming`). |
 | `entity_streaming_distance` | `6000` | Distance utilisée par `entity_streaming`. |
@@ -204,7 +204,7 @@ acoustics_range = 2000
 [performance]
 perf_report = false
 trim_memory = true
-lua_gc_pause = 200
+lua_gc_pause = 130
 auto_purge_minutes = 0
 entity_streaming = false
 entity_streaming_distance = 6000
@@ -337,7 +337,7 @@ Toutes les commandes et options Lemni ci dessous marchent dans la console du ser
 | --- | --- | --- |
 | `lemni_perf` | `0` | `1` affiche le détail du temps par frame, par sous-système, toutes les 10 secondes. |
 | `lemni_trim_memory` | `1` | Rend la mémoire inutilisée au système toutes les 30 secondes. |
-| `lemni_lua_gc_pause` | `200` | Pause du ramasse miettes Lua en pourcentage (50 à 1000). Plus bas utilise moins de mémoire et plus de CPU. Appliqué en direct. |
+| `lemni_lua_gc_pause` | `130` | Pause du ramasse miettes Lua en pourcentage (50 à 1000). Plus bas utilise moins de mémoire et plus de CPU. Appliqué en direct. |
 | `lemni_auto_purge` | `0` | Lance `lemni_purge` toutes les N minutes. `0` le désactive. |
 | `lemni_entity_streaming` | `0` | `1` arrête d'envoyer les entités plus loin que `lemni_entity_streaming_distance` d'un joueur. Les joueurs, leurs véhicules et les brushes de la map sont toujours envoyés. Les entités lointaines deviennent dormantes côté client, exactement comme les entités hors du PVS. |
 | `lemni_entity_streaming_distance` | `6000` | Distance en unités utilisée par `lemni_entity_streaming` (minimum 256). |

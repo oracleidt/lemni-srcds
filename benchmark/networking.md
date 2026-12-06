@@ -2,12 +2,12 @@
 
 The network benchmark connects 100 headless clients over UDP to each server. The clients complete the full connection (signon, string tables, Lua files), then move and send commands for 30 seconds while the server streams entity snapshots. Both servers keep every client connected and alive.
 
-| | Stock | Lemni 1.1.9 |
+| | Stock | Lemni 1.1.11 |
 |---|---:|---:|
 | Clients connected and alive | 100 / 100 | 100 / 100 |
-| Server ticks per second | 66.7 to 66.8 | 66.7 |
-| CPU (average of 3 runs) | 100.6% of a core | 36.7% of a core |
-| CPU p95 (worst of 3 runs) | 107.8% | 50.0% |
+| Server ticks per second | 66.7 to 67.0 | 66.7 |
+| CPU (average of 3 runs) | 103.0% of a core | 36.8% of a core |
+| CPU p95 (worst of 3 runs) | 115.6% | 53.1% |
 | Threads | 39 | 20 |
 
 Network snapshots share unchanged data between clients, and clientside Lua is sent as a few compressed bundles for faster joins (`fast_join` in `lemni.ini`).
@@ -16,7 +16,7 @@ Network snapshots share unchanged data between clients, and clientside Lua is se
 
 Measured on the client side with the same headless clients (`rate 30000`, `cl_updaterate 66`), 10 clients moving on an empty sandbox map so neither server is short on CPU:
 
-| | Stock | Lemni 1.1.9 |
+| | Stock | Lemni 1.1.11 |
 |---|---:|---:|
 | Snapshots per second per client | about 53 | 66 |
 | Average snapshot size | about 233 bytes | about 252 bytes |
@@ -27,6 +27,6 @@ Snapshots are about the same size. Lemni sends the full 66 updates per second th
 
 10 clients joining at once (Lua already cached):
 
-| | Stock | Lemni 1.1.9 |
+| | Stock | Lemni 1.1.11 |
 |---|---:|---:|
 | Fully in game | after 6 to 8 s, 8 of 10 admitted by the connection rate limit | all 10 within 2 s |

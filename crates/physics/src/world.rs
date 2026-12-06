@@ -1550,6 +1550,10 @@ impl PhysWorld {
         }
     }
 
+    pub fn any_active(&self) -> bool {
+        self.world.islands.active_bodies().next().is_some()
+    }
+
     pub fn is_asleep(&self, id: BodyId) -> bool {
         self.world.bodies.get(id.0).is_some_and(|b| b.is_sleeping())
     }
@@ -2012,6 +2016,16 @@ impl PhysWorld {
             return;
         }
         self.update_terrain_recovery(dt);
+        let idle = self.world.islands.active_bodies().next().is_none()
+            && self.world.bodies.modified_handles().next().is_none()
+            && !self.world.colliders.has_pending_changes()
+            && !self.world.impulse_joints.has_pending_wakeups()
+            && self.motion_bodies.is_empty();
+        if idle {
+            self.sim_time += dt;
+            self.step_id = self.step_id.wrapping_add(1).max(1);
+            return;
+        }
         let fast = |b: &RigidBody| !b.is_sleeping() && b.linvel().length() > VEHICLE_SUBSTEP_SPEED * INCHES_TO_METERS;
         let driving = self.wheels.keys().any(|h| self.world.bodies.get(*h).is_some_and(fast));
         let jointed_speed = if driving {

@@ -77,6 +77,8 @@ pub struct PhysState {
     pub mshadows: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
     pub held: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
     pub owner_nc: HashMap<usize, (usize, BodyId, BodyId)>,
+    pub pre_key: (u64, u64, usize, usize, usize, usize, usize),
+    pub pre_parented: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
     pub(crate) player_collision: HashMap<usize, (u32, BodyId, bool, i32)>,
     pub user_off: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
     pub ns_applied: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
@@ -220,6 +222,8 @@ impl PhysState {
             mshadows: Default::default(),
             held: Default::default(),
             owner_nc: HashMap::default(),
+            pre_key: (u64::MAX, 0, 0, 0, 0, 0, 0),
+            pre_parented: Default::default(),
             player_collision: HashMap::default(),
             user_off: Default::default(),
             ns_applied: Default::default(),
@@ -585,7 +589,7 @@ impl Game {
         true
     }
 
-    pub fn phys_step(&mut self, dt: f32) {
+    fn phys_prestep_full(&mut self) {
         let Some(p) = self.phys.as_ref() else { return };
         let num_players = self.players.len();
         let owner_body = |idx: usize| -> Option<BodyId> {
@@ -691,6 +695,16 @@ impl Game {
                 }
             }
         }
+        p.pre_parented = parented;
+    }
+
+    fn phys_prestep_follow(&mut self) {
+        let Some(p) = self.phys.as_mut() else { return };
+        if p.mshadows.is_empty() {
+            return;
+        }
+        let nosolid: std::collections::HashSet<usize, rustc_hash::FxBuildHasher> = p.ns_applied.clone();
+        let parented = p.pre_parented.clone();
         if !p.mshadows.is_empty() {
             let solid: Vec<(BodyId, bool)> = p
                 .mshadows
@@ -714,17 +728,31 @@ impl Game {
                 }
             }
         }
+    }
+
+    pub fn phys_step(&mut self, dt: f32) {
+        let Some(p) = self.phys.as_ref() else { return };
+        let key = (self.world.spatial_gen, self.world.trace_gen, p.bodies.len(), p.ragdolls.len(), p.constraints.len(), self.players.iter().filter(|x| x.as_ref().and_then(|p| p.vphys.body).is_some()).count(), p.mshadows.len() + p.shadows.len() * 7919 + p.user_off.len() * 104729);
+        if key != p.pre_key {
+            self.phys_prestep_full();
+            if let Some(p) = self.phys.as_mut() {
+                p.pre_key = key;
+            }
+        }
+        self.phys_prestep_follow();
         let Some(p) = self.phys.as_mut() else { return };
         p.world.step(dt);
         p.contacts.clear();
         p.contacts.extend_from_slice(p.world.contacts_started());
         let broken: Vec<ConstraintId> = p.world.broken_constraints().iter().map(|b| b.id).collect();
         p.broken = p.constraints.iter().filter(|(_, (c, _))| broken.contains(c)).map(|(i, _)| *i).collect();
+        let any_active = p.world.any_active();
         let updates: Vec<(usize, [f32; 3], [f32; 3], [f32; 3])> = p
             .bodies
             .iter()
+            .filter(|_| any_active)
             .filter(|(i, (b, _))| {
-                !parented.contains(*i)
+                !p.pre_parented.contains(*i)
                     && !p.ragdolls.contains_key(*i)
                     && !p.world.is_asleep(*b)
                     && p.world.motion_type(*b) == Some(MotionType::Dynamic)

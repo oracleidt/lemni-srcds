@@ -112,6 +112,10 @@ impl ImpulseJointSet {
     }
 
     /// Returns how many joints are currently in this collection.
+    pub fn has_pending_wakeups(&self) -> bool {
+        !self.to_wake_up.is_empty()
+    }
+
     pub fn len(&self) -> usize {
         self.joint_graph.graph.edges.len()
     }

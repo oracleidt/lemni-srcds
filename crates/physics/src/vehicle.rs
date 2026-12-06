@@ -19,6 +19,7 @@ const SMOOTH_THROTTLE_UP: f32 = 4.0;
 const SMOOTH_WHEEL_RATE_SLOW: f32 = 160.0;
 const SMOOTH_WHEEL_RATE_FAST: f32 = 50.0;
 const SMOOTH_WHEEL_RATE_MPH: f32 = 45.0;
+const SMOOTH_HIGHSPEED_CUT: f32 = 0.3;
 const SMOOTH_THROTTLE_DOWN: f32 = 8.0;
 
 fn smoothstep(x: f32) -> f32 {
@@ -839,6 +840,9 @@ impl VehicleController {
                 let t = ((ips - e.max_speed) / (e.boost_max_speed - e.max_speed)).clamp(0.0, 1.0);
                 deg = (s.degrees_boost - s.degrees_fast) * t + s.degrees_fast;
             }
+        }
+        if smooth() {
+            deg *= 1.0 - SMOOTH_HIGHSPEED_CUT * smoothstep((abs_mph - 20.0) / 40.0);
         }
         if s.steering_exponent == 0.0 {
             return deg * steering;

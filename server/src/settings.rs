@@ -66,7 +66,7 @@ impl Default for Settings {
             console_clock: 0,
             perf_report: false,
             trim_memory: true,
-            lua_gc_pause: 200,
+            lua_gc_pause: 130,
             cpu_cores: Vec::new(),
             smooth_vehicles: true,
             bot_wander: true,
@@ -169,7 +169,7 @@ perf_report = false
 ; Give unused memory back to the system every 30 seconds (lemni_trim_memory).
 trim_memory = true
 ; Lua garbage collector pause in percent, 50 to 1000. Lower uses less memory and more CPU (lemni_lua_gc_pause).
-lua_gc_pause = 200
+lua_gc_pause = 130
 ; Free unused cached data every N minutes, like the lemni_purge command. 0 = off (lemni_auto_purge).
 auto_purge_minutes = 0
 ; Do not send entities that are farther than entity_streaming_distance from a player.
@@ -307,7 +307,7 @@ impl Settings {
             ("performance", "entity_streaming") => self.entity_streaming = b.unwrap_or(self.entity_streaming),
             ("performance", "entity_streaming_distance") => self.entity_streaming_distance = n.map(|v| v.clamp(256, 100000) as i32).unwrap_or(self.entity_streaming_distance),
             ("performance", "auto_purge_minutes") => self.auto_purge_minutes = n.map(|v| v.clamp(0, 10080) as i32).unwrap_or(self.auto_purge_minutes),
-            ("performance", "lua_gc_pause") => self.lua_gc_pause = n.map(|v| if v == 150 { 200 } else { v.clamp(50, 1000) as i32 }).unwrap_or(self.lua_gc_pause),
+            ("performance", "lua_gc_pause") => self.lua_gc_pause = n.map(|v| if v == 150 || v == 200 { 130 } else { v.clamp(50, 1000) as i32 }).unwrap_or(self.lua_gc_pause),
             ("gameplay", "smooth_vehicles") => self.smooth_vehicles = b.unwrap_or(self.smooth_vehicles),
             ("gameplay", "bot_wander") => self.bot_wander = b.unwrap_or(self.bot_wander),
             ("gameplay", "superadmin_host") => self.superadmin_host = b.unwrap_or(self.superadmin_host),

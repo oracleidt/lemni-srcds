@@ -145,7 +145,7 @@ Linux:
 | --- | --- | --- |
 | `perf_report` | `false` | Каждые 10 секунд выводить разбивку времени кадра (`lemni_perf`). |
 | `trim_memory` | `true` | Каждые 30 секунд возвращать неиспользуемую память системе (`lemni_trim_memory`). |
-| `lua_gc_pause` | `200` | Пауза сборщика мусора Lua в процентах, от 50 до 1000. Меньше значит меньше памяти и больше CPU (`lemni_lua_gc_pause`). |
+| `lua_gc_pause` | `130` | Пауза сборщика мусора Lua в процентах, от 50 до 1000. Меньше значит меньше памяти и больше CPU (`lemni_lua_gc_pause`). |
 | `auto_purge_minutes` | `0` | Каждые N минут освобождать неиспользуемый кэш как `lemni_purge`. `0` = выключено (`lemni_auto_purge`). |
 | `entity_streaming` | `false` | Не отправлять сущности дальше `entity_streaming_distance` от игрока (`lemni_entity_streaming`). |
 | `entity_streaming_distance` | `6000` | Расстояние для `entity_streaming`. |
@@ -204,7 +204,7 @@ acoustics_range = 2000
 [performance]
 perf_report = false
 trim_memory = true
-lua_gc_pause = 200
+lua_gc_pause = 130
 auto_purge_minutes = 0
 entity_streaming = false
 entity_streaming_distance = 6000
@@ -337,7 +337,7 @@ Run the following command in a client's console to connect:
 | --- | --- | --- |
 | `lemni_perf` | `0` | `1` каждые 10 секунд выводит разбивку времени кадра по подсистемам. |
 | `lemni_trim_memory` | `1` | Каждые 30 секунд возвращает неиспользуемую память системе. |
-| `lemni_lua_gc_pause` | `200` | Пауза сборщика мусора Lua в процентах (от 50 до 1000). Меньше значит меньше памяти и больше CPU. Применяется сразу. |
+| `lemni_lua_gc_pause` | `130` | Пауза сборщика мусора Lua в процентах (от 50 до 1000). Меньше значит меньше памяти и больше CPU. Применяется сразу. |
 | `lemni_auto_purge` | `0` | Запускает `lemni_purge` каждые N минут. `0` выключает. |
 | `lemni_entity_streaming` | `0` | `1` перестает отправлять игроку сущности дальше `lemni_entity_streaming_distance`. Игроки, их транспорт и браши карты отправляются всегда. Дальние сущности становятся dormant на клиенте так же, как сущности вне PVS. |
 | `lemni_entity_streaming_distance` | `6000` | Расстояние в юнитах для `lemni_entity_streaming` (минимум 256). |

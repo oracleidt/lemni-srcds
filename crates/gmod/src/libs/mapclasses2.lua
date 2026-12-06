@@ -985,11 +985,17 @@ AMB.remove = function(e, s) if s.active then amb_send(e, s, SND_STOP) end end
 MC.ambient_generic = AMB
 
 local SEEN_PLAYERS = {}
+local AMB_GEN, AMB_PENDING = nil, true
 local function ambient_new_players(t)
+	local gp = E.GENP
+	local g = gp and gp[0]
+	if g and g == AMB_GEN and not AMB_PENDING then return end
+	AMB_GEN, AMB_PENDING = g, false
 	for _, pi in ipairs(E.players()) do
 		local p = wrap(pi)
 		local st = SEEN_PLAYERS[p]
-		if not st then SEEN_PLAYERS[p] = t + 2
+		if not st then SEEN_PLAYERS[p] = t + 2 AMB_PENDING = true
+		elseif st > 0 and t < st then AMB_PENDING = true
 		elseif st > 0 and t >= st then
 			SEEN_PLAYERS[p] = -1
 			for a in pairs(ACTIVE_AMBIENTS) do

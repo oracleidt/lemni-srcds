@@ -25,7 +25,7 @@ pub fn register_cvars(r: &cvar::Registry) {
     r.register_command("lemni_profile", 0, "Lua profiler: lemni_profile on | off | report | reset. Times hooks, timers, entity thinks and net receivers per addon; off prints the report and saves data/lemni_profile.txt.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
     r.register_command("lemni_stringtables", 0, "Show string table usage (precache limits). lemni_stringtables <table> [filter] lists entries.", std::sync::Arc::new(|_: &cvar::CommandContext, _: &[String]| {}));
     r.register("lemni_trim_memory", "1", 0, "Give unused memory back to the system every 30 seconds.");
-    r.register("lemni_lua_gc_pause", "200", 0, "Lua garbage collector pause in percent (50-1000). Lower = less memory, more CPU. Applied live.");
+    r.register("lemni_lua_gc_pause", "130", 0, "Lua garbage collector pause in percent (50-1000). Lower = less memory, more CPU. Applied live.");
     r.register("lemni_auto_purge", "0", 0, "Run lemni_purge automatically every N minutes (0 = off, lemni.ini performance auto_purge_minutes).");
     r.register("lemni_entity_streaming", "0", 0, "Stop sending entities to a player when they are farther than lemni_entity_streaming_distance (lemni.ini performance entity_streaming).");
     r.register("lemni_entity_streaming_distance", "6000", 0, "Distance in units beyond which entities are not sent to a player when lemni_entity_streaming is 1.");

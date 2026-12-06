@@ -3042,6 +3042,7 @@ impl Server {
                 return;
             }
         };
+        let _ = rt.lua.globals().set("__lemni_smooth_vehicles", physics::vehicle::smooth());
         {
             let mut sh = rt.shared.lock();
             sh.map = self.map.clone();

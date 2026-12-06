@@ -364,7 +364,7 @@ impl CollisionModel {
             }
             return;
         }
-        if enter < leave && enter > -1.0 && enter < w.res.fraction {
+        if enter < leave && enter > -1.0 && enter < w.res.fraction && !(w.point && w.res.startsolid && enter <= w.res.fraction_left_solid) {
             let enter = enter.max(0.0);
             w.res.fraction = enter;
             if let Some(p) = clip {
