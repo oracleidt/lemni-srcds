@@ -43,6 +43,7 @@ pub struct CarSystem {
     pub booster_time: f32,
     pub booster_delay: f32,
     pub powerslide: (f32, f32),
+    pub smooth_yaw: f32,
 }
 
 const WHEEL_AIR_GRACE: f32 = 0.08;
@@ -57,6 +58,8 @@ const SMOOTH_GRIP: f32 = 1.25;
 const SMOOTH_OVERSTEER_SLACK: f32 = 6.0;
 const SMOOTH_YAW_STRAIGHT: f32 = 0.06;
 const SMOOTH_YAW_MIN_SPEED: f32 = 80.0;
+const SMOOTH_YAW_ACCEL: f32 = 160.0;
+const SMOOTH_YAW_SPIKE: f32 = 40.0;
 const TIRE_SLIDE_FACTOR: f32 = 0.8;
 
 fn ackermann(a: f32, track: f32, base: f32) -> f32 {
@@ -155,6 +158,7 @@ impl CarSystem {
             booster_time: 0.0,
             booster_delay: 0.0,
             powerslide: (0.0, 0.0),
+            smooth_yaw: 0.0,
         };
         car.do_steering(w, 0.0, 0.0, wpa);
         car
@@ -446,10 +450,16 @@ impl CarSys for CarSystem {
                         let k_esc = fade_in * (1.0 - (-esc * dt).exp());
                         let k_straight = fade_in * straight * (1.0 - (-SMOOTH_STRAIGHT_ASSIST * dt).exp());
                         let y = yaw - excess * k_esc;
-                        let y = y - (y - target) * k_straight * if drifting { 0.2 } else { 1.0 };
+                        let mut y = y - (y - target) * k_straight * if drifting { 0.2 } else { 1.0 };
+                        let d = y - self.smooth_yaw;
+                        if !drifting && d.abs() < SMOOTH_YAW_SPIKE {
+                            let m = SMOOTH_YAW_ACCEL * dt / fade_in.max(0.05);
+                            y = self.smooth_yaw + d.clamp(-m, m);
+                        }
                         yv = mul(up, y);
                     }
                 }
+                self.smooth_yaw = dot(yv, up);
                 wd.set_angular_velocity(self.body, add(yv, mul(pr, keep)));
             }
         }

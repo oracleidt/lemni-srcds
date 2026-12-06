@@ -1126,7 +1126,8 @@ impl Server {
                 crate::conln!("lemni_stringtables <table> [filter] lists the entries of one table (for example: lemni_stringtables modelprecache weapons).");
             }
             Some(n) => {
-                let Some(t) = g.tables.tables.iter().find(|t| t.name.eq_ignore_ascii_case(n)) else {
+                let plain = n.eq_ignore_ascii_case("client_lua_files_plain");
+                let Some(t) = (if plain { g.lua_plain.as_ref() } else { g.tables.tables.iter().find(|t| t.name.eq_ignore_ascii_case(n)) }) else {
                     crate::conln!("lemni_stringtables: no table named {}", n);
                     return;
                 };
@@ -1135,7 +1136,7 @@ impl Server {
                     if filter.as_ref().is_some_and(|f| !e.string.to_ascii_lowercase().contains(f.as_str())) {
                         continue;
                     }
-                    let ud = e.userdata.as_ref().map(|u| format!(" ({} bytes of data)", u.len())).unwrap_or_default();
+                    let ud = e.userdata.as_ref().map(|u| format!(" ({} bytes of data {})", u.len(), u.iter().take(8).map(|b| format!("{b:02x}")).collect::<String>())).unwrap_or_default();
                     crate::conln!("{:>5} {}{}", i, e.string, ud);
                     shown += 1;
                 }

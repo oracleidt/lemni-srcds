@@ -542,6 +542,7 @@ impl Server {
         self.game.lock().players[slot] = Some(PlayerSlot::new(pd));
         gmod::userinfo_changed(slot + 1);
         self.clients[slot] = Some(client);
+        gmod::set_net_listeners(true);
         self.update_userinfo(slot);
         self.net.send(from, &connless::encode_connection(c.client_challenge));
         if let Some(rt) = &self.lua {
@@ -852,13 +853,26 @@ impl Server {
                 info!("bundled {} clientside Lua files ({:.1} KB raw) into {} chunks, {} client file entries, in {:?}{}", b.bundled, raw as f64 / 1024.0, b.chunks, entries, t0.elapsed(), if cached { " (cached)" } else { "" });
             }
         }
+        let fold = |s: &str| s.replace('\\', "/").to_ascii_lowercase();
         if let Some(t) = g.tables.tables.get_mut(TABLE_CLIENT_LUA_FILES) {
+            let mut have: std::collections::HashMap<String, String> = t.entries.iter().map(|e| (fold(&e.string), e.string.clone())).collect();
             for (f, h) in &rows {
+                match have.get(&fold(f)) {
+                    Some(existing) if existing != f => continue,
+                    _ => {}
+                }
+                have.insert(fold(f), f.clone());
                 let _ = t.add(f, Some(h.to_vec()), tick);
             }
         }
         if let Some(p) = g.lua_plain.as_mut() {
+            let mut have: std::collections::HashMap<String, String> = p.entries.iter().map(|e| (fold(&e.string), e.string.clone())).collect();
             for (f, h) in if made_plain { &plain_rows } else { &rows } {
+                match have.get(&fold(f)) {
+                    Some(existing) if existing != f => continue,
+                    _ => {}
+                }
+                have.insert(fold(f), f.clone());
                 let _ = p.add(f, Some(h.to_vec()), tick);
             }
         }
@@ -3315,7 +3329,7 @@ impl Server {
                 );
             }
             self.eng.busy = self.eng.busy * 0.95 + 0.05 * (work.as_secs_f64() / tick_interval.as_secs_f64()).min(1.0);
-            gmod::set_net_listeners(self.game.lock().players.iter().flatten().any(|p| !p.data.bot));
+            gmod::set_net_listeners(self.clients.iter().any(|c| c.is_some()) || self.game.lock().players.iter().flatten().any(|p| !p.data.bot));
             {
                 let now = Instant::now();
                 self.eng.ticks.push_back((now, (work.as_secs_f64() * 1000.0) as f32));

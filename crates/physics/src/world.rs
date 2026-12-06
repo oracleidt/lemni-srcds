@@ -819,7 +819,9 @@ impl PhysWorld {
             if group != 0 {
                 self.set_filter_hook(id.0);
             }
-            self.world.wake_up(id.0, true);
+            if !self.world.bodies.get(id.0).is_some_and(|b| b.is_sleeping()) {
+                self.world.wake_up(id.0, true);
+            }
         }
     }
 

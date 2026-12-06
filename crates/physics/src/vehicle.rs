@@ -16,6 +16,9 @@ pub fn smooth() -> bool {
 }
 
 const SMOOTH_THROTTLE_UP: f32 = 4.0;
+const SMOOTH_WHEEL_RATE_SLOW: f32 = 160.0;
+const SMOOTH_WHEEL_RATE_FAST: f32 = 50.0;
+const SMOOTH_WHEEL_RATE_MPH: f32 = 45.0;
 const SMOOTH_THROTTLE_DOWN: f32 = 8.0;
 
 fn smoothstep(x: f32) -> f32 {
@@ -879,9 +882,13 @@ impl VehicleController {
             boost = 1.0;
             throttle = if throttle < 0.0 { -1.0 } else { 1.0 };
         }
-        self.smooth_steer = controls.steering;
-        let steer_in = controls.steering;
-        let steer = self.calc_steering(abs_mph, steer_in, controls.analog_steering);
+        let mut steer = self.calc_steering(abs_mph, controls.steering, controls.analog_steering);
+        if smooth() {
+            let rate = SMOOTH_WHEEL_RATE_SLOW + (SMOOTH_WHEEL_RATE_FAST - SMOOTH_WHEEL_RATE_SLOW) * smoothstep(abs_mph / SMOOTH_WHEEL_RATE_MPH);
+            let m = rate * dt;
+            steer = self.smooth_steer + (steer - self.smooth_steer).clamp(-m, m);
+        }
+        self.smooth_steer = steer;
         let wpa = self.params.wheels_per_axle.max(0) as usize;
         self.sys.do_steering(w, steer.to_radians(), speed, wpa);
         self.op.steering_angle = steer;

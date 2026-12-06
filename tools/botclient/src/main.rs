@@ -262,7 +262,11 @@ impl Bot {
                     if self.id == 0 && std::env::var("BOT_DUMP_TABLE").is_ok_and(|n| n == c.name) {
                         if let Ok(t) = stringtable::StringTable::from_create(id, &c) {
                             for e in &t.entries {
-                                println!("[{}] {}", t.name, e.string);
+                                if e.string == "paths" {
+                                    println!("[{}] paths = {}", t.name, String::from_utf8_lossy(e.userdata.as_deref().unwrap_or(&[])));
+                                } else {
+                                    println!("[{}] {}", t.name, e.string);
+                                }
                             }
                             self.lua.watch = Some((id, t));
                         }

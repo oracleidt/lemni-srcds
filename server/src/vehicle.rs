@@ -7,8 +7,8 @@ use sendtable::Value;
 type HashMap<K, V> = std::collections::HashMap<K, V, rustc_hash::FxBuildHasher>;
 use world::World;
 
-const SMOOTH_STEER_RATE: f32 = 1.25;
-const SMOOTH_CENTER_RATE: f32 = 1.2;
+const SMOOTH_STEER_RATE: f32 = 1.0;
+const SMOOTH_CENTER_RATE: f32 = 1.0;
 
 pub const IN_JUMP: i32 = 1 << 1;
 pub const IN_FORWARD: i32 = 1 << 3;
