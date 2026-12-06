@@ -1,8 +1,9 @@
 local out = {}
 local function bench(name, n, f)
+	local loop = CompileString("local f, n = ... for i = 1, n do f(i) end", "bench " .. name)
 	f(1)
 	local t = SysTime()
-	for i = 1, n do f(i) end
+	loop(f, n)
 	out[#out + 1] = string.format("%s|%.3f", name, (SysTime() - t) / n * 1e6)
 end
 local p = Vector(-1600, -600, -100)

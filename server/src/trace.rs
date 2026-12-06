@@ -533,6 +533,32 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
             }
         }
     }
+    let point = q.mins == [0.0; 3] && q.maxs == [0.0; 3];
+    if !q.ignore_world && q.mask & CONTENTS_SOLID != 0 && best.startsolid && point && !best.allsolid {
+        if let Some(d) = g.dispcol.as_ref() {
+            if let Some(h) = d.trace_max(q.start, q.end, q.mins, q.maxs, 1.0) {
+                if h.allsolid {
+                    best.allsolid = true;
+                    best.fraction = 0.0;
+                    best.normal = [0.0; 3];
+                } else if h.startsolid {
+                    if let Some(r) = d.trace_max(q.end, q.start, q.mins, q.maxs, 1.0) {
+                        let c = 1.0 - r.fraction;
+                        if !r.startsolid && c > best.fraction_left_solid {
+                            best.fraction_left_solid = c;
+                            if best.fraction <= c {
+                                best.fraction = 1.0;
+                                best.normal = [0.0; 3];
+                                best.texture = Default::default();
+                                best.surface_flags = 0;
+                                best.contents = CONTENTS_SOLID;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     if !q.ignore_world && q.mask & CONTENTS_SOLID != 0 && !best.startsolid {
         if let Some(d) = g.dispcol.as_ref() {
             if let Some(h) = d.trace_max(q.start, q.end, q.mins, q.maxs, if best.startsolid { 1.0 } else { best.fraction }) {

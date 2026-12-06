@@ -193,9 +193,39 @@ do
 		local orig = rawget(string, "Explode")
 		if type(orig) ~= "function" then return end
 		local rawtype, sub, hold = type, string.sub, ohold
+		local ecache, ecount = {}, 0
 		string.Explode = function(separator, str, withpattern)
 			if not withpattern and rawtype(separator) == "string" and rawtype(str) == "string" and separator ~= "" then
-				if cx then return cx(separator, str) end
+				local c1 = ecache[separator]
+				local hit = c1 and c1[str]
+				if hit then
+					local m = hit[0]
+					if m == 1 then return { hit[1] }
+					elseif m == 2 then return { hit[1], hit[2] }
+					elseif m == 3 then return { hit[1], hit[2], hit[3] }
+					elseif m == 4 then return { hit[1], hit[2], hit[3], hit[4] }
+					elseif m == 5 then return { hit[1], hit[2], hit[3], hit[4], hit[5] }
+					elseif m == 6 then return { hit[1], hit[2], hit[3], hit[4], hit[5], hit[6] }
+					elseif m == 7 then return { hit[1], hit[2], hit[3], hit[4], hit[5], hit[6], hit[7] }
+					elseif m == 8 then return { hit[1], hit[2], hit[3], hit[4], hit[5], hit[6], hit[7], hit[8] } end
+					local ret = tnew(m, 0)
+					for k = 1, m do ret[k] = hit[k] end
+					return ret
+				end
+				if cx then
+					local ret = cx(separator, str)
+					if #str <= 256 and rawtype(ret) == "table" then
+						if ecount >= 2048 then ecache, ecount = {}, 0 end
+						if not c1 then c1 = {} ecache[separator] = c1 end
+						local m = #ret
+						local copy = tnew(m, 1)
+						copy[0] = m
+						for k = 1, m do copy[k] = ret[k] end
+						c1[str] = copy
+						ecount = ecount + 1
+					end
+					return ret
+				end
 				local sl = #separator
 				local n = cexp(separator, sl, str, #str, obuf, 8192)
 				if n >= 0 then
@@ -207,6 +237,15 @@ do
 						pos = st + sl
 					end
 					ret[n + 1] = sub(str, pos)
+					if #str <= 256 then
+						if ecount >= 2048 then ecache, ecount = {}, 0 end
+						if not c1 then c1 = {} ecache[separator] = c1 end
+						local copy = tnew(n + 1, 1)
+						copy[0] = n + 1
+						for k = 1, n + 1 do copy[k] = ret[k] end
+						c1[str] = copy
+						ecount = ecount + 1
+					end
 					return ret
 				end
 			end

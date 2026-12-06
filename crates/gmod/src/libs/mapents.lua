@@ -573,6 +573,7 @@ local function run_pending_inits()
 		end
 		if s.name and s.name ~= "" then index_name(e, nil, s.name) end
 	end
+	if E.resolve_map_parents then E.resolve_map_parents() end
 	for _, x in ipairs(p) do
 		if valid(x[1]) then map_init(x[1], nil) end
 	end
@@ -722,7 +723,24 @@ E.resolve_map_parents = function()
 		end
 	end
 end
-__lemni_map_ents_ready = function() run_pending_inits() E.resolve_map_parents() end
+local function root_of(e) local r = e local p = r:GetParent() local g = 0 while isvalid(p) and g < 32 do r = p p = r:GetParent() g = g + 1 end return r end
+E.fix_parent_solids = function()
+	for _, e in ipairs(ents.GetAll()) do
+		local par = e:GetParent()
+		if e:MapCreationID() >= 0 and isvalid(par) then
+			local i = IDX[e]
+			local cls = CLASSES[e] or ""
+			local root = root_of(e)
+			local rbsp = E.get(IDX[root], "prop:m_nSolidType") == SOLID_BSP
+			local st = E.get(i, "prop:m_nSolidType") or 0
+			if cls:sub(1, 8) == "trigger_" and st == SOLID_BSP then E.setint(i, "prop:m_nSolidType", SOLID_VPHYSICS)
+			elseif cls == "func_button" and st == SOLID_BSP then E.setint(i, "prop:m_nSolidType", SOLID_VPHYSICS)
+			elseif (cls == "func_door" or cls == "func_door_rotating") and st ~= SOLID_NONE then E.setint(i, "prop:m_nSolidType", rbsp and SOLID_BSP or SOLID_VPHYSICS) end
+			if rbsp then E.setint(i, "prop:m_usSolidFlags", bor(E.get(i, "prop:m_usSolidFlags") or 0, 256)) end
+		end
+	end
+end
+__lemni_map_ents_ready = function() run_pending_inits() E.resolve_map_parents() E.fix_parent_solids() end
 function __lemni_io_tick(t)
 	run_pending_inits()
 	local dt = engine.TickInterval()

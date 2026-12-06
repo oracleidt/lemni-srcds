@@ -35,7 +35,15 @@ struct PrivateActs {
 
 fn private_acts() -> &'static parking_lot::Mutex<PrivateActs> {
     static P: OnceLock<parking_lot::Mutex<PrivateActs>> = OnceLock::new();
-    P.get_or_init(|| parking_lot::Mutex::new(PrivateActs { by_name: HashMap::new(), by_id: HashMap::new(), next: 2051 }))
+    P.get_or_init(|| {
+        let mut p = PrivateActs { by_name: HashMap::new(), by_id: HashMap::new(), next: 2045 };
+        for n in ["ACT_RANGE_ATTACK", "ACT_HL2MP_RANGE_ATTACK_AR2", "ACT_VM_RELOAD_LOOP", "ACT_HL2MP_RANGE_ATTACK_REVOLVER", "ACT_RANGE_REVOLVER", "ACT_VM_FISTS_IDLE", "ACT_HL2MP_SIT_duel"] {
+            p.by_name.insert(n.to_ascii_uppercase(), p.next);
+            p.by_id.insert(p.next, n.to_string());
+            p.next += 1;
+        }
+        parking_lot::Mutex::new(p)
+    })
 }
 
 pub fn activity_id(name: &str) -> i32 {

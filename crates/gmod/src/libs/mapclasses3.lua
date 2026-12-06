@@ -50,9 +50,16 @@ PDYN.init = function(e, s, kv)
 	s.rate = 1
 	local so = tonumber(kv.solid)
 	if so and so ~= 0 and so == math.floor(so) and so >= 1 and so <= 8 then e:SetSolid(so) end
-	if e:GetMoveType() == 0 then e:SetMoveType(7) end
+	if e:GetMoveType() == 0 and CLASSES[e] ~= "prop_dynamic_ornament" then e:SetMoveType(7) end
 	if kb(kv, "startdisabled", false) then addfx(e, EF_NODRAW) end
 	if hasf(s, 256) then addsf(e, FSOLID_NOT_SOLID) end
+	if e:GetSolid() ~= 0 and CLASSES[e] ~= "prop_dynamic_ornament" and not kb(kv, "disablebonefollowers", false) then
+		local info = util.GetModelInfo(e:GetModel() or "")
+		local n = 0
+		if info and info.KeyValues then for _ in string.gmatch(info.KeyValues, "solid%s*{") do n = n + 1 end end
+		if n > 1 then addsf(e, bor(FSOLID_NOT_SOLID, 3)) end
+	end
+	if CLASSES[e] == "prop_dynamic_ornament" then addsf(e, FSOLID_NOT_SOLID) addfx(e, EF_NODRAW) end
 	local da = kv.defaultanim
 	if da and da ~= "" then
 		s.defaultseq = e:LookupSequence(da)
@@ -110,6 +117,15 @@ PHYSPROP.input.disablemotion = function(e) local ph = e:GetPhysicsObject() if Is
 PHYSPROP.input["break"] = function(e, s, p, act) e:TakeDamage(e:Health() + 1000, act, act) if valid(e) then e:Remove() end end
 PHYSPROP.input.disablefloating = function() end
 PHYSPROP.brushphys = false
+PHYSPROP.init = function(e, s, kv)
+	local m = e:GetModel() or ""
+	if m ~= "" and not file.Exists((m:gsub("%.mdl$", ".phy")), "GAME") then
+		if e.PhysicsDestroy then e:PhysicsDestroy() end
+		e:SetSolid(0)
+		e:SetMoveType(0)
+		if hasf(s, 4) then e:SetCollisionGroup(1) end
+	end
+end
 MC.prop_physics = PHYSPROP
 MC.prop_physics_override = PHYSPROP
 MC.prop_physics_multiplayer = PHYSPROP
@@ -1572,3 +1588,100 @@ SURF.input.shatter = function(e, s, p)
 end
 SURF.input["break"] = function(e, s, p, act) surf_die(e, s, act, Vector(0, 0, 0)) surf_break_all(e, s) end
 MC.func_breakable_surf = SURF
+
+local ROPE = { input = {}, brushphys = false }
+ROPE.init = function(e, s, kv)
+	local i = IDX[e]
+	e:SetLocalAngles(Angle(0, 0, 0))
+	setfloat(e, "m_Width", kn(kv, "width", 2))
+	setfloat(e, "m_TextureScale", kn(kv, "texturescale", 1))
+	setprop(e, "m_Slack", floor(kn(kv, "slack", 0)))
+	setprop(e, "m_Subdiv", floor(kn(kv, "subdiv", 2)))
+	local ty = floor(kn(kv, "type", 0))
+	setprop(e, "m_nSegments", ty == 0 and 10 or (ty == 1 and 4 or 2))
+	s.locked = kb(kv, "dangling", false) and 1 or 3
+	setprop(e, "m_fLockedPoints", s.locked)
+	local flags = bor(8, 64)
+	if kb(kv, "collide", false) then flags = bor(flags, 4) end
+	if kb(kv, "barbed", false) then flags = bor(flags, 2) end
+	if kb(kv, "breakable", false) then flags = bor(flags, 16) end
+	if kb(kv, "nowind", false) then flags = bor(flags, 32) end
+	s.ropeflags = flags
+	setprop(e, "m_RopeFlags", flags)
+	local mat = ks(kv, "ropematerial", "")
+	if mat == "" then mat = ks(kv, "ropeshader", "cable/cable") end
+	if not mat:lower():find("%.vmt$") then mat = mat .. ".vmt" end
+	setprop(e, "m_iRopeMaterialModelIndex", E.precache_model(mat) or 0)
+	E.setint(i, "handle:m_hStartPoint", i)
+	E.setint(i, "handle:m_hEndPoint", -1)
+	setprop(e, "m_RopeLength", 0)
+end
+ROPE.activate = function(e, s, kv)
+	local i = IDX[e]
+	local nk = ks(kv, "nextkey", "")
+	local t = nk ~= "" and find_by_name(nk)[1] or nil
+	local flags = s.ropeflags or bor(8, 64)
+	if t and isvalid(t) then
+		E.setint(i, "handle:m_hEndPoint", IDX[t])
+		if hasf(s, 1) then flags = bor(flags, 1) end
+		setprop(e, "m_RopeLength", floor((t:GetPos() - e:GetPos()):Length()))
+	elseif band(s.locked or 3, 2) ~= 0 then
+		flags = band(flags, bnot(8))
+	end
+	s.ropeflags = flags
+	setprop(e, "m_RopeFlags", flags)
+end
+ROPE.input.setscrollspeed = function(e, s, p) setfloat(e, "m_flScrollSpeed", tonumber(p) or 0) end
+ROPE.input.setforce = function(e, s, p) end
+ROPE.input["break"] = function(e, s) e:Remove() end
+MC.keyframe_rope = ROPE
+MC.move_rope = ROPE
+local function ornament_attach(e, name)
+	local t = find_by_name(name or "")[1]
+	if not isvalid(t) then return end
+	e:SetParent(t)
+	e:SetLocalPos(Vector(0, 0, 0))
+	e:SetLocalAngles(Angle(0, 0, 0))
+	addfx(e, 1)
+	remfx(e, EF_NODRAW)
+end
+PDYN.input.setattached = function(e, s, p) if CLASSES[e] == "prop_dynamic_ornament" then ornament_attach(e, p) end end
+PDYN.input.detach = function(e, s) if CLASSES[e] == "prop_dynamic_ornament" then e:SetParent(nil) addfx(e, EF_NODRAW) end end
+PDYN.activate = function(e, s, kv)
+	if CLASSES[e] == "prop_dynamic_ornament" then
+		local o = ks(kv, "initialowner", "")
+		if o ~= "" then ornament_attach(e, o) end
+	end
+end
+
+local DLIGHT = { input = {}, brushphys = false }
+local function dlight_color(e, v)
+	local r, g, b = tostring(v or ""):match("(%S+)%s+(%S+)%s+(%S+)")
+	if r then e:SetColor(Color(tonumber(r) or 255, tonumber(g) or 255, tonumber(b) or 255, 255)) end
+end
+DLIGHT.init = function(e, s, kv)
+	dlight_color(e, kv._light or "255 255 255")
+	setprop(e, "m_Exponent", floor(kn(kv, "brightness", 0)))
+	setfloat(e, "m_Radius", kn(kv, "distance", 120))
+	setfloat(e, "m_InnerAngle", kn(kv, "_inner_cone", 0))
+	setfloat(e, "m_OuterAngle", kn(kv, "_cone", 0))
+	setfloat(e, "m_SpotRadius", kn(kv, "spotlight_radius", 0))
+	setprop(e, "m_LightStyle", floor(kn(kv, "style", 0)))
+	s.dflags = band(s.sf or 0, 15)
+	s.don = true
+	setprop(e, "m_Flags", s.dflags)
+	if kv.pitch and kv.pitch ~= "" then local a = e:GetLocalAngles() e:SetLocalAngles(Angle(kn(kv, "pitch", 0), a.y, a.r)) end
+	setprop(e, "m_nSolidType", 0)
+end
+DLIGHT.input.turnon = function(e, s) s.don = true setprop(e, "m_Flags", s.dflags or 0) end
+DLIGHT.input.turnoff = function(e, s) s.don = false setprop(e, "m_Flags", 3) end
+DLIGHT.input.toggle = function(e, s) if s.don == false then DLIGHT.input.turnon(e, s) else DLIGHT.input.turnoff(e, s) end end
+DLIGHT.input.color = function(e, s, p) dlight_color(e, p) end
+DLIGHT.input.brightness = function(e, s, p) setprop(e, "m_Exponent", floor(tonumber(p) or 0)) end
+DLIGHT.input.distance = function(e, s, p) setfloat(e, "m_Radius", tonumber(p) or 0) end
+DLIGHT.input._inner_cone = function(e, s, p) setfloat(e, "m_InnerAngle", tonumber(p) or 0) end
+DLIGHT.input._cone = function(e, s, p) setfloat(e, "m_OuterAngle", tonumber(p) or 0) end
+DLIGHT.input.spotlight_radius = function(e, s, p) setfloat(e, "m_SpotRadius", tonumber(p) or 0) end
+DLIGHT.input.style = function(e, s, p) setprop(e, "m_LightStyle", floor(tonumber(p) or 0)) end
+MC.light_dynamic = DLIGHT
+MC.shadow_control = { brushphys = false, init = function(e) e:SetLocalAngles(Angle(0, 0, 0)) end }

@@ -4,8 +4,8 @@
 
 | Window | Stock CPU | Lemni CPU | Stock RAM | Lemni RAM |
 |---|---:|---:|---:|---:|
-| 1 | 15.1% | 5.6% | 207 MB | 198 MB |
-| 2 | 14.9% | 4.6% | 208 MB | 203 MB |
-| 3 | 15.5% | 4.7% | 208 MB | 203 MB |
+| 1 | 11.1% | 4.3% | 205 MB | 203 MB |
+| 2 | 11.1% | 4.1% | 206 MB | 208 MB |
+| 3 | 10.3% | 3.3% | 206 MB | 209 MB |
 
-Lemni runs the 40 NPCs with about a third of the CPU stock needs, and now with slightly less memory than stock.
+Lemni runs the 40 NPCs with about a third of the CPU stock needs, with about the same memory.

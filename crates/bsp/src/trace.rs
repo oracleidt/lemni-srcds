@@ -52,6 +52,19 @@ struct Work {
     res: TraceResult,
     check: Vec<u32>,
     cc: u32,
+    ivals: Vec<Ival>,
+}
+
+#[derive(Clone, Copy)]
+struct Ival {
+    enter: f32,
+    leave: f32,
+    getout: bool,
+    normal: [f32; 3],
+    dist: f32,
+    contents: i32,
+    brush: u32,
+    texinfo: i32,
 }
 
 #[inline]
@@ -152,6 +165,7 @@ impl CollisionModel {
             res: TraceResult { fraction: 1.0, endpos: end, texinfo: -1, ..Default::default() },
             check,
             cc,
+            ivals: Vec::new(),
         };
         if let Some(m) = self.models.get(model) {
             let head = m.head_node;
@@ -165,6 +179,9 @@ impl CollisionModel {
         CHECK.with(|c| c.borrow_mut().1 = check);
         if self.models.get(model).is_none() {
             return w.res;
+        }
+        if w.point && w.res.startsolid && !w.res.allsolid && !w.ivals.is_empty() {
+            self.chain_solid(model, start, end, mask, strict, &mut w);
         }
         if w.res.allsolid {
             w.res.fraction = 0.0;
@@ -293,6 +310,66 @@ impl CollisionModel {
         }
     }
 
+    fn chain_solid(&self, model: usize, start: [f32; 3], end: [f32; 3], mask: i32, strict: bool, w: &mut Work) {
+        let mut fls = w.res.fraction_left_solid;
+        loop {
+            let mut changed = false;
+            for iv in &w.ivals {
+                if iv.enter <= fls {
+                    if !iv.getout {
+                        w.res.allsolid = true;
+                        return;
+                    }
+                    if iv.leave > fls {
+                        fls = iv.leave;
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        if fls <= w.res.fraction_left_solid {
+            return;
+        }
+        w.res.fraction_left_solid = fls;
+        if w.res.fraction > fls {
+            return;
+        }
+        let mut best: Option<Ival> = None;
+        for iv in &w.ivals {
+            if iv.enter > fls && best.map(|b| iv.enter < b.enter).unwrap_or(true) {
+                best = Some(*iv);
+            }
+        }
+        if let Some(b) = best {
+            w.res.fraction = b.enter;
+            w.res.normal = b.normal;
+            w.res.plane_dist = b.dist;
+            w.res.contents = b.contents;
+            w.res.hit_brush = Some(b.brush);
+            w.res.texinfo = b.texinfo;
+            return;
+        }
+        w.res.fraction = 1.0;
+        w.res.texinfo = -1;
+        w.res.hit_brush = None;
+        if fls < 1.0 {
+            let k = (fls + 1e-4).min(1.0);
+            let s2 = [start[0] + k * (end[0] - start[0]), start[1] + k * (end[1] - start[1]), start[2] + k * (end[2] - start[2])];
+            let r2 = self.trace_model_ex(model, s2, end, [0.0; 3], [0.0; 3], mask, strict);
+            if !r2.startsolid && r2.fraction < 1.0 {
+                w.res.fraction = k + (1.0 - k) * r2.fraction;
+                w.res.normal = r2.normal;
+                w.res.plane_dist = r2.plane_dist;
+                w.res.contents = r2.contents;
+                w.res.hit_brush = r2.hit_brush;
+                w.res.texinfo = r2.texinfo;
+            }
+        }
+    }
+
     fn clip_brush(&self, bi: usize, b: &Brush, w: &mut Work) {
         if b.num_sides <= 0 {
             return;
@@ -363,6 +440,10 @@ impl CollisionModel {
                 }
             }
             return;
+        }
+        if w.point && enter < leave && enter > -1.0 {
+            let (normal, dist) = clip.map(|p| (p.normal, p.dist)).unwrap_or(([0.0; 3], 0.0));
+            w.ivals.push(Ival { enter: enter.max(0.0), leave, getout, normal, dist, contents: b.contents, brush: bi as u32, texinfo: clip_tex });
         }
         if enter < leave && enter > -1.0 && enter < w.res.fraction && !(w.point && w.res.startsolid && enter <= w.res.fraction_left_solid) {
             let enter = enter.max(0.0);

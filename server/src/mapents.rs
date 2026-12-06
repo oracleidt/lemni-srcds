@@ -206,7 +206,7 @@ fn skip_server_only(cls: &str, e: &Entity) -> bool {
         "light" | "light_spot" | "light_environment" | "light_directional" | "light_glspot" => !named,
         "info_node" | "info_node_air" | "info_node_climb" | "info_node_hint" | "info_node_air_hint" | "info_node_link" | "info_node_link_controller" | "info_hint" | "infodecal"
         | "info_overlay" | "info_overlay_transition" | "env_cubemap" | "func_detail" | "info_lighting" | "prop_static" | "info_no_dynamic_shadow" | "func_viscluster"
-        | "info_null" | "func_ladder" | "info_compile_parameters" | "func_instance" | "func_instance_parms" | "func_instance_origin" => true,
+        | "info_null" | "env_sprite_clientside" | "func_ladder" | "info_compile_parameters" | "func_instance" | "func_instance_parms" | "func_instance_origin" => true,
         _ => false,
     }
 }
@@ -699,7 +699,7 @@ pub fn apply_common(game: &mut Game, idx: usize, e: &Entity, models: &[bsp::Mode
             | "func_breakable"
             | "func_breakable_surf"
             | "func_guntarget"
-    ) || cls.starts_with("prop_dynamic")
+    ) || (cls.starts_with("prop_dynamic") && cls != "prop_dynamic_ornament")
     {
         7
     } else {
@@ -850,8 +850,20 @@ pub fn spawn_profile(game: &mut Game, idx: usize, cls: &str, e: &Entity) {
             }
         }
         "func_rotating" => {
-            set(game, idx, "m_nSolidType", Value::Int(SOLID_VPHYSICS));
+            set(game, idx, "m_nSolidType", Value::Int(if spawnflags & 192 == 192 { SOLID_BSP } else { SOLID_VPHYSICS }));
             if spawnflags & 64 != 0 {
+                add_bits(game, idx, "m_usSolidFlags", FSOLID_NOT_SOLID);
+            }
+        }
+        "func_tracktrain" => {
+            set(game, idx, "m_nSolidType", Value::Int(if spawnflags & 128 != 0 { SOLID_BSP } else { SOLID_VPHYSICS }));
+            if spawnflags & 8 != 0 {
+                add_bits(game, idx, "m_usSolidFlags", FSOLID_NOT_SOLID);
+            }
+        }
+        "func_movelinear" => {
+            set(game, idx, "m_nSolidType", Value::Int(SOLID_VPHYSICS));
+            if spawnflags & 8 != 0 {
                 add_bits(game, idx, "m_usSolidFlags", FSOLID_NOT_SOLID);
             }
         }
@@ -896,7 +908,7 @@ pub fn spawn_profile(game: &mut Game, idx: usize, cls: &str, e: &Entity) {
             add_bits(game, idx, "m_fEffects", EF_NODRAW);
         }
         "prop_dynamic" | "prop_dynamic_override" | "prop_dynamic_ornament" => {
-            if geti_prop(game, idx, "m_nSolidType") == 0 && cls != "prop_dynamic_ornament" {
+            if geti_prop(game, idx, "m_nSolidType") == 0 && cls != "prop_dynamic_ornament" && cls != "prop_dynamic_override" {
                 set(game, idx, "m_nSolidType", Value::Int(SOLID_OBB));
                 add_bits(game, idx, "m_usSolidFlags", FSOLID_NOT_SOLID);
             }
@@ -912,6 +924,9 @@ pub fn spawn_profile(game: &mut Game, idx: usize, cls: &str, e: &Entity) {
             if cls == "prop_dynamic_override" {
                 game.classnames.insert(idx, "prop_dynamic".into());
             }
+        }
+        "beam_spotlight" => {
+            add_bits(game, idx, "m_usSolidFlags", FSOLID_NOT_SOLID);
         }
         "prop_door_rotating" => {
             add_bits(game, idx, "m_usSolidFlags", FSOLID_CUSTOMRAYTEST | FSOLID_CUSTOMBOXTEST);
@@ -958,6 +973,7 @@ pub fn apply_specific(game: &mut Game, idx: usize, cls: &str, e: &Entity) {
         "shadow_control" => {
             let a = e.vector("angles").unwrap_or([0.0; 3]);
             set(game, idx, "m_shadowDirection", Value::Vector(angle_forward(a)));
+            set(game, idx, "m_angRotation", Value::Vector([0.0; 3]));
             set(game, idx, "m_shadowColor", Value::Int(parse_color_noalpha(e.get("color").unwrap_or("64 64 64"))));
             set(game, idx, "m_flShadowMaxDist", Value::Float(f("distance", 75.0)));
             set(game, idx, "m_bDisableShadows", Value::Int(bk("disableallshadows", false) as i32));

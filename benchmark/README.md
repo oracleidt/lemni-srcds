@@ -1,29 +1,29 @@
 # Lemni SRCDS benchmarks
 
-Measured results of Lemni SRCDS 1.1.11 against the stock Garry's Mod dedicated server, on the same machine, same map (gm_construct), same addons and same tick rate (66). Lemni was tested with the release build (the same `windows.zip` that is published on the CDN).
+Measured results of Lemni SRCDS 1.1.12 against the stock Garry's Mod dedicated server, on the same machine, same map (gm_construct), same addons and same tick rate (66). Lemni was tested with the release build (the same `windows.zip` that is published on the CDN).
 
 Test machine: Intel Core i5-12400F, 32 GB RAM, Windows 10. CPU numbers are the share of one core used by the server process (100% = one full core).
 
 ## Summary
 
-| Test | Stock | Lemni 1.1.11 |
+| Test | Stock | Lemni 1.1.12 |
 |---|---:|---:|
-| 100 real clients, 150 props | 103.0% of a core | 36.8% of a core |
-| DarkRP with addons, 100 clients | 102.7% to 104.4% | 34.8% to 37.3% |
-| 40 NPCs | 14.9% to 15.5% | 4.6% to 5.6% |
-| 300 props falling | 95.4% | 29.4% |
-| 300 props settled | 98.6% | 25.9% |
-| 24 bots | 8.6% to 20.0% | 6.7% to 6.9% |
-| Idle with one bot | 12.1% | 3.0% |
-| 14 parked LVS vehicles | 11.7% to 12.8% | 6.7% to 7.3% |
-| RAM, idle | 188 MB | 162 MB |
-| RAM, 100 clients (average) | 309 MB | 271 MB |
-| RAM, DarkRP with addons, 100 clients | 329 MB | 270 MB |
-| RAM, 40 NPCs | 208 MB | 198 to 203 MB |
+| 100 real clients, 150 props | 105.1% of a core | 37.5% of a core |
+| DarkRP with addons, 100 clients | 102.4% to 103.5% | 37.6% to 39.0% |
+| 40 NPCs | 10.3% to 11.1% | 3.3% to 4.3% |
+| 300 props falling | 97.3% | 34.1% |
+| 300 props settled | 96.9% | 31.2% |
+| 24 bots | 11.2% to 11.6% | 5.1% to 5.2% |
+| Idle with one bot | 11.4% | 3.0% |
+| 14 parked LVS vehicles | 13.9% to 14.8% | 9.9% to 11.4% |
+| RAM, idle | 182 MB | 162 MB |
+| RAM, 100 clients (average) | 298 MB | 250 MB |
+| RAM, DarkRP with addons, 100 clients | 324 MB | 273 MB |
+| RAM, 40 NPCs | 206 MB | 203 to 209 MB |
 | 10 players joining at once | 6 to 8 s | under 2 s |
 | Boot until Lua is ready | 3.2 to 3.3 s | 2.8 to 3.0 s |
-| `util.TraceLine` | 4.70 us | 1.08 us |
-| `ents.FindByClass` | 22.23 us | 5.22 us |
+| `util.TraceLine` | 5.94 us | 1.73 us |
+| `ents.FindByClass` | 28.77 us | 3.47 us |
 
 ## Details
 

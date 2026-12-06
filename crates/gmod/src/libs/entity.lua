@@ -617,7 +617,7 @@ function EntityMeta:IsDormant() return false end
 function EntityMeta:IsSolid() return true end
 function EntityMeta:GetCreationID() return (IDX[self] or 0) * 1024 + (SERIAL[self] or 0) end
 E.MCID = setmetatable({}, { __mode = "k" })
-function EntityMeta:MapCreationID() local m = E.MCID[self] if m then return m end local v = num(self, "prop:m_iMapCreatedID", -1) if v == nil or v == 0 then return -1 end return v end
+function EntityMeta:MapCreationID() if CLASSES[self] == "ai_hint" then return -1 end local m = E.MCID[self] if m then return m end local v = num(self, "prop:m_iMapCreatedID", -1) if v == nil or v == 0 then return -1 end return v end
 function EntityMeta:CreatedByMap() return self:MapCreationID() >= 0 end
 function EntityMeta:GetWorkshopID() return nil end
 function EntityMeta:Remove() local i = IDX[self] if i and i > 0 and valid(self) then __lemni_hrun("EntityRemoved", self) E.remove(i) end end
@@ -1899,6 +1899,8 @@ function WeaponMeta:GetNextSecondaryFire()
 end
 function WeaponMeta:SetHoldType(h)
 	state(self).holdtype = h
+	local hi = IDX[self]
+	if hi and hi > 0 then E.setstr(hi, "prop:m_strHoldType", tostring(h)) end
 	local f = self.SetWeaponHoldType
 	if type(f) == "function" then
 		local ok, err = pcall(f, self, h)

@@ -155,21 +155,21 @@ DOOR.init = function(e, s, kv)
 		s.ang1 = lang(e)
 		s.ang2 = Angle(s.ang1.p + s.moveang.p * dist, s.ang1.y + s.moveang.y * dist, s.ang1.r + s.moveang.r * dist)
 		if hasf(s, 1) then
-			e:SetAngles(s.ang2)
+			e:SetLocalAngles(s.ang2)
 			s.ang2, s.ang1 = s.ang1, s.ang2
 		end
-		if kn(kv, "spawnpos", 0) == 1 then e:SetAngles(s.ang2) s.ts = TS_AT_TOP end
+		if kn(kv, "spawnpos", 0) == 1 then e:SetLocalAngles(s.ang2) s.ts = TS_AT_TOP end
 	else
 		s.movedir = movedir_of(kv)
 		s.pos1 = lpos(e)
 		local sz = obbsize(e) - Vector(2, 2, 2)
 		s.pos2 = s.pos1 + s.movedir * (dotabs(s.movedir, sz) - s.lip)
 		if hasf(s, 1) then
-			e:SetPos(s.pos2)
+			e:SetLocalPos(s.pos2)
 			s.pos2 = s.pos1
 			s.pos1 = lpos(e)
 		end
-		if kn(kv, "spawnpos", 0) == 1 then e:SetPos(s.pos2) s.ts = TS_AT_TOP end
+		if kn(kv, "spawnpos", 0) == 1 then e:SetLocalPos(s.pos2) s.ts = TS_AT_TOP end
 	end
 	setprop(e, "m_vecFinalDest", s.rot and Vector(s.ang1.p, s.ang1.y, s.ang1.r) or s.pos1)
 end
@@ -972,7 +972,11 @@ TT.activate = function(e, s, kv)
 	end
 	M.push_to(e, pos, ang)
 	s.target = nx
+	fire(first, "OnPass", e)
+	local fs = STATE[first]
+	local nsp = fs and kn(fs.lkv, "speed", 0) or 0
 	if s.startspeed ~= 0 then tt_set_speed(e, s, s.startspeed) end
+	if nsp ~= 0 then tt_set_speed(e, s, nsp) end
 end
 local function tt_pass(e, s, node, reverse)
 	local ns = STATE[node]

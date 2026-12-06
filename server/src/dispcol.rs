@@ -724,6 +724,18 @@ impl DispCollision {
         let lim = own.as_ref().map(|h| if h.startsolid && !self.rules { maxf } else { h.fraction }).unwrap_or(maxf);
         let Some(mut ph) = p.trace_own(start, end, mins, maxs, lim) else { return own };
         ph.studio = true;
+        if ph.fraction <= 0.0 && !ph.startsolid && !(mins == [0.0; 3] && maxs == [0.0; 3]) {
+            ph.startsolid = true;
+            ph.allsolid = true;
+            ph.normal = [0.0; 3];
+        }
+        if mins == [0.0; 3] && maxs == [0.0; 3] && !ph.startsolid && ph.fraction > 0.0 && ph.fraction < 1.0 {
+            let d = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
+            let cosl = (d[0] * ph.normal[0] + d[1] * ph.normal[1] + d[2] * ph.normal[2]).abs();
+            if cosl > 1e-6 {
+                ph.fraction = (ph.fraction - 0.03125 / cosl).max(0.0);
+            }
+        }
         match own {
             None => Some(ph),
             Some(h) if ph.allsolid || ph.fraction < h.fraction || (ph.startsolid && ph.fraction <= h.fraction && !h.startsolid) => {

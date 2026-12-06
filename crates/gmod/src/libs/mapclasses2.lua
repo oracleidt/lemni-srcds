@@ -1365,6 +1365,7 @@ WIND.init = function(e, s, kv)
 	setprop(e, "m_iInitialWindDir", floor(yaw))
 	setfloat(e, "m_flInitialWindSpeed", 0)
 	setprop(e, "m_iWindSeed", 0)
+	addfx(e, EF_NODRAW)
 	setfloat(e, "m_flStartTime", engine.TickInterval and engine.TickInterval() or 0.015)
 	setprop(e, "m_nSolidType", 0)
 end
