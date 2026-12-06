@@ -537,6 +537,7 @@ fn set(game: &mut Game, idx: usize, name: &str, v: Value) {
 pub fn spawn_map(game: &mut Game, b: &bsp::Bsp, map: &str, vfs: &vfs::Vfs, max_players: usize, lua_sent: &dyn Fn(&str) -> bool) -> MapState {
     let ents: Vec<Entity> = b.entities();
     let models = b.models().unwrap_or_default();
+    game.brush_bounds = models.iter().map(|m| (m.mins, m.maxs)).collect();
     for i in std::iter::once(0).chain((max_players + 1)..world::MAX_ENTS) {
         if game.world.ents[i].is_some() {
             game.world.remove(i);

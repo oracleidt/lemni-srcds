@@ -212,7 +212,34 @@ pub fn cleanup_old(dir: &Path) {
 }
 
 fn download_zip(base: &str) -> Result<Vec<u8>, String> {
-    fetch(&format!("{base}/{}", platform_zip()), Duration::from_secs(300), 512 << 20)
+    let name = platform_zip();
+    let mut resp = agent(Duration::from_secs(900)).get(&format!("{base}/{name}")).call().map_err(|e| e.to_string())?;
+    let total = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
+    let mut reader = resp.body_mut().as_reader().take(512 << 20);
+    let mut out: Vec<u8> = Vec::with_capacity(total.min(512 << 20) as usize);
+    let mut buf = vec![0u8; 64 * 1024];
+    let start = std::time::Instant::now();
+    let mut last = start;
+    let mb = |b: u64| b as f64 / 1048576.0;
+    loop {
+        let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        out.extend_from_slice(&buf[..n]);
+        if last.elapsed() >= Duration::from_secs(2) {
+            last = std::time::Instant::now();
+            let got = out.len() as u64;
+            let speed = got as f64 / 1024.0 / start.elapsed().as_secs_f64().max(0.001);
+            if total > 0 {
+                crate::banner::line(&format!("Downloading {name}: {:.1} / {:.1} MB ({:.0}%), {:.0} KB/s", mb(got), mb(total), got as f64 * 100.0 / total as f64, speed));
+            } else {
+                crate::banner::line(&format!("Downloading {name}: {:.1} MB, {:.0} KB/s", mb(got), speed));
+            }
+        }
+    }
+    crate::banner::line(&format!("Downloaded {name}: {:.1} MB in {:.0} s", mb(out.len() as u64), start.elapsed().as_secs_f64()));
+    Ok(out)
 }
 
 pub fn relaunch(new_version: &str) -> ! {

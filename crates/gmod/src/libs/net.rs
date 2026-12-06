@@ -138,6 +138,7 @@ pub struct NetState {
     pub out_name: String,
     pub incoming: Option<(Vec<u8>, usize, usize)>,
     pub um: Option<(u8, Target, BitWriter, bool)>,
+    pub spare: Option<BitWriter>,
 }
 
 fn bad(pos: usize, to: &str) -> mlua::Error {
@@ -299,6 +300,12 @@ fn targets_of(lua: &Lua, v: &Value) -> Vec<u32> {
     }
 }
 
+pub static NET_LISTENERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn set_net_listeners(any: bool) {
+    NET_LISTENERS.store(any, std::sync::atomic::Ordering::Relaxed);
+}
+
 static FNET: parking_lot::RwLock<Option<Arc<Mutex<NetState>>>> = parking_lot::RwLock::new(None);
 
 static FNET_GEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
@@ -326,7 +333,7 @@ extern "C" fn ffi_start(id: u32, unrel: i32) -> i32 {
         if g.out.is_some() {
             return 0;
         }
-        let mut w = BitWriter::with_capacity(64);
+        let mut w = g.spare.take().unwrap_or_else(|| BitWriter::with_capacity(64));
         w.write_u8(0);
         w.write_u16(id as u16);
         g.out = Some((NetBuf { w, overflow: false }, unrel != 0));
@@ -392,6 +399,17 @@ extern "C" fn ffi_send(list: *const u32, n: i32, mode: i32) {
     if list.is_null() || n < 0 {
         return;
     }
+    if n == 0 || !NET_LISTENERS.load(std::sync::atomic::Ordering::Relaxed) {
+        if mode != 1 || !NET_LISTENERS.load(std::sync::atomic::Ordering::Relaxed) {
+            fnet((), |g| {
+                if let Some((mut b, _)) = g.out.take() {
+                    b.w.clear();
+                    g.spare = Some(b.w);
+                }
+            });
+            return;
+        }
+    }
     let ids = unsafe { std::slice::from_raw_parts(list, n as usize) }.to_vec();
     let Some((b, unreliable)) = fnet(None, |g| g.out.take()) else { return };
     if b.overflow {
@@ -409,6 +427,15 @@ extern "C" fn ffi_send(list: *const u32, n: i32, mode: i32) {
 }
 
 extern "C" fn ffi_broadcast() {
+    if !NET_LISTENERS.load(std::sync::atomic::Ordering::Relaxed) {
+        fnet((), |g| {
+            if let Some((mut b, _)) = g.out.take() {
+                b.w.clear();
+                g.spare = Some(b.w);
+            }
+        });
+        return;
+    }
     let Some((b, unreliable)) = fnet(None, |g| g.out.take()) else { return };
     if b.overflow {
         return;

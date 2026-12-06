@@ -48,8 +48,14 @@ pub struct CarSystem {
 const WHEEL_AIR_GRACE: f32 = 0.08;
 const MIN_SUSPENSION_DAMPING_RATIO: f32 = 0.6;
 const BODY_TILT_DAMPING: f32 = 6.0;
-const SMOOTH_YAW_ASSIST: f32 = 15.0;
-const SMOOTH_YAW_LAT_ACCEL: f32 = 12.0;
+const SMOOTH_LAT_ACCEL: f32 = 22.0;
+const SMOOTH_OVERSTEER_MARGIN: f32 = 1.15;
+const SMOOTH_DRIFT_ASSIST: f32 = 0.8;
+const SMOOTH_STRAIGHT_ASSIST: f32 = 4.0;
+const SMOOTH_ESC_ASSIST: f32 = 4.0;
+const SMOOTH_GRIP: f32 = 1.25;
+const SMOOTH_OVERSTEER_SLACK: f32 = 6.0;
+const SMOOTH_YAW_STRAIGHT: f32 = 0.06;
 const SMOOTH_YAW_MIN_SPEED: f32 = 80.0;
 const TIRE_SLIDE_FACTOR: f32 = 0.8;
 
@@ -386,14 +392,15 @@ impl CarSys for CarSystem {
                 let lon = dot(rel, fwd);
                 let mu = wd.contact_friction(w.body, c.other).unwrap_or(1.0);
                 let slip = (lat * lat + lon * lon).sqrt();
-                let lim = mu * loads[i] * dt * if slip > TIRE_STICTION_SPEED { TIRE_SLIDE_FACTOR } else { 1.0 };
+                let slide = if crate::vehicle::smooth() { 1.0 - (1.0 - TIRE_SLIDE_FACTOR) * smoothstep((slip - TIRE_STICTION_SPEED * 0.75) / (TIRE_STICTION_SPEED * 1.5)) } else if slip > TIRE_STICTION_SPEED { TIRE_SLIDE_FACTOR } else { 1.0 };
+                let lim = mu * loads[i] * dt * slide;
                 let rr = (w.radius * INCHES_TO_METERS).max(1e-3);
                 let inertia = 0.4 * ws.mass * rr * rr;
                 let inv_lon = 1.0 / (share + ws.mass) + rr * rr / inertia.max(1e-6);
                 let jl = (-lon / inv_lon).clamp(-lim, lim);
                 impulse_at(wd, w.body, mul(fwd, jl), cp);
                 impulse_at(wd, c.other, mul(fwd, -jl), cp);
-                let lat_lim = lim;
+                let lat_lim = if crate::vehicle::smooth() { lim * SMOOTH_GRIP } else { lim };
                 grip.push((cp, lat_dir, c.other, lat_lim, 0.0));
             }
             for _ in 0..TIRE_GRIP_ITERATIONS {
@@ -424,13 +431,22 @@ impl CarSys for CarSystem {
                     let fwd = bs.dir([0.0, 1.0, 0.0]);
                     let v_fwd = dot(bs.vel, fwd);
                     let speed_ips = v_fwd.abs() * METERS_TO_INCHES;
+                    let sa = if self.steering_angle != -1.0 { self.steering_angle } else { 0.0 };
                     if speed_ips > SMOOTH_YAW_MIN_SPEED {
                         let (_, base) = self.track_and_base();
-                        let sa = if self.steering_angle.abs() > 1e-4 && self.steering_angle != -1.0 { self.steering_angle } else { 0.0 };
-                        let cap = SMOOTH_YAW_LAT_ACCEL / v_fwd.abs().max(0.1);
+                        let v = v_fwd.abs().max(0.1);
+                        let cap = SMOOTH_LAT_ACCEL / v;
                         let target = (-v_fwd * sa.tan() / base.max(0.5)).clamp(-cap, cap).to_degrees();
-                        let blend = ((speed_ips - SMOOTH_YAW_MIN_SPEED) / 200.0).clamp(0.0, 1.0) * (1.0 - (-SMOOTH_YAW_ASSIST * dt).exp());
-                        let y = yaw + (target - yaw) * blend;
+                        let drifting = self.wheels.iter().any(|w| w.fixed);
+                        let fade_in = smoothstep((speed_ips - SMOOTH_YAW_MIN_SPEED) / 300.0);
+                        let straight = 1.0 - smoothstep(sa.abs() / SMOOTH_YAW_STRAIGHT);
+                        let bound = target.abs() * SMOOTH_OVERSTEER_MARGIN + SMOOTH_OVERSTEER_SLACK;
+                        let excess = if yaw * target < 0.0 { yaw.signum() * (yaw.abs() - SMOOTH_OVERSTEER_SLACK).max(0.0) } else { yaw.signum() * (yaw.abs() - bound).max(0.0) };
+                        let esc = if drifting { SMOOTH_DRIFT_ASSIST } else { SMOOTH_ESC_ASSIST };
+                        let k_esc = fade_in * (1.0 - (-esc * dt).exp());
+                        let k_straight = fade_in * straight * (1.0 - (-SMOOTH_STRAIGHT_ASSIST * dt).exp());
+                        let y = yaw - excess * k_esc;
+                        let y = y - (y - target) * k_straight * if drifting { 0.2 } else { 1.0 };
                         yv = mul(up, y);
                     }
                 }

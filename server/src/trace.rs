@@ -533,7 +533,7 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
             }
         }
     }
-    if !q.ignore_world && q.mask & CONTENTS_SOLID != 0 {
+    if !q.ignore_world && q.mask & CONTENTS_SOLID != 0 && !best.startsolid {
         if let Some(d) = g.dispcol.as_ref() {
             if let Some(h) = d.trace_max(q.start, q.end, q.mins, q.maxs, if best.startsolid { 1.0 } else { best.fraction }) {
                 if h.startsolid || h.fraction < best.fraction {
@@ -541,7 +541,7 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                         best.startsolid = true;
                         best.allsolid = best.allsolid || h.allsolid;
                     }
-                    if h.fraction < best.fraction || h.startsolid {
+                    if h.fraction < best.fraction || h.allsolid || (h.startsolid && h.studio) {
                         best.fraction = h.fraction;
                         best.normal = h.normal;
                         best.entity = 0;
@@ -554,7 +554,7 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
             }
         }
     }
-    if !q.world_only && best.fraction > 0.0 {
+    if !q.world_only && best.fraction > 0.0 && !(best.startsolid && best.entity == 0) {
         let nplayers = g.players.len();
         let bidx = bounds_index(g);
         let mut tlo = [0.0f32; 3];

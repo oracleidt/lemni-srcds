@@ -1616,6 +1616,13 @@ impl PhysWorld {
         }
     }
 
+    pub fn bodies_can_touch(&self, a: BodyId, b: BodyId) -> bool {
+        if self.has_nocollide(a, b) {
+            return false;
+        }
+        !self.world.impulse_joints.joints_between(a.0, b.0).any(|(_, j)| !j.data.contacts_enabled())
+    }
+
     pub fn has_nocollide(&self, a: BodyId, b: BodyId) -> bool {
         self.nocollide.contains(&ordered(a.0, b.0))
     }

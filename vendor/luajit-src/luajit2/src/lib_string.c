@@ -103,6 +103,39 @@ LJLIB_CF(string_rep)		LJLIB_REC(.)
   return 1;
 }
 
+LJLIB_CF(string_lemniexplode)
+{
+  GCstr *sep = lj_lib_checkstr(L, 1);
+  GCstr *s = lj_lib_checkstr(L, 2);
+  const char *sp = strdata(sep), *p = strdata(s);
+  MSize sl = sep->len, n = s->len, i, pos, count = 1;
+  GCtab *t;
+  TValue *arr;
+  int32_t idx = 1;
+  if (sl == 0) {
+    setnilV(L->top++);
+    return 1;
+  }
+  for (i = 0; i + sl <= n; ) {
+    if (p[i] == sp[0] && memcmp(p + i, sp, sl) == 0) { count++; i += sl; } else { i++; }
+  }
+  t = lj_tab_new(L, count + 1, 0);
+  settabV(L, L->top++, t);
+  arr = tvref(t->array);
+  for (i = 0, pos = 0; i + sl <= n; ) {
+    if (p[i] == sp[0] && memcmp(p + i, sp, sl) == 0) {
+      setstrV(L, &arr[idx++], lj_str_new(L, p + pos, i - pos));
+      i += sl;
+      pos = i;
+    } else {
+      i++;
+    }
+  }
+  setstrV(L, &arr[idx], lj_str_new(L, p + pos, n - pos));
+  lj_gc_check(L);
+  return 1;
+}
+
 LJLIB_ASM(string_reverse)  LJLIB_REC(string_op IRCALL_lj_buf_putstr_reverse)
 {
   lj_lib_checkstr(L, 1);

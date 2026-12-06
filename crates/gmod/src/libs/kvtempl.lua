@@ -74,7 +74,7 @@ local function convert(t, v)
 	return tostring(v)
 end
 local LIVE = {
-	classname = function(e) return e:GetClass() end,
+	classname = function(e) local c = e:GetClass() if c == "prop_vehicle_jeep" and tostring(e):find("jeep_old", 1, true) then return "prop_vehicle_jeep_old" end return c end,
 	health = function(e) return e:Health() end,
 	max_health = function(e) return e:GetMaxHealth() end,
 	spawnflags = function(e) return e:GetSpawnFlags() end,

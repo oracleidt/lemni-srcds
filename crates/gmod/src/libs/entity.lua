@@ -392,7 +392,7 @@ end
 
 function EntityMeta:IsValid() return IDX[self] ~= 0 and valid(self) end
 function EntityMeta:EntIndex() local i = IDX[self] return (i and i >= 0 and i < 8192) and i or 0 end
-function EntityMeta:GetClass() local c = CLASSES[self] or "" if c == "ai_hint" then return "hint" end return c end
+function EntityMeta:GetClass() local c = CLASSES[self] or "" if c == "ai_hint" then return "hint" elseif c == "prop_vehicle_jeep_old" then return "prop_vehicle_jeep" end return c end
 function EntityMeta:GetTable() return TABLES[self] end
 function EntityMeta:SetTable(t) TABLES[self] = t end
 function EntityMeta:GetPos()
@@ -470,6 +470,8 @@ function EntityMeta:GetAbsVelocity() return self:GetVelocity() end
 function EntityMeta:GetForward() return self:GetAngles():Forward() end
 function EntityMeta:GetRight() return self:GetAngles():Right() end
 function EntityMeta:GetUp() return self:GetAngles():Up() end
+function VehicleMeta:GetForward() return -self:GetAngles():Right() end
+function VehicleMeta:GetRight() return self:GetAngles():Forward() end
 function EntityMeta:EyePos()
 	local p = self:GetPos()
 	local i = IDX[self]
@@ -2251,7 +2253,15 @@ function EntityMeta:GetModelRadius()
 end
 function EntityMeta:GetModelBounds()
 	local m = emdl(self)
-	if not m then return Vector(0, 0, 0), Vector(0, 0, 0) end
+	if not m then
+		local i = IDX[self]
+		if i then
+			local x, y, z = E.get(i, "bmodel_mins")
+			local a, b, c = E.get(i, "bmodel_maxs")
+			if x and a then return Vector(x, y, z), Vector(a, b, c) end
+		end
+		return Vector(0, 0, 0), Vector(0, 0, 0)
+	end
 	return Vector(m.hullmin[1], m.hullmin[2], m.hullmin[3]), Vector(m.hullmax[1], m.hullmax[2], m.hullmax[3])
 end
 EntityMeta.GetModelRenderBounds = EntityMeta.GetModelBounds
@@ -4115,6 +4125,7 @@ function PlayerMeta:PhysgunUnfreeze()
 end
 function PlayerMeta:UnfreezePhysicsObjects() return self:PhysgunUnfreeze() end
 
+E.raw_enable_motion = PhysMeta.EnableMotion
 function __lemni_physgun_frame(ply, w, buttons, old, cmd)
 	beam_for(ply, w)
 	local pressed = bit.band(buttons, bit.bnot(old))
@@ -4142,12 +4153,12 @@ function __lemni_physgun_frame(ply, w, buttons, old, cmd)
 					local loff = WorldToLocal(tr.HitPos, Angle(0, 0, 0), bpos, bang)
 					h = { ent = ent, weapon = w, bone = bone, pk = bone > 0 and ("physb" .. bone .. "_") or "phys_", dist = tr.HitPos:Distance(eye), offset = loff, angoff = bang - Angle(0, ea.y, 0), lastpos = bpos }
 					HELD[ply] = h
+					__lemni_hrun("OnPhysgunPickup", ply, ent)
 					local phys = bphys or ent:GetPhysicsObject()
-					if IsValid(phys) then h.drag = phys:IsDragEnabled() phys:EnableDrag(false) phys:EnableMotion(true) phys:EnableGravity(false) phys:Wake() end
+					if IsValid(phys) then h.drag = phys:IsDragEnabled() phys:EnableDrag(false) E.raw_enable_motion(phys, true) phys:EnableGravity(false) phys:Wake() end
 					if ent:IsPlayer() then ent:SetMoveType(MOVETYPE_NONE or 0) end
 					local list = FROZEN_BY[ply]
 					if list then list[ent] = nil end
-					__lemni_hrun("OnPhysgunPickup", ply, ent)
 					if IDX[ent] and not ent:IsPlayer() then E.setint(IDX[ent], "phys_held", 1) end
 					set_beam(ply, w, true, ent, h.offset)
 				else
@@ -4980,7 +4991,8 @@ end
 
 local function exit_spot(ply, veh)
 	local base = veh:GetPos()
-	local right, fwd, up = veh:GetRight(), veh:GetForward(), veh:GetUp()
+	local va = veh:GetAngles()
+	local right, fwd, up = va:Right(), va:Forward(), va:Up()
 	for _, off in ipairs({ -right * 48, right * 48, -fwd * 64, fwd * 64, up * 72 }) do
 		local p = base + off + Vector(0, 0, 4)
 		local tr = util.TraceHull({ start = p, endpos = p, mins = Vector(-16, -16, 0), maxs = Vector(16, 16, 72), filter = { ply, veh } })

@@ -92,10 +92,6 @@ local function init_vehicle(e)
 	end
 	E.setint(i, "prop:m_bLocked", s.veh_locked and 1 or 0)
 	VEH[i] = { ent = e, sounds = parse_sounds(E.get(i, "veh_sounds")), patches = {} }
-	if cls == "prop_vehicle_jeep_old" then
-		CLASSES[e] = "prop_vehicle_jeep"
-		E.setstr(i, "classname", "prop_vehicle_jeep")
-	end
 	return true
 end
 __lemni_vehicle_init = init_vehicle

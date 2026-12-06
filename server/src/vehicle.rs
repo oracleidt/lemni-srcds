@@ -7,6 +7,9 @@ use sendtable::Value;
 type HashMap<K, V> = std::collections::HashMap<K, V, rustc_hash::FxBuildHasher>;
 use world::World;
 
+const SMOOTH_STEER_RATE: f32 = 1.25;
+const SMOOTH_CENTER_RATE: f32 = 1.2;
+
 pub const IN_JUMP: i32 = 1 << 1;
 pub const IN_FORWARD: i32 = 1 << 3;
 pub const IN_BACK: i32 = 1 << 4;
@@ -639,11 +642,13 @@ impl Game {
             } else if handbrake {
                 rate *= st.brake_steering_rate_factor;
             }
-            c.steering = approach(target, c.steering, rate * ft);
+            let quick = if physics::vehicle::smooth() { SMOOTH_STEER_RATE } else { 1.0 };
+            c.steering = approach(target, c.steering, rate * quick * ft);
             c.analog_steering = false;
         } else {
             let rest = remap(car_speed, st.speed_slow, st.speed_fast, st.steering_rest_rate_slow, st.steering_rest_rate_fast);
-            c.steering = approach(0.0, c.steering, rest * ft);
+            let quick = if physics::vehicle::smooth() { SMOOTH_CENTER_RATE } else { 1.0 };
+            c.steering = approach(0.0, c.steering, rest * quick * ft);
         }
         c.boost = 0.0;
         c.handbrake = false;

@@ -103,7 +103,6 @@ impl Server {
             return;
         }
         let hashes = self.luasend.register_files(&self.vfs, &self.cvars, &changed);
-        let mut bundled_changes = Vec::new();
         {
             let mut g = self.game.lock();
             let tick = g.next_stamp();
@@ -119,17 +118,17 @@ impl Server {
                         if t.get(i).and_then(|e| e.userdata.as_deref()) != Some(h.as_slice()) {
                             self.clrefresh.bundle_stale = true;
                         }
-                        if t.set_userdata(i, Some(h.to_vec()), tick).is_ok() {
-                            bundled_changes.push(p);
-                        }
+                        let _ = t.set_userdata(i, Some(h.to_vec()), tick);
                     }
                 }
             }
         }
-        let bundled: Vec<i64> = self.clients.iter().enumerate().filter_map(|(s, c)| c.as_ref().filter(|c| !c.nopack).map(|_| s as i64 + 1)).collect();
-        let Some(rt) = self.lua.as_ref().filter(|_| !bundled.is_empty()) else { return };
-        for p in bundled_changes {
-            if let Err(e) = rt.call_global("__lemni_cl_refresh", (p.as_str(), bundled.clone())) {
+        let packed = self.game.lock().lua_plain.is_some();
+        let bundled: Vec<i64> = self.clients.iter().enumerate().filter_map(|(s, c)| c.as_ref().filter(|c| packed && !c.nopack).map(|_| s as i64 + 1)).collect();
+        let plain: Vec<i64> = self.clients.iter().enumerate().filter_map(|(s, c)| c.as_ref().filter(|c| !packed || c.nopack).map(|_| s as i64 + 1)).collect();
+        let Some(rt) = self.lua.as_ref().filter(|_| !bundled.is_empty() || !plain.is_empty()) else { return };
+        for p in changed.iter() {
+            if let Err(e) = rt.call_global("__lemni_cl_refresh", (p.as_str(), bundled.clone(), plain.clone())) {
                 rt.report_error(&e);
             }
         }

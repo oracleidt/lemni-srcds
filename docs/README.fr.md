@@ -240,10 +240,11 @@ Mettez `fast_join = false` pour envoyer les fichiers comme le serveur d'origine.
 
 Avec `smooth_vehicles = true` (par défaut), les véhicules gardent les vitesses et les scripts du jeu d'origine mais sont plus agréables à conduire :
 
-- La direction s'applique progressivement en quelques centièmes de seconde au lieu d'être instantanée.
-- L'angle de braquage diminue progressivement avec la vitesse, au lieu de sauter entre le braquage lent et le braquage rapide.
+- La direction est plus réactive que celle d'origine, et l'angle de braquage diminue progressivement avec la vitesse.
+- Les pneus accrochent davantage et perdent l'adhérence progressivement quand ils commencent à glisser, au lieu de décrocher d'un coup.
+- Un contrôle de stabilité empêche les têtes-à-queue sans limiter le virage : le virage vient des pneus, la voiture s'inscrit naturellement dans les courbes.
+- Les glissades au frein à main se rattrapent facilement, et la voiture reste droite quand vous ne tournez pas.
 - L'accélérateur monte en un quart de seconde, les démarrages sont moins brusques.
-- Une aide à la stabilité garde la voiture sur la trajectoire que vous dirigez à haute vitesse, dans la limite de l'adhérence des pneus, pour que les virages ne dépassent pas puis ne retombent pas.
 
 Les scripts de véhicules, `Vehicle:SetVehicleParams`, `SetMaxThrottle`, `SetSteering` et les addons qui les utilisent continuent de fonctionner : le lissage s'applique par-dessus leurs valeurs.
 
@@ -324,6 +325,7 @@ Toutes les commandes et options Lemni ci dessous marchent dans la console du ser
 | `lemni_stringtables <table> [filtre]` | Liste les entrées d'une table, par exemple `lemni_stringtables modelprecache weapons`. |
 | `lemni -v` | Affiche la version et le build de Lemni SRCDS. |
 | `lemni help` | Liste toutes les commandes et options Lemni avec leur valeur actuelle. |
+| `tps` | Affiche le vrai nombre de ticks par seconde sur les 1, 10 et 60 dernières secondes, le temps moyen et le pire temps d'un tick sur 10 secondes, et l'utilisation CPU du serveur. |
 | `lemni website` | Affiche le site de Lemni SRCDS. |
 | `lemni_netprofile on` / `off` / `report` / `reset` | Profileur réseau : bande passante par net message (avec l'addon et le fichier et la ligne qui l'envoie ou le reçoit), par addon et par joueur, `SendLua` et usermessages, plus tout le trafic par joueur (snapshots, sons, voix, fichiers). `off` affiche le rapport et l'enregistre dans `garrysmod/data/lemni_netprofile.txt`. Rien n'est mesuré quand il est arrêté. |
 | `lemni_leakprofile on [secondes]` / `off` / `report` / `reset` | Profileur de fuites : échantillonne les entités vivantes par addon créateur, les hooks, timers nommés, net receivers, tables globales et la mémoire Lua toutes les N secondes (30 par défaut) et signale ce qui ne fait que grossir, dans `garrysmod/data/lemni_leakprofile.txt`. Laissez-le tourner une heure ou plus avec des joueurs. |

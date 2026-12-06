@@ -11,6 +11,8 @@ if clockaddr and clockaddr ~= 0 then
 		engine.AbsoluteFrameTime = FrameTime
 	end
 end
+__lemni_explode_c = rawget(string, "lemniexplode")
+string.lemniexplode = nil
 local rawtype = type
 __lemni_rawtype = type
 local f32buf = ffi.new("float[1]")

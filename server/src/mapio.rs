@@ -215,6 +215,14 @@ impl Server {
 }
 
 impl Server {
+    pub fn shutdown_lua(&mut self) {
+        if let Some(rt) = &self.lua {
+            rt.hook_call("ShutDown", ());
+        }
+        crate::luawatch::set_state(std::ptr::null_mut());
+        self.lua = None;
+    }
+
     pub fn restart_level(&mut self, map: &str) {
         let path = self.cfg.game_dir.join("maps").join(format!("{map}.bsp"));
         if !path.exists() && self.vfs.read(&format!("maps/{map}.bsp"), vfs::PathId::Game).is_none() {

@@ -2578,7 +2578,7 @@ impl Server {
                             p.world.add_static(&sp.model.shape, sp.origin, sp.angles, 0);
                         }
                     }
-                    g.dispcol = crate::dispcol::DispCollision::build_with(&b, &crate::staticprops::world_triangles(&props)).map(Arc::new);
+                    g.dispcol = crate::dispcol::DispCollision::build_grouped(&b, &crate::staticprops::world_triangles(&props), &props.iter().map(|p| p.model.tris.len()).collect::<Vec<_>>()).map(Arc::new);
                     g.nav_bsp_size = std::fs::metadata(&path).map(|m| m.len() as u32).unwrap_or(0);
                     g.nav_path = Some(self.cfg.game_dir.join("maps").join(format!("{map}.nav")));
                     g.nav_seeds.clear();
@@ -3315,6 +3315,14 @@ impl Server {
                 );
             }
             self.eng.busy = self.eng.busy * 0.95 + 0.05 * (work.as_secs_f64() / tick_interval.as_secs_f64()).min(1.0);
+            gmod::set_net_listeners(self.game.lock().players.iter().flatten().any(|p| !p.data.bot));
+            {
+                let now = Instant::now();
+                self.eng.ticks.push_back((now, (work.as_secs_f64() * 1000.0) as f32));
+                while self.eng.ticks.front().is_some_and(|(t, _)| now.duration_since(*t).as_secs() >= 61) {
+                    self.eng.ticks.pop_front();
+                }
+            }
             self.perf.0 += work.as_secs_f64();
             self.perf.1 = self.perf.1.max(work.as_secs_f64());
             self.perf.2 += 1;

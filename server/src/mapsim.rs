@@ -313,6 +313,24 @@ impl Game {
 
     pub fn compute_touch_events(&mut self) -> (Vec<(u32, u32)>, Vec<(u32, u32)>, Vec<(u32, u32)>) {
         let np = self.players.len();
+        let mut ph = np as u64;
+        for idx in 1..=np.min(self.world.high_water.saturating_sub(1)) {
+            let Some(e) = self.world.ents[idx].as_ref() else { continue };
+            let sl = &self.touch_slots[e.class];
+            for k in 0..3 {
+                let v = match e.values.get(sl[k]) {
+                    Some(Value::Int(v)) => *v as u64,
+                    _ => 0,
+                };
+                ph = ph.wrapping_mul(1_000_003).wrapping_add(v ^ ((idx as u64) << 40) ^ (self.players[idx - 1].is_some() as u64));
+            }
+        }
+        let key = (self.world.spatial_gen, self.world.trace_gen, self.touch_gen, ph);
+        if let Some(m) = self.touch_memo.as_ref() {
+            if (m.0, m.1, m.2, m.3) == key {
+                return (Vec::new(), Vec::new(), m.4.clone());
+            }
+        }
         let hw = self.world.high_water;
         let mut triggers: Vec<(usize, [f32; 3], [f32; 3], Option<usize>, bool)> = Vec::new();
         let mut touchers: Vec<(usize, [f32; 3], [f32; 3])> = Vec::new();
@@ -444,6 +462,13 @@ impl Game {
                         continue;
                     }
                 }
+                if *grow {
+                    if let (Some(p), Some(bt), Some(bo)) = (self.phys.as_ref(), self.phys_body(*t), self.phys_body(*o)) {
+                        if !p.world.bodies_can_touch(bt, bo) {
+                            continue;
+                        }
+                    }
+                }
                 let st = self.world.ents[*t].as_ref().map(|e| e.serial).unwrap_or(0);
                 let so = self.world.ents[*o].as_ref().map(|e| e.serial).unwrap_or(0);
                 now.insert((*t, *o), (st, so));
@@ -473,7 +498,12 @@ impl Game {
             }
         }
         self.touching = now;
-        (starts, ends, stays)
+        {
+            let mut all: Vec<(u32, u32)> = self.touching.keys().map(|k| (k.0 as u32, k.1 as u32)).collect();
+            all.sort_unstable();
+            self.touch_memo = Some((key.0, key.1, key.2, key.3, all));
+            (starts, ends, stays)
+        }
     }
 
     pub fn push_move(&mut self, idx: usize, new_o: [f32; 3], new_a: [f32; 3]) -> i32 {

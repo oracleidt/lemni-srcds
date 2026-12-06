@@ -356,6 +356,11 @@ impl CollisionModel {
                 w.res.fraction_left_solid = 1.0;
             } else if leave != 1.0 && leave > w.res.fraction_left_solid {
                 w.res.fraction_left_solid = leave;
+                if w.res.fraction <= leave {
+                    w.res.fraction = 1.0;
+                    w.res.texinfo = -1;
+                    w.res.hit_brush = None;
+                }
             }
             return;
         }

@@ -146,12 +146,17 @@ impl BrushModel {
 
 pub const DISP_SURFPROP2: i32 = 1 << 24;
 
+pub const DISP_NO_PHYSICS: i32 = 2;
+pub const DISP_NO_HULL: i32 = 4;
+pub const DISP_NO_RAY: i32 = 8;
+
 #[derive(Debug, Clone, Default)]
 pub struct Displacement {
     pub vertices: Vec<[f32; 3]>,
     pub alpha: Vec<f32>,
     pub indices: Vec<[u32; 3]>,
     pub texinfo: i32,
+    pub flags: i32,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -257,7 +262,7 @@ impl BspCollision {
         let mut verts = Vec::new();
         let mut idx = Vec::new();
         let mut tex = Vec::new();
-        for d in &self.displacements {
+        for d in self.displacements.iter().filter(|d| d.flags & DISP_NO_PHYSICS == 0) {
             let base = verts.len() as u32;
             verts.extend_from_slice(&d.vertices);
             idx.extend(d.indices.iter().map(|t| [t[0] + base, t[1] + base, t[2] + base]));
@@ -272,7 +277,7 @@ impl BspCollision {
     pub fn displacement_mesh(&self) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
         let mut verts = Vec::new();
         let mut idx = Vec::new();
-        for d in &self.displacements {
+        for d in self.displacements.iter().filter(|d| d.flags & DISP_NO_PHYSICS == 0) {
             let base = verts.len() as u32;
             verts.extend_from_slice(&d.vertices);
             idx.extend(d.indices.iter().map(|t| [t[0] + base, t[1] + base, t[2] + base]));
@@ -415,6 +420,8 @@ fn build_displacements(b: &Bsp) -> Option<Vec<Displacement>> {
         let start = rd_vec(info, o)?;
         let vert_start = rd_i32(info, o + 12)?.max(0) as usize;
         let power = rd_i32(info, o + 20)?;
+        let min_tess = rd_i32(info, o + 24)?;
+        let flags = if (min_tess as u32) & 0x8000_0000 != 0 { min_tess & 0x7fff_ffff } else { 0 };
         let contents = rd_i32(info, o + 32)?;
         let face = rd_u16(info, o + 36)? as usize;
         let face_tex = faces.get(face * 56 + 10..face * 56 + 12).map(|x| i16::from_le_bytes([x[0], x[1]]) as i32).unwrap_or(-1);
@@ -475,7 +482,7 @@ fn build_displacements(b: &Bsp) -> Option<Vec<Displacement>> {
                 }
             }
         }
-        out.push(Displacement { vertices, alpha, indices, texinfo: face_tex });
+        out.push(Displacement { vertices, alpha, indices, texinfo: face_tex, flags });
     }
     Some(out)
 }

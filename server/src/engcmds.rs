@@ -56,6 +56,7 @@ pub struct EngineState {
     pub killed: bool,
     pub pure: i32,
     pub maps_loaded: u32,
+    pub ticks: std::collections::VecDeque<(std::time::Instant, f32)>,
 }
 
 impl Server {
@@ -173,6 +174,7 @@ impl Server {
         };
         match cmd {
             "stats" => self.cmd_stats(),
+            "tps" => self.cmd_tps(),
             "lemni_purge" => self.cmd_lemni_purge(),
             "lemni_profile" => self.cmd_lemni_profile(&rest),
             "lemni_netprofile" => self.cmd_lemni_netprofile(&rest),
@@ -450,6 +452,27 @@ impl Server {
         crate::conln!("{:<6.2} {:<10.2} {:<11.2} {:<7} {:<12} {:<8.2} {:<8} {:<8}", self.eng.busy * 100.0, bin / 1024.0, bout / 1024.0, uptime, self.eng.map_changes, fps, self.player_count(), self.eng.connects);
     }
 
+    fn cmd_tps(&mut self) {
+        let now = std::time::Instant::now();
+        let target = self.cfg.tickrate as f64;
+        let rate = |secs: f64| -> Option<f64> {
+            let first = self.eng.ticks.front()?.0;
+            let span = now.duration_since(first).as_secs_f64().min(secs);
+            if span < 0.5 {
+                return None;
+            }
+            let n = self.eng.ticks.iter().rev().take_while(|(t, _)| now.duration_since(*t).as_secs_f64() <= secs).count();
+            Some(n as f64 / span)
+        };
+        let fmt = |v: Option<f64>| v.map(|x| format!("{:.1}", x.min(target))).unwrap_or_else(|| "-".to_string());
+        let recent: Vec<f32> = self.eng.ticks.iter().rev().take_while(|(t, _)| now.duration_since(*t).as_secs_f64() <= 10.0).map(|(_, w)| *w).collect();
+        let avg = if recent.is_empty() { 0.0 } else { recent.iter().sum::<f32>() / recent.len() as f32 };
+        let max = recent.iter().cloned().fold(0.0f32, f32::max);
+        let budget = 1000.0 / target as f32;
+        crate::conln!("Tick rate: {} / s over 1 s, {} / s over 10 s, {} / s over 60 s (target {:.1})", fmt(rate(1.0)), fmt(rate(10.0)), fmt(rate(60.0)), target);
+        crate::conln!("Tick time: {:.2} ms average, {:.2} ms worst over 10 s ({:.0}% of the {:.1} ms budget), CPU {:.1}%", avg, max, avg / budget * 100.0, budget, self.eng.busy * 100.0);
+    }
+
     fn cmd_lemni(&mut self, rest: &str) {
         let blue = |s: &str| gmod::colored((79, 163, 255), s);
         let white = |s: &str| gmod::colored((235, 240, 255), s);
@@ -471,7 +494,7 @@ impl Server {
                 crate::conln!("  {}  {}  {}", blue("Lemni SRCDS"), white(crate::updater::VERSION), gray("|  lemnisrcds.com"));
                 crate::conln!("  {rule}");
                 crate::conln!("  {}", white("Commands"));
-                let cmds: [(&str, &str); 10] = [
+                let cmds: [(&str, &str); 11] = [
                     ("lemni -v", "Show the Lemni SRCDS version"),
                     ("lemni help", "Show this list"),
                     ("lemni website", "Show the Lemni SRCDS website"),
@@ -481,6 +504,7 @@ impl Server {
                     ("lemni_leakprofile on|off|report", "Find addons whose entities, hooks or tables keep growing"),
                     ("lemni_purge", "Free memory that is no longer used"),
                     ("lemni_stringtables [table]", "String table usage and precache limits"),
+                    ("tps", "Real tick rate over 1, 10 and 60 s and tick time"),
                     ("cls", "Clear the console"),
                 ];
                 for (c, d) in cmds {

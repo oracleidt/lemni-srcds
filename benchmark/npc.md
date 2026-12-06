@@ -4,8 +4,8 @@
 
 | Window | Stock CPU | Lemni CPU | Stock RAM | Lemni RAM |
 |---|---:|---:|---:|---:|
-| 1 | 8.9% | 4.9% | 208 MB | 211 MB |
-| 2 | 9.2% | 5.0% | 208 MB | 211 MB |
-| 3 | 10.0% | 5.5% | 208 MB | 221 MB |
+| 1 | 8.4% | 4.6% | 208 MB | 214 MB |
+| 2 | 8.6% | 3.6% | 209 MB | 217 MB |
+| 3 | 9.1% | 2.2% | 209 MB | 223 MB |
 
-Lemni runs the 40 NPCs with about half the CPU stock needs, and about the same memory. In 1.1.8 model animation data is loaded on demand, which cut the Lua memory of a citizen model from about 2.5 MB to about 0.5 MB. Part of the NPC logic runs in Lua, whose garbage is collected in steps, so the memory column moves a little between windows.
+Lemni runs the 40 NPCs with about half the CPU stock needs or less, with slightly more memory (5 to 14 MB). Part of the NPC logic runs in Lua, whose garbage is collected in steps, so the memory column moves a little between windows.

@@ -49,12 +49,19 @@ pub fn close_requested() -> bool {
     CLOSE_REQUESTED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-pub fn finish_close() {
-    if close_requested() {
-        crate::console::flush_output();
-        #[cfg(windows)]
-        win::terminate_self();
+pub fn exit_now(code: i32) -> ! {
+    crate::console::flush_output();
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    let _ = std::io::Write::flush(&mut std::io::stderr());
+    #[cfg(windows)]
+    unsafe {
+        unsafe extern "C" {
+            fn exit(code: i32) -> !;
+        }
+        exit(code)
     }
+    #[cfg(not(windows))]
+    std::process::exit(code)
 }
 
 pub fn child_setup() {

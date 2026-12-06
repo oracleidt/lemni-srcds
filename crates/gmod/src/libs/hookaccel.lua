@@ -188,12 +188,14 @@ do
 				return sub2(s, i, j)
 			end
 		end
-		if not cexp or not obuf or not tnew then return end
+		local cx = __lemni_explode_c
+		if not cx and (not cexp or not obuf or not tnew) then return end
 		local orig = rawget(string, "Explode")
 		if type(orig) ~= "function" then return end
 		local rawtype, sub, hold = type, string.sub, ohold
 		string.Explode = function(separator, str, withpattern)
 			if not withpattern and rawtype(separator) == "string" and rawtype(str) == "string" and separator ~= "" then
+				if cx then return cx(separator, str) end
 				local sl = #separator
 				local n = cexp(separator, sl, str, #str, obuf, 8192)
 				if n >= 0 then

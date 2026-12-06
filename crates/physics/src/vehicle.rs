@@ -15,7 +15,6 @@ pub fn smooth() -> bool {
     SMOOTH.load(Ordering::Relaxed)
 }
 
-const SMOOTH_STEER_TIME: f32 = 0.07;
 const SMOOTH_THROTTLE_UP: f32 = 4.0;
 const SMOOTH_THROTTLE_DOWN: f32 = 8.0;
 
@@ -823,9 +822,7 @@ impl VehicleController {
                 s.degrees_slow
             }
         } else if smooth() {
-            let lo = s.speed_slow * 0.5;
-            let hi = s.speed_fast * 1.5;
-            let t = smoothstep((abs_mph - lo) / (hi - lo).max(1e-3));
+            let t = smoothstep((abs_mph - s.speed_slow) / (s.speed_fast - s.speed_slow));
             (s.degrees_fast - s.degrees_slow) * t + s.degrees_slow
         } else {
             let t = ((abs_mph - s.speed_slow) / (s.speed_fast - s.speed_slow)).clamp(0.0, 1.0);
@@ -882,13 +879,8 @@ impl VehicleController {
             boost = 1.0;
             throttle = if throttle < 0.0 { -1.0 } else { 1.0 };
         }
-        let steer_in = if smooth() {
-            self.smooth_steer += (controls.steering - self.smooth_steer) * (1.0 - (-dt / SMOOTH_STEER_TIME).exp());
-            self.smooth_steer
-        } else {
-            self.smooth_steer = controls.steering;
-            controls.steering
-        };
+        self.smooth_steer = controls.steering;
+        let steer_in = controls.steering;
         let steer = self.calc_steering(abs_mph, steer_in, controls.analog_steering);
         let wpa = self.params.wheels_per_axle.max(0) as usize;
         self.sys.do_steering(w, steer.to_radians(), speed, wpa);

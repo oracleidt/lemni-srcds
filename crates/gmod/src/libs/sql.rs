@@ -413,7 +413,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         sh.data_dir.parent().map(|p| p.join("sv.db")).unwrap_or_else(|| std::path::PathBuf::from("sv.db"))
     };
     let conn = rusqlite::Connection::open(&db_path).or_else(|_| rusqlite::Connection::open_in_memory()).map_err(mlua::Error::external)?;
-    let _ = conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
+    let _ = conn.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=NORMAL;");
     let conn = Arc::new(Mutex::new(Db { cache: StmtCache::new(), conn }));
     let last_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let t = lua.create_table()?;

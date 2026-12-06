@@ -6,7 +6,7 @@ mod surface;
 pub mod vehicle;
 mod world;
 
-pub use bspcol::{BrushHull, BrushModel, BspCollision, Displacement, BRUSH_SOLID_MASK, DISP_SURFPROP2};
+pub use bspcol::{BrushHull, BrushModel, BspCollision, Displacement, BRUSH_SOLID_MASK, DISP_NO_HULL, DISP_NO_PHYSICS, DISP_NO_RAY, DISP_SURFPROP2};
 pub use kv::{parse_kv, KvBlock};
 pub use phy::{ivp_to_source, parse_physcollide_lump, PhyError, PhyFile, PhySolid, RagdollConstraint, SolidParams};
 pub use shape::{CollisionShape, ShapeKind};

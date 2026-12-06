@@ -181,6 +181,7 @@ pub fn engine_set(g: &mut Game, idx: usize, key: &str, v: &EVal) -> Option<bool>
         }
         "physinit_map" => Some(create_phys_for(g, idx)),
         "wanttouch" => {
+            g.touch_gen += 1;
             if eval_i(v) != 0 {
                 g.touch_solids.insert(idx);
             } else {

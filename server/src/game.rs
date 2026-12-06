@@ -127,11 +127,14 @@ pub struct Game {
     pub nav_seeds: Vec<[f32; 3]>,
     pub nav_path: Option<std::path::PathBuf>,
     pub nav_bsp_size: u32,
+    pub brush_bounds: Vec<([f32; 3], [f32; 3])>,
     pub nb_solids: Option<(u32, Vec<movement::Solid>)>,
     pub vehicles: crate::vehicle::Vehicles,
     pub ai: crate::ainet::AiState,
 
     pub touching: rustc_hash::FxHashMap<(usize, usize), (u32, u32)>,
+    pub touch_gen: u64,
+    pub touch_memo: Option<(u64, u64, u64, u64, Vec<(u32, u32)>)>,
     pub areas: Option<crate::mapsim::AreaPortals>,
     pub push_blocked: i32,
     pub touch_solids: std::collections::HashSet<usize>,
@@ -209,11 +212,14 @@ impl Game {
             nav_seeds: Vec::new(),
             nav_path: None,
             nav_bsp_size: 0,
+            brush_bounds: Vec::new(),
             nb_solids: None,
             vehicles: Default::default(),
             ai: Default::default(),
 
             touching: Default::default(),
+            touch_gen: 0,
+            touch_memo: None,
             areas: None,
             push_blocked: -1,
             touch_solids: std::collections::HashSet::new(),
@@ -1198,6 +1204,17 @@ impl Engine for GameEngine {
                     }
                 }
                 return EVal::Int(0);
+            }
+            "bmodel_mins" | "bmodel_maxs" => {
+                let name = match g.world.get(idx, "m_nModelIndex") {
+                    Some(Value::Int(i)) => g.tables.tables.get(TABLE_MODELPRECACHE).and_then(|t| t.get(*i as usize)).map(|e| e.string.clone()),
+                    _ => None,
+                };
+                let n = if idx == 0 { Some(0usize) } else { name.as_deref().and_then(|s| s.strip_prefix('*')).and_then(|s| s.parse::<usize>().ok()) };
+                return match n.and_then(|n| g.brush_bounds.get(n)) {
+                    Some(&(mn, mx)) => EVal::Vec(if key == "bmodel_mins" { [mn[0] - 1.0, mn[1] - 1.0, mn[2] - 1.0] } else { [mx[0] + 1.0, mx[1] + 1.0, mx[2] + 1.0] }),
+                    None => EVal::Nil,
+                };
             }
             "model" => {
                 let mi = match g.world.get(idx, "m_nModelIndex") {

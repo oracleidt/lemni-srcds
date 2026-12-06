@@ -240,10 +240,11 @@ Set `fast_join = false` to send files the stock way.
 
 With `smooth_vehicles = true` (the default), vehicles keep the speeds and scripts of the stock game but feel smoother:
 
-- Steering input eases in over a few hundredths of a second instead of snapping.
-- The steering angle narrows gradually as speed rises, instead of jumping between the slow and fast steering cones.
+- Steering is quicker than stock, and the steering angle narrows smoothly as speed rises.
+- The tires hold more and lose grip progressively when they start to slide, instead of letting go all at once.
+- A stability control stops spins without limiting how hard the car can turn: turning comes from the tires, so the car leans into corners naturally.
+- Handbrake slides are easy to catch, and the car stays straight when you are not steering.
 - Throttle builds up over a quarter of a second, so launches are less jerky.
-- A stability assist keeps the car on the arc you are steering at speed, limited to what the tires can hold, so turns do not overshoot and sag.
 
 Vehicle scripts, `Vehicle:SetVehicleParams`, `SetMaxThrottle`, `SetSteering` and addons that use them keep working: the smoothing is applied on top of their values.
 
@@ -324,6 +325,7 @@ Every Lemni command and setting below works in the server console, over rcon and
 | `lemni_stringtables <table> [filter]` | Lists the entries of one table, for example `lemni_stringtables modelprecache weapons`. |
 | `lemni -v` | Shows the Lemni SRCDS version and build. |
 | `lemni help` | Lists every Lemni command and option with its current value. |
+| `tps` | Shows the real tick rate over the last 1, 10 and 60 seconds, the average and worst tick time over 10 seconds, and the CPU use of the server. |
 | `lemni website` | Shows the Lemni SRCDS website. |
 | `lemni_netprofile on` / `off` / `report` / `reset` | Network profiler: bandwidth per net message (with the addon and the file and line that sends or receives it), per addon and per player, `SendLua` and usermessages, plus all traffic per player (snapshots, sounds, voice, files). `off` prints the report and saves it to `garrysmod/data/lemni_netprofile.txt`. Nothing is measured while it is off. |
 | `lemni_leakprofile on [seconds]` / `off` / `report` / `reset` | Leak profiler: samples entities alive per creating addon, hooks, named timers, net receivers, global tables and Lua memory every N seconds (30 by default) and reports what keeps growing, to `garrysmod/data/lemni_leakprofile.txt`. Let it run an hour or more with players for useful results. |

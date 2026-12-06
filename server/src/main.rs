@@ -291,18 +291,15 @@ fn main() -> Result<()> {
     srv.refresh_query();
     updater::spawn_background(lemni);
     srv.run();
+    srv.shutdown_lua();
     console::flush_output();
     steam::shutdown();
     let restart = updater::RESTART_FOR_UPDATE.load(std::sync::atomic::Ordering::Relaxed);
-    drop(srv);
     console::flush_output();
-    if !restart {
-        watchdog::finish_close();
-    }
     if restart {
         updater::apply_staged_and_relaunch();
     }
-    Ok(())
+    watchdog::exit_now(0);
 }
 
 pub fn env_flag(name: &str) -> bool {

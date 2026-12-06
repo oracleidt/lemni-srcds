@@ -234,7 +234,27 @@ do
 end
 if util and util.AddNetworkString then util.AddNetworkString("lemni_luarefresh") end
 
-function __lemni_cl_refresh(path, targets)
+local LEMNI_REFRESH_RECEIVER = "net.Receive(\"lemni_luarefresh\",function() local p=net.ReadString() local s=util.Decompress(net.ReadData(net.ReadUInt(32))) if not s then return end local l=string.lower(p) local f=CompileString(s,p,false) if type(f)~=\"function\" then ErrorNoHalt(tostring(f)..\"\\n\") return end local k,c=string.match(l,\"^lua/(%a+)/([^/]+)\") if not k then k,c=string.match(l,\"^gamemodes/[^/]+/entities/(%a+)/([^/]+)\") end if c then c=string.gsub(c,\"%.lua$\",\"\") end local ok,er if k==\"entities\" and scripted_ents then local o=ENT local st=scripted_ents.GetStored(c) ENT=table.Copy(st and st.t or {}) ENT.Folder=\"entities/\"..c ENT.ClassName=c ok,er=pcall(f) scripted_ents.Register(ENT,c) ENT=o elseif k==\"weapons\" and weapons then local o=SWEP SWEP=table.Copy(weapons.GetStored(c) or {}) SWEP.Folder=\"weapons/\"..c SWEP.ClassName=c ok,er=pcall(f) weapons.Register(SWEP,c) SWEP=o elseif string.find(l,\"^gamemodes/[^/]+/gamemode/\") and GAMEMODE then local o=GM GM=GAMEMODE ok,er=pcall(f) GM=o else ok,er=pcall(f) end if not ok then ErrorNoHalt(tostring(er)..\"\\n\") end if hook and hook.Run then hook.Run(\"OnReloaded\") end end)"
+local refresh_ready = setmetatable({}, { __mode = "k" })
+local function refresh_targets(ids)
+	local list = {}
+	for _, i in ipairs(ids or {}) do
+		local p = Entity(i)
+		if IsValid(p) and p:IsPlayer() and not p:IsBot() then list[#list + 1] = p end
+	end
+	return list
+end
+local function install_receiver(p)
+	if refresh_ready[p] then return end
+	refresh_ready[p] = true
+	local src = LEMNI_REFRESH_RECEIVER
+	p:SendLua("__lemni_rr=''")
+	for i = 1, #src, 180 do
+		p:SendLua("__lemni_rr=__lemni_rr.." .. string.format("%q", string.sub(src, i, i + 179)))
+	end
+	p:SendLua("RunString(__lemni_rr,'lemni_refresh') __lemni_rr=nil")
+end
+function __lemni_cl_refresh(path, targets, plain)
 	local src = file.Read(path, "GAME")
 	if not src then return end
 	local c = util.Compress(src) or ""
@@ -242,10 +262,10 @@ function __lemni_cl_refresh(path, targets)
 		MsgN("Lua refresh: " .. path .. " is too large to push to clients, they get it on reconnect")
 		return
 	end
-	local list = {}
-	for _, i in ipairs(targets or {}) do
-		local p = Entity(i)
-		if IsValid(p) and p:IsPlayer() then list[#list + 1] = p end
+	local list = refresh_targets(targets)
+	for _, p in ipairs(refresh_targets(plain)) do
+		install_receiver(p)
+		list[#list + 1] = p
 	end
 	if #list == 0 then return end
 	net.Start("lemni_luarefresh")

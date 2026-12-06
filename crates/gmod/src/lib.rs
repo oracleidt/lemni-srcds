@@ -491,6 +491,10 @@ unsafe extern "C" {
 
 pub static CLOCK: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
+pub fn set_net_listeners(any: bool) {
+    libs::net::set_net_listeners(any);
+}
+
 pub fn set_curtime(v: f64) {
     CLOCK[0].store(v.to_bits(), std::sync::atomic::Ordering::Relaxed);
 }

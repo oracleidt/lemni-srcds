@@ -1907,8 +1907,8 @@ end
 
 local DATADESC = {
 	m_iName = function(e) return e:GetName() end,
-	m_iClassname = function(e) return e:GetClass() end,
-	classname = function(e) return e:GetClass() end,
+	m_iClassname = function(e) local c = CLASSES[e] if c == "prop_vehicle_jeep_old" then return c end return e:GetClass() end,
+	classname = function(e) local c = CLASSES[e] if c == "prop_vehicle_jeep_old" then return c end return e:GetClass() end,
 	m_ModelName = function(e) return e:GetModel() end,
 	model = function(e) return e:GetModel() end,
 	m_vecAbsOrigin = function(e) return e:GetPos() end,
