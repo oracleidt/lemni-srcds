@@ -35,7 +35,11 @@ fn load_model(lua: &Lua, path: &str) -> Option<Arc<PoseModel>> {
     }
     let vfs = ctx(lua).shared.lock().vfs.clone();
     let read = |p: &str| vfs.read(&vfs::normalize(p), vfs::PathId::Game);
-    let m = read(&key).and_then(|d| PoseModel::build(Arc::new(d), &read)).map(Arc::new);
+    let anisrc = |p: &str| -> Option<mdl::studio::AniLoader> {
+        let (m, c) = vfs.locate(&vfs::normalize(p), vfs::PathId::Game)?;
+        Some(Arc::new(move |o, l| m.read_range(&c, o, l)))
+    };
+    let m = PoseModel::cached(&key, &read, &anisrc);
     let mut c = cache().lock();
     if c.models.len() > 512 {
         c.models.clear();

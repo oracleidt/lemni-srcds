@@ -507,6 +507,11 @@ fn tex_disp() -> std::sync::Arc<str> {
     T.get_or_init(|| std::sync::Arc::from("**displacement**")).clone()
 }
 
+fn tex_empty() -> std::sync::Arc<str> {
+    static T: std::sync::OnceLock<std::sync::Arc<str>> = std::sync::OnceLock::new();
+    T.get_or_init(|| std::sync::Arc::from("**empty**")).clone()
+}
+
 fn tex_studio() -> std::sync::Arc<str> {
     static T: std::sync::OnceLock<std::sync::Arc<str>> = std::sync::OnceLock::new();
     T.get_or_init(|| std::sync::Arc::from("**studio**")).clone()
@@ -536,13 +541,13 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
     let point = q.mins == [0.0; 3] && q.maxs == [0.0; 3];
     if !q.ignore_world && q.mask & CONTENTS_SOLID != 0 && best.startsolid && point && !best.allsolid {
         if let Some(d) = g.dispcol.as_ref() {
-            if let Some(h) = d.trace_max(q.start, q.end, q.mins, q.maxs, 1.0) {
+            if let Some(h) = crate::dispcol::with_mask(q.mask, || d.trace_max(q.start, q.end, q.mins, q.maxs, 1.0)) {
                 if h.allsolid {
                     best.allsolid = true;
                     best.fraction = 0.0;
                     best.normal = [0.0; 3];
                 } else if h.startsolid {
-                    if let Some(r) = d.trace_max(q.end, q.start, q.mins, q.maxs, 1.0) {
+                    if let Some(r) = crate::dispcol::with_mask(q.mask, || d.trace_max(q.end, q.start, q.mins, q.maxs, 1.0)) {
                         let c = 1.0 - r.fraction;
                         if !r.startsolid && c > best.fraction_left_solid {
                             best.fraction_left_solid = c;
@@ -559,9 +564,9 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
             }
         }
     }
-    if !q.ignore_world && q.mask & CONTENTS_SOLID != 0 && !best.startsolid {
+    if !q.ignore_world && q.mask & (CONTENTS_SOLID | bsp::CONTENTS_WINDOW) != 0 && !best.startsolid {
         if let Some(d) = g.dispcol.as_ref() {
-            if let Some(h) = d.trace_max(q.start, q.end, q.mins, q.maxs, if best.startsolid { 1.0 } else { best.fraction }) {
+            if let Some(h) = crate::dispcol::with_mask(q.mask, || d.trace_max(q.start, q.end, q.mins, q.maxs, if best.startsolid { 1.0 } else { best.fraction })) {
                 if h.startsolid || h.fraction < best.fraction {
                     if h.startsolid {
                         best.startsolid = true;
@@ -571,7 +576,7 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                         best.fraction = h.fraction;
                         best.normal = h.normal;
                         best.entity = 0;
-                        best.contents = CONTENTS_SOLID;
+                        best.contents = h.contents;
                         best.surface_flags = 0;
                         best.texture = if h.studio { tex_studio() } else { tex_disp() };
                         best.surface_props = if h.texinfo >= 0 { g.phys.as_ref().map(|p| p.world.texinfo_surface(h.texinfo) as i32).unwrap_or(0) } else { 0 };
@@ -803,8 +808,16 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                     }
                 }
                 let r = movement::trace_rotated_brush(cm, n, origin, ang, q.start, q.end, q.mins, q.maxs, q.mask | CONTENTS_SOLID);
-                if r.fraction < 1.0 || r.startsolid {
-                    Some((r.fraction, r.normal, r.startsolid))
+                let mut f = r.fraction;
+                if !r.startsolid && f < 1.0 && fi(e, cix.solid_type) == 6 && (q.mins != [0.0; 3] || q.maxs != [0.0; 3]) {
+                    let dv = [q.end[0] - q.start[0], q.end[1] - q.start[1], q.end[2] - q.start[2]];
+                    let c = (dv[0] * r.normal[0] + dv[1] * r.normal[1] + dv[2] * r.normal[2]).abs();
+                    if c > 1e-6 {
+                        f += 0.5 / c;
+                    }
+                }
+                if f < 1.0 || r.startsolid {
+                    Some((f, r.normal, r.startsolid))
                 } else {
                     None
                 }
@@ -814,7 +827,25 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                 } else {
                     let len = ((q.end[0] - q.start[0]).powi(2) + (q.end[1] - q.start[1]).powi(2) + (q.end[2] - q.start[2]).powi(2)).sqrt();
                     let eps = if len > 0.0 { 0.03125 / len } else { 0.0 };
-                    p.world.sweep_box_body(body, q.start, q.end, q.mins, q.maxs).map(|(f, n, ss)| (if ss { 0.0 } else { (f - eps).max(0.0) }, n, ss))
+                    let boxq = q.mins != [0.0; 3] || q.maxs != [0.0; 3];
+                    let brush = boxq && g.brush_of(idx).is_some();
+                    let dv = [q.end[0] - q.start[0], q.end[1] - q.start[1], q.end[2] - q.start[2]];
+                    p.world.sweep_box_body(body, q.start, q.end, q.mins, q.maxs).and_then(|(f, n, ss)| {
+                        if ss {
+                            return Some((0.0, n, ss));
+                        }
+                        let mut f = (f - eps).max(0.0);
+                        if brush {
+                            let c = (dv[0] * n[0] + dv[1] * n[1] + dv[2] * n[2]).abs();
+                            if c > 1e-6 {
+                                f += 0.5 / c;
+                            }
+                            if f >= 1.0 {
+                                return None;
+                            }
+                        }
+                        Some((f, n, ss))
+                    })
                 }
             } else {
                 let ang = if is_player || npc { [0.0; 3] } else { g.get_angles(idx) };
@@ -881,8 +912,11 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
                     best.allsolid = startsolid;
                     best.contents = contents;
                     best.surface_flags = 0;
-                    best.texture = tex_studio();
+                    best.texture = if g.brush_of(idx).is_some() { tex_empty() } else { tex_studio() };
                     best.surface_props = g.phys_surface_index(idx);
+                    if startsolid && best.allsolid {
+                        best.fraction = 0.0;
+                    }
                     best.hitgroup = hbhit.map(|h| h.group).unwrap_or(0);
                     best.hitbox = hbhit.map(|h| h.hitbox).unwrap_or(0);
                     best.hitbox_tested = hbhit.is_some() || hb_mode;

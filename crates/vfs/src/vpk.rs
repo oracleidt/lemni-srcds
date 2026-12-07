@@ -173,6 +173,29 @@ impl Vpk {
         Ok(archive)
     }
 
+    pub fn read_range(&self, path: &str, off: u64, len: u64) -> Result<Option<Vec<u8>>, VfsError> {
+        let Some(e) = self.entries.get(&normalize(path)) else { return Ok(None) };
+        if off + len > e.size() {
+            return Ok(None);
+        }
+        let mut out = Vec::with_capacity(len as usize);
+        let pl = e.preload.len() as u64;
+        if off < pl {
+            let end = (off + len).min(pl);
+            out.extend_from_slice(&e.preload[off as usize..end as usize]);
+        }
+        let rest = len - out.len() as u64;
+        if rest > 0 {
+            let o = off + out.len() as u64 - pl;
+            if e.archive == DIR_ARCHIVE {
+                self.directory.append(&mut out, self.data_offset + u64::from(e.offset) + o, rest as u32)?;
+            } else {
+                self.archive(e.archive)?.append(&mut out, u64::from(e.offset) + o, rest as u32)?;
+            }
+        }
+        Ok(Some(out))
+    }
+
     pub fn read(&self, path: &str) -> Result<Option<Vec<u8>>, VfsError> {
         let Some(e) = self.entries.get(&normalize(path)) else { return Ok(None) };
         let mut out = Vec::with_capacity(e.size() as usize);

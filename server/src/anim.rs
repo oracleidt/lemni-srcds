@@ -401,7 +401,10 @@ fn load_hdr(vfs: &vfs::Vfs, path: &str) -> Option<Arc<Hdr>> {
     let mut h = Hdr::parse(data)?;
     if h.wants_ani() {
         let ani = norm(&h.animblock_name);
-        h.ani = vfs.read(&ani, vfs::PathId::Game);
+        if let Some((m, cand)) = vfs.locate(&ani, vfs::PathId::Game) {
+            h.ani_blocks = (0..h.animblocks.len()).map(|_| std::sync::OnceLock::new()).collect();
+            h.ani_loader = mdl::studio::AniSrc(Some(std::sync::Arc::new(move |off, len| m.read_range(&cand, off, len))));
+        }
     }
     Some(Arc::new(h))
 }
@@ -1345,10 +1348,13 @@ pub fn engine_set(g: &mut Game, idx: usize, key: &str, v: &EVal) -> Option<bool>
             }
         }
         "restartmain" => {
-            if let Some(e) = g.anim_ent(idx) {
-                e.anim_time = now;
-            }
+            let vm = g.players.iter().flatten().any(|p| p.viewmodels.contains(&idx));
             g.anim_set_cycle(idx, 0.0);
+            if let Some(e) = g.anim_ent(idx) {
+                if !vm || e.anim_time <= 0.0 {
+                    e.anim_time = now;
+                }
+            }
         }
         "finished" => {
             if let Some(e) = g.anim_ent(idx) {

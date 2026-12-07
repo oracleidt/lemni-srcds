@@ -40,6 +40,8 @@ pub struct PoseParamDef {
 pub struct PoseFile {
     pub data: Arc<Vec<u8>>,
     pub ani: Option<Arc<Vec<u8>>>,
+    pub ani_loader: crate::studio::AniSrc,
+    pub ani_blocks: Vec<std::sync::OnceLock<Option<Box<[u8]>>>>,
     pub bone_map: Vec<i32>,
     pub bones: Vec<BoneDefault>,
     pub pose_map: Vec<i32>,
@@ -136,7 +138,26 @@ fn hitboxes(d: &[u8]) -> Vec<RawHitbox> {
 }
 
 impl PoseModel {
+    pub fn cached(key: &str, read: &dyn Fn(&str) -> Option<Vec<u8>>, ani_src: &dyn Fn(&str) -> Option<crate::studio::AniLoader>) -> Option<Arc<PoseModel>> {
+        static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Option<Arc<PoseModel>>>>> = std::sync::OnceLock::new();
+        let c = CACHE.get_or_init(Default::default);
+        if let Some(m) = c.lock().ok()?.get(key) {
+            return m.clone();
+        }
+        let m = read(key).and_then(|d| PoseModel::build_lazy(Arc::new(d), read, ani_src)).map(Arc::new);
+        let mut g = c.lock().ok()?;
+        if g.len() > 2048 {
+            g.clear();
+        }
+        g.insert(key.to_string(), m.clone());
+        m
+    }
+
     pub fn build(main: Arc<Vec<u8>>, read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<PoseModel> {
+        Self::build_lazy(main, read, &|_| None)
+    }
+
+    pub fn build_lazy(main: Arc<Vec<u8>>, read: &dyn Fn(&str) -> Option<Vec<u8>>, ani_src: &dyn Fn(&str) -> Option<crate::studio::AniLoader>) -> Option<PoseModel> {
         if main.len() < 408 || &main[0..4] != b"IDST" {
             return None;
         }
@@ -175,7 +196,11 @@ impl PoseModel {
                     }
                 }
             }
-            let ani = ani_name(&d).and_then(|n| read(&n.to_ascii_lowercase().replace('\\', "/"))).map(Arc::new);
+            let an = ani_name(&d).map(|n| n.to_ascii_lowercase().replace('\\', "/"));
+            let loader = an.as_deref().and_then(ani_src);
+            let ani = if loader.is_some() { None } else { an.as_deref().and_then(read).map(Arc::new) };
+            let nblocks = R(&d).i32(352).unwrap_or(0).clamp(0, 4096) as usize;
+            let ani_blocks = if loader.is_some() { (0..nblocks).map(|_| std::sync::OnceLock::new()).collect() } else { Vec::new() };
             let fi = files.len();
             for (si, (l, fl)) in seq_labels(&d).into_iter().enumerate() {
                 match labels.get_mut(&l) {
@@ -191,7 +216,7 @@ impl PoseModel {
                 }
             }
             let fbones = bone_defaults(&d);
-            files.push(PoseFile { data: d, ani, bone_map, bones: fbones, pose_map });
+            files.push(PoseFile { data: d, ani, ani_loader: crate::studio::AniSrc(loader), ani_blocks, bone_map, bones: fbones, pose_map });
         }
         Some(PoseModel { files, seqs, bones, bone_names: names, pose_params, hitboxes: hb })
     }
@@ -230,10 +255,17 @@ impl PoseModel {
         let (buf, start): (&[u8], usize) = if block == 0 {
             (d.as_slice(), (a as i64 + index as i64) as usize)
         } else {
-            let ani = f.ani.as_ref()?;
             let ab = r.i32(356)? as usize + block as usize * 8;
             let ds = r.i32(ab)? as usize;
-            (ani.as_slice(), ds + index as usize)
+            if let Some(ani) = f.ani.as_ref() {
+                (ani.as_slice(), ds + index as usize)
+            } else {
+                let de = r.i32(ab + 4)? as usize;
+                let loader = f.ani_loader.0.as_ref()?;
+                let slot = f.ani_blocks.get(block as usize)?;
+                let b = slot.get_or_init(|| if de > ds { loader(ds as u64, (de - ds) as u64).map(|v| v.into_boxed_slice()) } else { None }).as_deref()?;
+                (b, index as usize)
+            }
         };
         let rb = R(buf);
         let bones = &f.bones;

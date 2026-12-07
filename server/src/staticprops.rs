@@ -7,6 +7,7 @@ const SOLID_VPHYSICS: u8 = 6;
 pub struct PropModel {
     pub shape: physics::CollisionShape,
     pub tris: Vec<[[f32; 3]; 3]>,
+    pub hull_tris: Vec<usize>,
 }
 
 pub struct PropSolid {
@@ -48,10 +49,20 @@ fn outward(hull: &[[f32; 3]], tris: Vec<[[f32; 3]; 3]>) -> Vec<[[f32; 3]; 3]> {
 }
 
 fn load_model(vfs: &vfs::Vfs, name: &str, solid: u8) -> Option<Arc<PropModel>> {
+    let mut ledge: Vec<Option<Vec<[u16; 3]>>> = Vec::new();
     let hulls: Vec<Vec<[f32; 3]>> = if solid == SOLID_VPHYSICS {
         let phy = vfs.read(&format!("{}.phy", name.strip_suffix(".mdl").unwrap_or(name)), vfs::PathId::Game)?;
         let f = physics::PhyFile::parse(&phy).ok()?;
-        f.solids.iter().flat_map(|s| s.convexes.iter().cloned()).filter(|h| h.len() >= 4).collect()
+        let mut hs = Vec::new();
+        for s in &f.solids {
+            for (k, h) in s.convexes.iter().enumerate() {
+                if h.len() >= 4 {
+                    hs.push(h.clone());
+                    ledge.push(s.convex_tris.get(k).filter(|t| t.len() >= 4).cloned());
+                }
+            }
+        }
+        hs
     } else {
         let mdl = vfs.read(name, vfs::PathId::Game)?;
         let (mn, mx) = (read_f3(&mdl, 104)?, read_f3(&mdl, 116)?);
@@ -63,11 +74,20 @@ fn load_model(vfs: &vfs::Vfs, name: &str, solid: u8) -> Option<Arc<PropModel>> {
     if hulls.is_empty() {
         return None;
     }
-    let tris: Vec<[[f32; 3]; 3]> = hulls.iter().flat_map(|h| outward(h, physics::hull_triangles(h))).collect();
+    let per: Vec<Vec<[[f32; 3]; 3]>> = hulls
+        .iter()
+        .enumerate()
+        .map(|(k, h)| match ledge.get(k).and_then(|t| t.as_ref()) {
+            Some(t) => outward(h, t.iter().map(|i| [h[i[0] as usize], h[i[1] as usize], h[i[2] as usize]]).collect()),
+            None => outward(h, physics::hull_triangles(h)),
+        })
+        .collect();
+    let hull_tris: Vec<usize> = per.iter().map(|v| v.len()).filter(|&n| n > 0).collect();
+    let tris: Vec<[[f32; 3]; 3]> = per.into_iter().flatten().collect();
     if tris.is_empty() {
         return None;
     }
-    Some(Arc::new(PropModel { shape: physics::CollisionShape::convex_hulls(hulls), tris }))
+    Some(Arc::new(PropModel { shape: physics::CollisionShape::convex_hulls(hulls), tris, hull_tris }))
 }
 
 pub fn load(b: &bsp::Bsp, vfs: &vfs::Vfs) -> Vec<PropSolid> {

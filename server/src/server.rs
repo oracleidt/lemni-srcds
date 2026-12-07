@@ -2592,7 +2592,7 @@ impl Server {
                             p.world.add_static(&sp.model.shape, sp.origin, sp.angles, 0);
                         }
                     }
-                    g.dispcol = crate::dispcol::DispCollision::build_grouped(&b, &crate::staticprops::world_triangles(&props), &props.iter().map(|p| p.model.tris.len()).collect::<Vec<_>>()).map(Arc::new);
+                    g.dispcol = crate::dispcol::DispCollision::build_grouped(&b, &crate::staticprops::world_triangles(&props), &props.iter().flat_map(|p| p.model.hull_tris.iter().copied()).collect::<Vec<_>>()).map(Arc::new);
                     g.nav_bsp_size = std::fs::metadata(&path).map(|m| m.len() as u32).unwrap_or(0);
                     g.nav_path = Some(self.cfg.game_dir.join("maps").join(format!("{map}.nav")));
                     g.nav_seeds.clear();
@@ -3156,12 +3156,16 @@ impl Server {
                 g.tick = self.tick;
                 g.curtime = self.net_tick as f64 * self.cfg.interval() as f64;
                 g.world.time = g.curtime;
-                let vms: Vec<usize> = g.players.iter().flatten().flat_map(|p| p.viewmodels).filter(|&v| v > 0).collect();
-                for vm in vms {
+                let dt = self.cfg.interval() as f64;
+                let vms: Vec<(usize, f64)> = g.players.iter().flatten().flat_map(|p| p.viewmodels.map(|v| (v, (p.mv.tick_base - 1).max(0) as f64 * dt))).filter(|&(v, _)| v > 0).collect();
+                let now = g.curtime;
+                for (vm, t) in vms {
                     if g.world.ents.get(vm).is_some_and(|e| e.is_some()) {
+                        g.curtime = if t > 0.0 { t } else { now };
                         g.anim_frame_advance(vm);
                     }
                 }
+                g.curtime = now;
             }
             self.frame_time = self.cfg.interval();
             let t0 = Instant::now();

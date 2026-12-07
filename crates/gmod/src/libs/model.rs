@@ -120,6 +120,15 @@ fn load(lua: &Lua, path: &str) -> Option<mdl::Model> {
                         Some(_) => {}
                     }
                 }
+                for mut at in im.attachments.into_iter() {
+                    if m.attachments.iter().any(|x| x.name.eq_ignore_ascii_case(&at.name)) {
+                        continue;
+                    }
+                    let bn = im.bones.get(at.bone.max(0) as usize).map(|b| b.name.clone()).unwrap_or_default();
+                    let Some(k) = m.bones.iter().position(|b| b.name.eq_ignore_ascii_case(&bn)) else { continue };
+                    at.bone = k as _;
+                    m.attachments.push(at);
+                }
                 for pp in im.pose_params.into_iter() {
                     if poses.insert(pp.name.to_ascii_lowercase()) {
                         m.pose_params.push(pp);
@@ -172,17 +181,96 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 bones.raw_set(i + 1, bt)?;
             }
             t.set("bones", bones)?;
-            let anims = lua.create_table_with_capacity(m.anims.len(), 0)?;
-            for (i, a) in m.anims.iter().enumerate() {
-                let at = lua.create_table()?;
-                at.set("name", a.name.as_str())?;
-                at.set("fps", a.fps)?;
-                at.set("animflags", a.flags)?;
-                at.set("frames", a.frames)?;
-                anims.raw_set(i + 1, at)?;
-            }
+            let (key, nkey) = {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                let mut hn = std::collections::hash_map::DefaultHasher::new();
+                m.sequences.len().hash(&mut h);
+                m.sequences.len().hash(&mut hn);
+                for s in m.sequences.iter() {
+                    format!("{s:?}").hash(&mut h);
+                    s.label.hash(&mut hn);
+                    s.activity_name.hash(&mut hn);
+                    s.entry_node.hash(&mut hn);
+                    s.exit_node.hash(&mut hn);
+                    s.node_flags.hash(&mut hn);
+                }
+                m.num_nodes.hash(&mut hn);
+                for v in m.transitions.iter() {
+                    (*v as i64).hash(&mut hn);
+                }
+                (format!("s{:016x}", h.finish()), format!("n{:016x}", hn.finish()))
+            };
+            let cache: Table = match lua.named_registry_value::<Option<Table>>("__lemni_mdlshare")? {
+                Some(c) => c,
+                None => {
+                    let c = lua.create_table()?;
+                    lua.set_named_registry_value("__lemni_mdlshare", c.clone())?;
+                    c
+                }
+            };
+            let alist = std::sync::Arc::new(m.anims.iter().map(|a| (a.name.clone(), a.fps, a.flags, a.frames)).collect::<Vec<_>>());
+            let anims = lua.create_table()?;
+            let amt = lua.create_table()?;
+            amt.set(
+                "__index",
+                lua.create_function(move |lua, (tbl, k): (Table, Value)| {
+                    let i = match k {
+                        Value::Integer(i) => i,
+                        Value::Number(f) if f.fract() == 0.0 => f as i64,
+                        _ => return Ok(Value::Nil),
+                    };
+                    if i < 1 || i as usize > alist.len() {
+                        return Ok(Value::Nil);
+                    }
+                    let a = &alist[i as usize - 1];
+                    let at = lua.create_table()?;
+                    at.set("name", a.0.as_str())?;
+                    at.set("fps", a.1)?;
+                    at.set("animflags", a.2)?;
+                    at.set("frames", a.3)?;
+                    tbl.raw_set(i, at.clone())?;
+                    Ok(Value::Table(at))
+                })?,
+            )?;
+            anims.set_metatable(Some(amt));
             t.set("anims", anims)?;
+            t.set("animcount", m.anims.len())?;
             let n = m.sequences.len();
+            t.set("seqcount", n)?;
+            t.set("numnodes", m.num_nodes)?;
+            if let Some(sq) = cache.raw_get::<Option<Table>>(key.as_str())? {
+                t.set("sequences", sq)?;
+            } else {
+                let shared = std::sync::Arc::new(m.sequences.clone());
+                let seqs = lua.create_table()?;
+                let mt = lua.create_table()?;
+                mt.set(
+                    "__index",
+                    lua.create_function(move |lua, (tbl, k): (Table, Value)| {
+                        let i = match k {
+                            Value::Integer(i) => i,
+                            Value::Number(f) if f.fract() == 0.0 => f as i64,
+                            _ => return Ok(Value::Nil),
+                        };
+                        if i < 1 || i as usize > shared.len() {
+                            return Ok(Value::Nil);
+                        }
+                        let st = seq_table(lua, &shared[i as usize - 1])?;
+                        tbl.raw_set(i, st.clone())?;
+                        Ok(Value::Table(st))
+                    })?,
+                )?;
+                seqs.set_metatable(Some(mt));
+                cache.raw_set(key.as_str(), seqs.clone())?;
+                t.set("sequences", seqs)?;
+            }
+            if let Some(sh) = cache.raw_get::<Option<Table>>(nkey.as_str())? {
+                for k in ["seqnames", "seqacts", "seqentry", "seqexit", "seqnodeflags", "transitions"] {
+                    t.set(k, sh.raw_get::<Value>(k)?)?;
+                }
+                return finish(lua, &m, t);
+            }
             let names = lua.create_table_with_capacity(n, 0)?;
             let acts = lua.create_table_with_capacity(n, 0)?;
             let entry = lua.create_table_with_capacity(n, 0)?;
@@ -195,34 +283,11 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 exit.raw_set(i + 1, s.exit_node)?;
                 nflags.raw_set(i + 1, s.node_flags)?;
             }
-            t.set("seqcount", n)?;
             t.set("seqnames", names)?;
             t.set("seqacts", acts)?;
             t.set("seqentry", entry)?;
             t.set("seqexit", exit)?;
             t.set("seqnodeflags", nflags)?;
-            let shared = std::sync::Arc::new(m.sequences.clone());
-            let seqs = lua.create_table()?;
-            let mt = lua.create_table()?;
-            mt.set(
-                "__index",
-                lua.create_function(move |lua, (tbl, k): (Table, Value)| {
-                    let i = match k {
-                        Value::Integer(i) => i,
-                        Value::Number(f) if f.fract() == 0.0 => f as i64,
-                        _ => return Ok(Value::Nil),
-                    };
-                    if i < 1 || i as usize > shared.len() {
-                        return Ok(Value::Nil);
-                    }
-                    let st = seq_table(lua, &shared[i as usize - 1])?;
-                    tbl.raw_set(i, st.clone())?;
-                    Ok(Value::Table(st))
-                })?,
-            )?;
-            seqs.set_metatable(Some(mt));
-            t.set("sequences", seqs)?;
-            t.set("numnodes", m.num_nodes)?;
             if m.num_nodes > 0 {
                 let tr = lua.create_table_with_capacity(m.transitions.len(), 0)?;
                 for (k, v) in m.transitions.iter().enumerate() {
@@ -230,6 +295,20 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 }
                 t.set("transitions", tr)?;
             }
+            let sh = lua.create_table()?;
+            for k in ["seqnames", "seqacts", "seqentry", "seqexit", "seqnodeflags", "transitions"] {
+                sh.raw_set(k, t.raw_get::<Value>(k)?)?;
+            }
+            cache.raw_set(nkey.as_str(), sh)?;
+            finish(lua, &m, t)
+        })?,
+    )?;
+    Ok(())
+}
+
+fn finish(lua: &Lua, m: &mdl::Model, t: Table) -> mlua::Result<Value> {
+    {
+        {
             let bps = lua.create_table_with_capacity(m.bodyparts.len(), 0)?;
             for (i, b) in m.bodyparts.iter().enumerate() {
                 let bt = lua.create_table()?;
@@ -320,7 +399,6 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             }
             t.set("includes", incs)?;
             Ok(Value::Table(t))
-        })?,
-    )?;
-    Ok(())
+        }
+    }
 }

@@ -81,6 +81,28 @@ fn main() {
                 }
             }
         }
+        {
+            let mut en = -1.0f32;
+            let mut lv = 1.0f32;
+            let mut miss = false;
+            let mut go = false;
+            let mut so = false;
+            for k in 0..br.num_sides as usize {
+                let sd = &sides[br.first_side as usize + k];
+                if sd.bevel { continue; }
+                let p = &planes[sd.plane as usize];
+                let d1 = dot(&s, &p.normal) - p.dist;
+                let d2 = dot(&e, &p.normal) - p.dist;
+                if d2 > 0.0 { go = true; }
+                if d1 > 0.0 { so = true; }
+                if d1 > 0.0 && (d2 >= 0.03125 || d2 >= d1) { miss = true; break; }
+                if d1 <= 0.0 && d2 <= 0.0 { continue; }
+                if d1 > d2 { let f = (d1 - 0.03125) / (d1 - d2); if f > en { en = f; } } else { let f = (d1 + 0.03125) / (d1 - d2); if f < lv { lv = f; } }
+            }
+            if !miss && so && en < lv && en > -1.0 {
+                println!("enter brush {} contents {:#x} enter {:.5} leave {:.5} getout {} visited {}", bi, br.contents, en, lv, go, visited.contains(&bi));
+            }
+        }
         if inside {
             let in_leaves: Vec<usize> = (0..leafs.len()).filter(|&l| {
                 let lf = &leafs[l];

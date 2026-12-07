@@ -1324,7 +1324,7 @@ function EntityMeta:FindTransitionSequence(cur, goal)
 end
 
 function EntityMeta:GetAnimTimeInterval() return engine.TickInterval() end
-function EntityMeta:GetAnimCount() local m = emdl(self) return m and #(m.anims or m.sequences) or 0 end
+function EntityMeta:GetAnimCount() local m = emdl(self) return m and (m.animcount or #(m.anims or m.sequences)) or 0 end
 function EntityMeta:GetAnimInfo(i)
 	local m = emdl(self)
 	if not m then return nil end

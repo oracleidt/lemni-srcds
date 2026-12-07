@@ -2155,15 +2155,21 @@ end
 
 local MDL_CACHE = {}
 local mdlload = __lemni_mdl
+do
+local SEQIDX = setmetatable({}, { __mode = "k" })
 function __lemni_model_info(path)
 	if not path or path == "" then return nil end
 	local key = string.lower(path)
 	local m = MDL_CACHE[key]
 	if m == nil then
 		m = mdlload(key) or false
-		if m then
+		local shared = m and SEQIDX[m.seqnames]
+		if shared then
+			m.seqbyname, m.seqbyact = shared[1], shared[2]
+		elseif m then
 			m.seqbyname = {}
 			m.seqbyact = {}
+			SEQIDX[m.seqnames] = { m.seqbyname, m.seqbyact }
 			local names, acts = m.seqnames, m.seqacts
 			for i = 1, m.seqcount do
 				local idx = i - 1
@@ -2175,6 +2181,8 @@ function __lemni_model_info(path)
 					table.insert(m.seqbyact[la], idx)
 				end
 			end
+		end
+		if m then
 			m.bonebyname = {}
 			for i, b in ipairs(m.bones) do m.bonebyname[string.lower(b.name)] = i - 1 end
 			m.attbyname = {}
@@ -2183,6 +2191,7 @@ function __lemni_model_info(path)
 		MDL_CACHE[key] = m
 	end
 	return m or nil
+end
 end
 local minfo = __lemni_model_info
 
@@ -5399,6 +5408,7 @@ local function gg_anim(w, act)
 end
 function gravgun(ply, w, buttons, pressed)
 	local pi = IDX[ply]
+	if __lemni_gravgun_preframe then __lemni_gravgun_preframe(ply, w) end
 	if pi and CurTime() < (__lemni_hprop(pi, "m_flNextAttack") or 0) then return end
 	if __lemni_gravgun_frame then return __lemni_gravgun_frame(ply, w, buttons, pressed) end
 	gg_idle(ply, w)

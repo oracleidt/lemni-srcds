@@ -22,6 +22,7 @@ pub enum PhyError {
 #[derive(Debug, Clone, Default)]
 pub struct PhySolid {
     pub convexes: Vec<Vec<[f32; 3]>>,
+    pub convex_tris: Vec<Vec<[u16; 3]>>,
     pub mass_center: [f32; 3],
     pub rotation_inertia: [f32; 3],
     pub upper_limit_radius: f32,
@@ -217,9 +218,10 @@ fn parse_compact_surface(s: &[u8], solid: &mut PhySolid) -> Result<(), String> {
             if ledge < 0 || ledge as usize + LEDGE_SIZE > s.len() {
                 return Err(format!("ledge offset {ledge} out of range"));
             }
-            let pts = parse_ledge(s, ledge as usize)?;
+            let (pts, tris) = parse_ledge(s, ledge as usize)?;
             if pts.len() >= 4 {
                 solid.convexes.push(pts);
+                solid.convex_tris.push(tris);
             }
         } else {
             let r = node as i64 + right as i64;
@@ -233,7 +235,7 @@ fn parse_compact_surface(s: &[u8], solid: &mut PhySolid) -> Result<(), String> {
     Ok(())
 }
 
-fn parse_ledge(s: &[u8], ledge: usize) -> Result<Vec<[f32; 3]>, String> {
+fn parse_ledge(s: &[u8], ledge: usize) -> Result<(Vec<[f32; 3]>, Vec<[u16; 3]>), String> {
     let e = |x: PhyError| x.to_string();
     let point_off = rd_i32(s, ledge).map_err(e)?;
     let n_tri = rd_i16(s, ledge + 12).map_err(e)?.max(0) as usize;
@@ -250,15 +252,18 @@ fn parse_ledge(s: &[u8], ledge: usize) -> Result<Vec<[f32; 3]>, String> {
             idx.push((edge & 0xffff) as u16);
         }
     }
+    let raw = idx.clone();
     idx.sort_unstable();
     idx.dedup();
     let mut out = Vec::with_capacity(idx.len());
-    for i in idx {
+    for &i in &idx {
         let p = points_base + i as usize * 16;
         let v = [rd_f32(s, p).map_err(e)?, rd_f32(s, p + 4).map_err(e)?, rd_f32(s, p + 8).map_err(e)?];
         out.push(ivp_to_source(v));
     }
-    Ok(out)
+    let pos = |v: u16| idx.binary_search(&v).unwrap_or(0) as u16;
+    let tris = raw.chunks_exact(3).map(|c| [pos(c[0]), pos(c[1]), pos(c[2])]).collect();
+    Ok((out, tris))
 }
 
 pub fn ivp_to_source(v: [f32; 3]) -> [f32; 3] {

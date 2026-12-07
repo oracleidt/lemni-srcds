@@ -51,7 +51,11 @@ impl Game {
         }
         let vfs = self.vfs.clone();
         let read = |p: &str| vfs.as_ref().and_then(|v| v.read(p, vfs::PathId::Game));
-        let pm = read(&key).and_then(|d| PoseModel::build(Arc::new(d), &read)).map(Arc::new);
+        let anisrc = |p: &str| -> Option<mdl::studio::AniLoader> {
+            let (m, c) = vfs.as_ref()?.locate(p, vfs::PathId::Game)?;
+            Some(Arc::new(move |o, l| m.read_range(&c, o, l)))
+        };
+        let pm = PoseModel::cached(&key, &read, &anisrc);
         self.hitboxes.models.lock().insert(key, pm.clone());
         pm
     }

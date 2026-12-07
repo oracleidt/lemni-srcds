@@ -9,10 +9,16 @@ struct Group {
     hi: [f32; 3],
     a: u32,
     b: u32,
+    v0: u32,
+    v1: u32,
+    e0: u32,
+    e1: u32,
 }
 
 struct Groups {
     g: Vec<Group>,
+    hv: Vec<[f32; 3]>,
+    he: Vec<[f32; 3]>,
     cell: f32,
     gx0: i32,
     gy0: i32,
@@ -25,12 +31,32 @@ struct Groups {
 impl Groups {
     fn build(tris: &[Tri], ranges: &[(u32, u32)], cell: f32) -> Option<Self> {
         let mut g = Vec::with_capacity(ranges.len());
+        let mut hv: Vec<[f32; 3]> = Vec::new();
+        let mut he: Vec<[f32; 3]> = Vec::new();
         let mut lo = [f32::MAX; 3];
         let mut hi = [f32::MIN; 3];
         for &(a, b) in ranges {
             if b <= a {
                 continue;
             }
+            let v0 = hv.len() as u32;
+            let e0 = he.len() as u32;
+            let mut pairs: Vec<([f32; 3], [f32; 3])> = Vec::new();
+            for tr in &tris[a as usize..b as usize] {
+                for v in &tr.v {
+                    if !hv[v0 as usize..].contains(v) {
+                        hv.push(*v);
+                    }
+                }
+                for i in 0..3 {
+                    let (p, q) = (tr.v[i], tr.v[(i + 1) % 3]);
+                    if !pairs.iter().any(|&(x, y)| (x == p && y == q) || (x == q && y == p)) {
+                        pairs.push((p, q));
+                        he.push(sub(q, p));
+                    }
+                }
+            }
+            let (v1, e1) = (hv.len() as u32, he.len() as u32);
             let mut glo = [f32::MAX; 3];
             let mut ghi = [f32::MIN; 3];
             for tr in &tris[a as usize..b as usize] {
@@ -43,7 +69,7 @@ impl Groups {
                 lo[k] = lo[k].min(glo[k]);
                 hi[k] = hi[k].max(ghi[k]);
             }
-            g.push(Group { lo: glo, hi: ghi, a, b });
+            g.push(Group { lo: glo, hi: ghi, a, b, v0, v1, e0, e1 });
         }
         if g.is_empty() {
             return None;
@@ -83,7 +109,7 @@ impl Groups {
                 }
             }
         }
-        Some(Self { g, cell, gx0, gy0, gw, gh, start, refs })
+        Some(Self { g, hv, he, cell, gx0, gy0, gw, gh, start, refs })
     }
 
     fn gather(&self, lo: [f32; 3], hi: [f32; 3], out: &mut Vec<u32>) {
@@ -119,6 +145,7 @@ pub struct DispCollision {
     tris: Vec<Tri>,
     tex: Vec<i32>,
     tflags: Vec<u8>,
+    tcont: Vec<i32>,
     rules: bool,
     cell_start: Vec<u32>,
     refs: Vec<u32>,
@@ -200,7 +227,19 @@ impl Sweep {
     }
 }
 
+thread_local! {
+    static MASK: std::cell::Cell<i32> = const { std::cell::Cell::new(-1) };
+}
+
+pub fn with_mask<R>(mask: i32, f: impl FnOnce() -> R) -> R {
+    let old = MASK.with(|m| m.replace(mask));
+    let r = f();
+    MASK.with(|m| m.set(old));
+    r
+}
+
 pub struct DispHit {
+    pub contents: i32,
     pub fraction: f32,
     pub normal: [f32; 3],
     pub startsolid: bool,
@@ -223,6 +262,7 @@ impl DispCollision {
         let mut disp = Vec::new();
         let mut dtex = Vec::new();
         let mut dfl: Vec<u8> = Vec::new();
+        let mut dcont: Vec<i32> = Vec::new();
         for d in &col.displacements {
             if d.flags & physics::DISP_NO_HULL != 0 && d.flags & physics::DISP_NO_RAY != 0 {
                 continue;
@@ -232,6 +272,7 @@ impl DispCollision {
                 let n = cross(sub(v[1], v[0]), sub(v[2], v[0]));
                 if dot(n, n).sqrt() >= 1e-9 {
                     dfl.push(((d.flags & physics::DISP_NO_HULL != 0) as u8) | (((d.flags & physics::DISP_NO_RAY != 0) as u8) << 1));
+                    dcont.push(if d.contents == 0 { bsp::CONTENTS_SOLID } else { d.contents });
                 }
                 disp.push([d.vertices[t[0] as usize], d.vertices[t[2] as usize], d.vertices[t[1] as usize]]);
                 let a: f32 = t.iter().map(|&v| d.alpha.get(v as usize).copied().unwrap_or(0.0)).sum::<f32>() / 3.0;
@@ -266,12 +307,15 @@ impl DispCollision {
         if dfl.len() == main.tris.len() && dfl.iter().any(|&f| f != 0) {
             main.tflags = dfl;
         }
+        if dcont.len() == main.tris.len() && dcont.iter().any(|&f| f != bsp::CONTENTS_SOLID) {
+            main.tcont = dcont;
+        }
         main.props = props;
         Some(main)
     }
 
     fn empty() -> Self {
-        Self { tris: Vec::new(), tex: Vec::new(), tflags: Vec::new(), rules: true, cell_start: vec![0], refs: Vec::new(), czlo: Vec::new(), czhi: Vec::new(), rzlo: Vec::new(), rzhi: Vec::new(), szlo: Vec::new(), szhi: Vec::new(), gx0: 0, gy0: 0, gw: 0, gh: 0, lo: [f32::MAX; 3], hi: [f32::MIN; 3], cell: CELL, icell: 1.0 / CELL, props: None, groups: None }
+        Self { tris: Vec::new(), tex: Vec::new(), tflags: Vec::new(), tcont: Vec::new(), rules: true, cell_start: vec![0], refs: Vec::new(), czlo: Vec::new(), czhi: Vec::new(), rzlo: Vec::new(), rzhi: Vec::new(), szlo: Vec::new(), szhi: Vec::new(), gx0: 0, gy0: 0, gw: 0, gh: 0, lo: [f32::MAX; 3], hi: [f32::MIN; 3], cell: CELL, icell: 1.0 / CELL, props: None, groups: None }
     }
 
     fn from_tris(src: &[[[f32; 3]; 3]], srctex: &[i32], cell: f32) -> Option<Self> {
@@ -364,7 +408,7 @@ impl DispCollision {
                 szhi[si] = szhi[si].max(rzhi[ri]);
             }
         }
-        Some(Self { tris, tex, tflags: Vec::new(), rules: false, cell_start, refs, czlo, czhi, rzlo, rzhi, szlo, szhi, gx0, gy0, gw, gh, lo, hi, cell, icell: 1.0 / cell, props: None, groups: None })
+        Some(Self { tris, tex, tflags: Vec::new(), tcont: Vec::new(), rules: false, cell_start, refs, czlo, czhi, rzlo, rzhi, szlo, szhi, gx0, gy0, gw, gh, lo, hi, cell, icell: 1.0 / cell, props: None, groups: None })
     }
 
     fn candidates(&self, start: [f32; 3], end: [f32; 3], plo: [f32; 2], phi: [f32; 2], lo: [f32; 3], hi: [f32; 3], out: &mut Vec<u32>, stamp: &mut Vec<u32>, gen: u32) {
@@ -448,9 +492,15 @@ impl DispCollision {
         Some(tt)
     }
 
-    fn box_tri(t: &Tri, cs: [f32; 3], ce: [f32; 3], ext: [f32; 3]) -> Option<Sweep> {
+    fn box_tri(t: &Tri, cs: [f32; 3], ce: [f32; 3], ext: [f32; 3], prism: bool) -> Option<Sweep> {
         let mut sw = Sweep { start_frac: -1.0, end_frac: 1.0, normal: [0.0; 3], startout: false };
         let delta = sub(ce, cs);
+        let one = |sw: &mut Sweep, a: [f32; 3], pe: f32| -> bool {
+            let e = ext[0] * a[0].abs() + ext[1] * a[1].abs() + ext[2] * a[2].abs();
+            let f0 = (dot(a, cs) - e) - pe;
+            let f1 = (dot(a, ce) - e) - pe;
+            sw.resolve(f0, f1, a)
+        };
         let test = |sw: &mut Sweep, ai: usize, a: [f32; 3]| -> bool {
             let p0 = dot(a, t.v[0]);
             let p1 = dot(a, t.v[1]);
@@ -498,7 +548,11 @@ impl DispCollision {
                 return None;
             }
         }
-        if !test(&mut sw, 0, t.n) {
+        if prism {
+            if !one(&mut sw, t.n, dot(t.n, t.v[0])) {
+                return None;
+            }
+        } else if !test(&mut sw, 0, t.n) {
             return None;
         }
         let mut ai = 4;
@@ -510,7 +564,17 @@ impl DispCollision {
                 let c = cross(edge, bx);
                 let l = dot(c, c).sqrt();
                 if l > 1e-6 {
-                    if !test(&mut sw, ai, [c[0] / l, c[1] / l, c[2] / l]) {
+                    let mut a = [c[0] / l, c[1] / l, c[2] / l];
+                    if prism {
+                        let mut pe = dot(a, t.v[i]);
+                        if dot(a, t.v[(i + 2) % 3]) > pe {
+                            a = [-a[0], -a[1], -a[2]];
+                            pe = -pe;
+                        }
+                        if !one(&mut sw, a, pe) {
+                            return None;
+                        }
+                    } else if !test(&mut sw, ai, a) {
                         return None;
                     }
                     ai += 1;
@@ -530,6 +594,7 @@ impl DispCollision {
     }
 
     fn trace_ray(&self, start: [f32; 3], end: [f32; 3], mins: [f32; 3], maxs: [f32; 3], blo: [f32; 3], bhi: [f32; 3], maxf: f32) -> Option<DispHit> {
+        let mask = MASK.with(|m| m.get());
         let off = [(maxs[0] + mins[0]) * 0.5, (maxs[1] + mins[1]) * 0.5, (maxs[2] + mins[2]) * 0.5];
         let cs = [start[0] + off[0], start[1] + off[1], start[2] + off[2]];
         let ce = [end[0] + off[0], end[1] + off[1], end[2] + off[2]];
@@ -691,6 +756,9 @@ impl DispCollision {
                         if self.tflags.get(i as usize).is_some_and(|&f| f & 2 != 0) {
                             continue;
                         }
+                        if self.tcont.get(i as usize).is_some_and(|&c| c & mask == 0) {
+                            continue;
+                        }
                         let t = &self.tris[i as usize];
                         if t.hi[0] < slo[0] || t.lo[0] > shi[0] || t.hi[1] < slo[1] || t.lo[1] > shi[1] || t.hi[2] < slo[2] || t.lo[2] > shi[2] {
                             continue;
@@ -708,7 +776,7 @@ impl DispCollision {
                 }
             }
         }
-        best.map(|(f, i)| DispHit { fraction: f, normal: self.tris[i as usize].n, startsolid: false, allsolid: false, studio: false, texinfo: self.tex.get(i as usize).copied().unwrap_or(-1) })
+        best.map(|(f, i)| DispHit { contents: self.tcont.get(i as usize).copied().unwrap_or(bsp::CONTENTS_SOLID), fraction: f, normal: self.tris[i as usize].n, startsolid: false, allsolid: false, studio: false, texinfo: self.tex.get(i as usize).copied().unwrap_or(-1) })
     }
 
     pub fn trace(&self, start: [f32; 3], end: [f32; 3], mins: [f32; 3], maxs: [f32; 3]) -> Option<DispHit> {
@@ -722,7 +790,13 @@ impl DispCollision {
             return own;
         }
         let lim = own.as_ref().map(|h| if h.startsolid && !self.rules { maxf } else { h.fraction }).unwrap_or(maxf);
-        let Some(mut ph) = p.trace_own(start, end, mins, maxs, lim) else { return own };
+        let boxq = !(mins == [0.0; 3] && maxs == [0.0; 3]);
+        let inside = boxq && p.hull_contains([start[0] + (mins[0] + maxs[0]) * 0.5, start[1] + (mins[1] + maxs[1]) * 0.5, start[2] + (mins[2] + maxs[2]) * 0.5]);
+        let mut ph = match p.trace_own(start, end, mins, maxs, lim) {
+            Some(h) if !inside => h,
+            _ if inside => DispHit { contents: 1, fraction: 0.0, normal: [0.0; 3], startsolid: true, allsolid: true, studio: false, texinfo: -1 },
+            _ => return own,
+        };
         ph.studio = true;
         if ph.fraction <= 0.0 && !ph.startsolid && !(mins == [0.0; 3] && maxs == [0.0; 3]) {
             ph.startsolid = true;
@@ -749,7 +823,72 @@ impl DispCollision {
         }
     }
 
+    fn hull_sweep(&self, gr: &Groups, g: &Group, cs: [f32; 3], ce: [f32; 3], ext: [f32; 3]) -> Option<Sweep> {
+        let tris = &self.tris[g.a as usize..g.b as usize];
+        let verts = &gr.hv[g.v0 as usize..g.v1 as usize];
+        let mut sw = Sweep { start_frac: -1.0, end_frac: 1.0, normal: [0.0; 3], startout: false };
+        let axis = |sw: &mut Sweep, ax: [f32; 3], two: bool| -> bool {
+            let mut h0 = f32::MAX;
+            let mut h1 = f32::MIN;
+            for v in verts {
+                let p = dot(ax, *v);
+                h0 = h0.min(p);
+                h1 = h1.max(p);
+            }
+            let r = ext[0] * ax[0].abs() + ext[1] * ax[1].abs() + ext[2] * ax[2].abs();
+            let s0 = dot(ax, cs);
+            let s1 = dot(ax, ce);
+            if !sw.resolve((s0 - r) - h1, (s1 - r) - h1, ax) {
+                return false;
+            }
+            !two || sw.resolve(h0 - (s0 + r), h0 - (s1 + r), [-ax[0], -ax[1], -ax[2]])
+        };
+        for k in 0..3 {
+            let mut ax = [0.0; 3];
+            ax[k] = 1.0;
+            if !axis(&mut sw, ax, true) {
+                return None;
+            }
+        }
+        for t in tris {
+            if !axis(&mut sw, t.n, false) {
+                return None;
+            }
+        }
+        for &edge in &gr.he[g.e0 as usize..g.e1 as usize] {
+            {
+                for k in 0..3 {
+                    let mut bx = [0.0; 3];
+                    bx[k] = 1.0;
+                    let c = cross(edge, bx);
+                    let l = dot(c, c).sqrt();
+                    if l > 1e-6 && !axis(&mut sw, [c[0] / l, c[1] / l, c[2] / l], true) {
+                        return None;
+                    }
+                }
+            }
+        }
+        if sw.start_frac >= sw.end_frac && sw.start_frac >= 0.0 {
+            return None;
+        }
+        Some(sw)
+    }
+
+    fn hull_contains(&self, c: [f32; 3]) -> bool {
+        let Some(gr) = self.groups.as_deref() else { return false };
+        let mut gl: Vec<u32> = Vec::new();
+        gr.gather(c, c, &mut gl);
+        gl.iter().any(|&gi| {
+            let g = &gr.g[gi as usize];
+            g.b > g.a && (g.a..g.b).all(|i| {
+                let t = &self.tris[i as usize];
+                dot(t.n, sub(c, t.v[0])) <= 0.0
+            })
+        })
+    }
+
     fn trace_own(&self, start: [f32; 3], end: [f32; 3], mins: [f32; 3], maxs: [f32; 3], maxf: f32) -> Option<DispHit> {
+        let mask = MASK.with(|m| m.get());
         let mut blo = [0.0f32; 3];
         let mut bhi = [0.0f32; 3];
         for k in 0..3 {
@@ -807,6 +946,9 @@ impl DispCollision {
                         return;
                     }
                 }
+                if self.tcont.get(i as usize).is_some_and(|&c| c & mask == 0) {
+                    return;
+                }
                 if rules && moving && dot(t.n, delta) > DIST_EPSILON {
                     return;
                 }
@@ -826,7 +968,7 @@ impl DispCollision {
                 if is_ray {
                     if let Some(f) = Self::ray_tri(t, cs, delta) {
                         if best.as_ref().map(|b| f < b.fraction || (f == b.fraction && i < *best_i)).unwrap_or(true) {
-                            *best = Some(DispHit { fraction: f, normal: t.n, startsolid: false, allsolid: false, studio: false, texinfo: -1 });
+                            *best = Some(DispHit { contents: 1, fraction: f, normal: t.n, startsolid: false, allsolid: false, studio: false, texinfo: -1 });
                             *best_i = i;
                         }
                     }
@@ -836,16 +978,18 @@ impl DispCollision {
                 let pd = dot(t.v[0], t.n);
                 let d0 = dot(cs, t.n) - pd;
                 let d1 = dot(ce, t.n) - pd;
-                if (d0 > pr && d1 > pr) || (d0 < -pr && d1 < -pr) {
+                if (d0 > pr && d1 > pr) || (!rules && d0 < -pr && d1 < -pr) {
                     return;
                 }
-                let Some(sw) = Self::box_tri(t, cs, ce, ext) else { return };
+                let Some(sw) = Self::box_tri(t, cs, ce, ext, rules) else { return };
                 if rules && sw.start_frac < 0.0 {
                     if sw.end_frac < 1.0 {
                         return;
                     }
-                    *best = Some(DispHit { fraction: 0.0, normal: [0.0; 3], startsolid: true, allsolid: true, studio: false, texinfo: -1 });
-                    *best_i = i;
+                    if best.as_ref().map(|b| !b.allsolid || i < *best_i).unwrap_or(true) {
+                        *best = Some(DispHit { contents: 1, fraction: 0.0, normal: [0.0; 3], startsolid: true, allsolid: true, studio: false, texinfo: -1 });
+                        *best_i = i;
+                    }
                     return;
                 }
                 if sw.start_frac < 0.0 && moving {
@@ -854,7 +998,7 @@ impl DispCollision {
                     }
                     if best.as_ref().map(|b| !b.startsolid && (0.0 < b.fraction || (0.0 == b.fraction && i < *best_i))).unwrap_or(true) {
                         let n = if sw.startout && sw.normal != [0.0; 3] { sw.normal } else { t.n };
-                        *best = Some(DispHit { fraction: 0.0, normal: n, startsolid: false, allsolid: false, studio: false, texinfo: -1 });
+                        *best = Some(DispHit { contents: 1, fraction: 0.0, normal: n, startsolid: false, allsolid: false, studio: false, texinfo: -1 });
                         *best_i = i;
                     }
                     return;
@@ -864,14 +1008,14 @@ impl DispCollision {
                     let rn = if all { 0u8 } else { 1 };
                     let keep = best.as_ref().map(|b| rn < rank(b) || (rn == rank(b) && i < *best_i)).unwrap_or(true);
                     if keep {
-                        *best = Some(DispHit { fraction: 0.0, normal: [0.0; 3], startsolid: true, allsolid: all, studio: false, texinfo: -1 });
+                        *best = Some(DispHit { contents: 1, fraction: 0.0, normal: [0.0; 3], startsolid: true, allsolid: all, studio: false, texinfo: -1 });
                         *best_i = i;
                     }
                     return;
                 }
                 let f = sw.start_frac.max(0.0);
                 if best.as_ref().map(|b| !b.startsolid && (f < b.fraction || (f == b.fraction && i < *best_i))).unwrap_or(true) {
-                    *best = Some(DispHit { fraction: f, normal: sw.normal, startsolid: false, allsolid: false, studio: false, texinfo: -1 });
+                    *best = Some(DispHit { contents: 1, fraction: f, normal: sw.normal, startsolid: false, allsolid: false, studio: false, texinfo: -1 });
                     *best_i = i;
                 }
         };
@@ -895,6 +1039,25 @@ impl DispCollision {
                     }
                 }
                 let g = &gr.g[gi as usize];
+                if !is_ray && !rules {
+                    let Some(sw) = self.hull_sweep(gr, g, cs, ce, ext) else { continue };
+                    if sw.start_frac < 0.0 {
+                        if best.as_ref().map(|b| !b.allsolid).unwrap_or(true) {
+                            best = Some(DispHit { contents: 1, fraction: 0.0, normal: [0.0; 3], startsolid: true, allsolid: true, studio: false, texinfo: -1 });
+                            best_i = g.a;
+                        }
+                        continue;
+                    }
+                    if moving && dot(delta, sw.normal) > 0.0 {
+                        continue;
+                    }
+                    let f = sw.start_frac;
+                    if best.as_ref().map(|b| !b.startsolid && f < b.fraction).unwrap_or(true) {
+                        best = Some(DispHit { contents: 1, fraction: f, normal: sw.normal, startsolid: false, allsolid: false, studio: false, texinfo: -1 });
+                        best_i = g.a;
+                    }
+                    continue;
+                }
                 for i in g.a..g.b {
                     let t = &self.tris[i as usize];
                     let lo = [t.lo[0] - ext[0] - 1.0, t.lo[1] - ext[1] - 1.0, t.lo[2] - ext[2] - 1.0];
@@ -935,6 +1098,7 @@ impl DispCollision {
         if let Some(b) = best.as_mut() {
             if best_i != u32::MAX {
                 b.texinfo = self.tex.get(best_i as usize).copied().unwrap_or(-1);
+                b.contents = self.tcont.get(best_i as usize).copied().unwrap_or(bsp::CONTENTS_SOLID);
             }
         }
         best
@@ -975,8 +1139,16 @@ mod tests {
             if moving && ((ce[2] >= cs[2] && t.hi[2] < cs[2] - ext[2]) || (ce[2] <= cs[2] && t.lo[2] > cs[2] + ext[2])) {
                 continue;
             }
-            let Some(sw) = DispCollision::box_tri(t, cs, ce, ext) else { continue };
-            let (fraction, normal, startsolid, allsolid) = if sw.start_frac >= 0.0 {
+            let Some(sw) = DispCollision::box_tri(t, cs, ce, ext, d.rules) else { continue };
+            if d.rules && moving && dot(delta, t.n) > DIST_EPSILON {
+                continue;
+            }
+            let (fraction, normal, startsolid, allsolid) = if d.rules && sw.start_frac < 0.0 {
+                if sw.end_frac < 1.0 {
+                    continue;
+                }
+                (0.0, [0.0; 3], true, true)
+            } else if sw.start_frac >= 0.0 {
                 (sw.start_frac, sw.normal, false, false)
             } else if !moving {
                 (0.0, [0.0; 3], true, sw.end_frac >= 1.0)
@@ -986,7 +1158,7 @@ mod tests {
             } else {
                 continue;
             };
-            let hit = DispHit { fraction, normal, startsolid, allsolid, studio: false, texinfo: d.tex[i] };
+            let hit = DispHit { contents: 1, fraction, normal, startsolid, allsolid, studio: false, texinfo: d.tex[i] };
             if best.as_ref().is_none_or(|old| rank(&hit) < rank(old)) {
                 best = Some(hit);
             }
@@ -1031,7 +1203,7 @@ mod tests {
                     }
                 }
             }
-            let r = rb.map(|(f, i)| DispHit { fraction: f, normal: d.tris[i].n, startsolid: false, allsolid: false, studio: false, texinfo: -1 });
+            let r = rb.map(|(f, i)| DispHit { contents: 1, fraction: f, normal: d.tris[i].n, startsolid: false, allsolid: false, studio: false, texinfo: -1 });
             match (&a, &r) {
                 (None, None) => {}
                 (Some(x), Some(y)) => {

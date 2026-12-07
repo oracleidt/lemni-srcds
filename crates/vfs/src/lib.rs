@@ -152,6 +152,14 @@ impl Mount {
         }
     }
 
+    pub fn read_range(&self, path: &str, off: u64, len: u64) -> Option<Vec<u8>> {
+        match &self.source {
+            Source::Vpk(v) => v.read_range(path, off, len).ok().flatten(),
+            Source::Gma(g) => g.read(path).and_then(|s| s.get(off as usize..(off + len) as usize).map(|x| x.to_vec())),
+            _ => self.read(path).and_then(|d| d.get(off as usize..(off + len) as usize).map(|x| x.to_vec())),
+        }
+    }
+
     pub fn exists(&self, path: &str) -> bool {
         let p = normalize(path);
         match &self.source {
@@ -388,6 +396,11 @@ impl Vfs {
             }
         }
         None
+    }
+
+    pub fn read_range(&self, path: &str, id: PathId, off: u64, len: u64) -> Option<Vec<u8>> {
+        let (m, cand) = self.locate(path, id)?;
+        m.read_range(&cand, off, len)
     }
 
     pub fn locate(&self, path: &str, id: PathId) -> Option<(Arc<Mount>, String)> {

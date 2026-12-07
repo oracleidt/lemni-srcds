@@ -291,10 +291,23 @@ pub struct IkChain {
     pub links: Vec<(i32, V3)>,
 }
 
+pub type AniLoader = std::sync::Arc<dyn Fn(u64, u64) -> Option<Vec<u8>> + Send + Sync>;
+
+#[derive(Clone, Default)]
+pub struct AniSrc(pub Option<AniLoader>);
+
+impl std::fmt::Debug for AniSrc {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AniSrc")
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Hdr {
     pub data: Vec<u8>,
     pub ani: Option<Vec<u8>>,
+    pub ani_loader: AniSrc,
+    pub ani_blocks: Vec<std::sync::OnceLock<Option<Box<[u8]>>>>,
     pub name: String,
     pub flags: i32,
     pub bones: Vec<Bone>,
@@ -489,15 +502,24 @@ impl Hdr {
         if block == 0 {
             return Some((&self.data, (a.off as i64 + index as i64).max(0) as usize));
         }
-        let ani = self.ani.as_ref()?;
+        let b = self.ani_block(block)?;
+        Some((b, index.max(0) as usize))
+    }
+
+    pub fn ani_block(&self, block: i32) -> Option<&[u8]> {
         if block < 0 || block as usize >= self.animblocks.len() {
             return None;
         }
         let (start, end) = self.animblocks[block as usize];
-        if start < 0 || end as usize > ani.len() || start > end {
+        if start < 0 || start > end {
             return None;
         }
-        Some((ani, (start as i64 + index as i64).max(0) as usize))
+        if let Some(ani) = self.ani.as_ref() {
+            return ani.get(start as usize..end as usize);
+        }
+        let loader = self.ani_loader.0.as_ref()?;
+        let slot = self.ani_blocks.get(block as usize)?;
+        slot.get_or_init(|| loader(start as u64, (end - start) as u64).map(|v| v.into_boxed_slice())).as_deref()
     }
 
     fn section(&self, a: &AnimDesc, i: i32) -> (i32, i32) {

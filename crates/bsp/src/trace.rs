@@ -32,6 +32,7 @@ pub struct CollisionModel {
     brushes: Vec<Brush>,
     bbox: Vec<[f32; 6]>,
     sides: Vec<BrushSide>,
+    boxb: Vec<Option<BoxBrush>>,
     pub models: Vec<Model>,
     pub surfaces: Vec<(i32, std::sync::Arc<str>)>,
 }
@@ -40,7 +41,18 @@ thread_local! {
     static CHECK: std::cell::RefCell<(u32, Vec<u32>)> = const { std::cell::RefCell::new((0, Vec::new())) };
 }
 
+#[derive(Clone, Copy)]
+struct BoxBrush {
+    mins: [f32; 3],
+    maxs: [f32; 3],
+    tex: [i32; 6],
+}
+
 struct Work {
+    cstart: [f32; 3],
+    delta: [f32; 3],
+    cext: [f32; 3],
+    inv: [f32; 3],
     start: [f32; 3],
     end: [f32; 3],
     mins: [f32; 3],
@@ -52,20 +64,8 @@ struct Work {
     res: TraceResult,
     check: Vec<u32>,
     cc: u32,
-    ivals: Vec<Ival>,
 }
 
-#[derive(Clone, Copy)]
-struct Ival {
-    enter: f32,
-    leave: f32,
-    getout: bool,
-    normal: [f32; 3],
-    dist: f32,
-    contents: i32,
-    brush: u32,
-    texinfo: i32,
-}
 
 #[inline]
 fn dot(a: &[f32; 3], b: &[f32; 3]) -> f32 {
@@ -102,7 +102,30 @@ impl CollisionModel {
                 }
             })
             .collect();
+        let boxb = brushes
+            .iter()
+            .map(|br| {
+                if br.num_sides != 6 {
+                    return None;
+                }
+                let mut bx = BoxBrush { mins: [0.0; 3], maxs: [0.0; 3], tex: [-1; 6] };
+                for k in 0..6usize {
+                    let sd = sides.get(br.first_side as usize + k)?;
+                    let pl = planes.get(sd.plane as usize)?;
+                    let a = (0..3).find(|&a| pl.normal[a].abs() == 1.0 && pl.normal[(a + 1) % 3] == 0.0 && pl.normal[(a + 2) % 3] == 0.0)?;
+                    if pl.normal[a] == 1.0 {
+                        bx.maxs[a] = pl.dist;
+                        bx.tex[a + 3] = sd.texinfo as i32;
+                    } else {
+                        bx.mins[a] = -pl.dist;
+                        bx.tex[a] = sd.texinfo as i32;
+                    }
+                }
+                Some(bx)
+            })
+            .collect();
         Ok(Self {
+            boxb,
             planes,
             nodes: b.nodes()?,
             leafs: b.leafs()?,
@@ -153,7 +176,14 @@ impl CollisionModel {
         });
         let point = mins == [0.0; 3] && maxs == [0.0; 3];
         let extents = [(-mins[0]).max(maxs[0]), (-mins[1]).max(maxs[1]), (-mins[2]).max(maxs[2])];
+        let half = [(maxs[0] - mins[0]) * 0.5, (maxs[1] - mins[1]) * 0.5, (maxs[2] - mins[2]) * 0.5];
+        let soff = [(mins[0] + maxs[0]) * 0.5, (mins[1] + maxs[1]) * 0.5, (mins[2] + maxs[2]) * 0.5];
+        let delta = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
         let mut w = Work {
+            cstart: [start[0] + soff[0], start[1] + soff[1], start[2] + soff[2]],
+            delta,
+            cext: half,
+            inv: [if delta[0] != 0.0 { 1.0 / delta[0] } else { f32::MAX }, if delta[1] != 0.0 { 1.0 / delta[1] } else { f32::MAX }, if delta[2] != 0.0 { 1.0 / delta[2] } else { f32::MAX }],
             start,
             end,
             mins,
@@ -165,23 +195,21 @@ impl CollisionModel {
             res: TraceResult { fraction: 1.0, endpos: end, texinfo: -1, ..Default::default() },
             check,
             cc,
-            ivals: Vec::new(),
         };
         if let Some(m) = self.models.get(model) {
             let head = m.head_node;
             if start == end {
                 self.test_position(head, &mut w);
             } else {
-                self.recurse(head, 0.0, 1.0, start, end, &mut w);
+                let cs = w.cstart;
+                let ce = [cs[0] + w.delta[0], cs[1] + w.delta[1], cs[2] + w.delta[2]];
+                self.recurse(head, 0.0, 1.0, cs, ce, &mut w);
             }
         }
         let check = std::mem::take(&mut w.check);
         CHECK.with(|c| c.borrow_mut().1 = check);
         if self.models.get(model).is_none() {
             return w.res;
-        }
-        if w.point && w.res.startsolid && !w.res.allsolid && !w.ivals.is_empty() {
-            self.chain_solid(model, start, end, mask, strict, &mut w);
         }
         if w.res.allsolid {
             w.res.fraction = 0.0;
@@ -241,15 +269,15 @@ impl CollisionModel {
         let p = &self.planes[nd.plane as usize];
         let (t1, t2, offset) = if p.kind < 3 {
             let k = p.kind as usize;
-            (p1[k] - p.dist, p2[k] - p.dist, w.extents[k])
+            (p1[k] - p.dist, p2[k] - p.dist, w.cext[k])
         } else {
-            let off = if w.point { 0.0 } else { (w.extents[0] * p.normal[0]).abs() + (w.extents[1] * p.normal[1]).abs() + (w.extents[2] * p.normal[2]).abs() };
+            let off = if w.point { 0.0 } else { (w.cext[0] * p.normal[0]).abs() + (w.cext[1] * p.normal[1]).abs() + (w.cext[2] * p.normal[2]).abs() };
             (dot(&p.normal, &p1) - p.dist, dot(&p.normal, &p2) - p.dist, off)
         };
-        if t1 >= offset + 1.0 && t2 >= offset + 1.0 {
+        if t1 > offset && t2 > offset {
             return self.recurse(nd.children[0], p1f, p2f, p1, p2, w);
         }
-        if t1 < -offset - 1.0 && t2 < -offset - 1.0 {
+        if t1 < -offset && t2 < -offset {
             return self.recurse(nd.children[1], p1f, p2f, p1, p2, w);
         }
         let (side, mut frac, mut frac2);
@@ -310,68 +338,121 @@ impl CollisionModel {
         }
     }
 
-    fn chain_solid(&self, model: usize, start: [f32; 3], end: [f32; 3], mask: i32, strict: bool, w: &mut Work) {
-        let mut fls = w.res.fraction_left_solid;
-        loop {
-            let mut changed = false;
-            for iv in &w.ivals {
-                if iv.enter <= fls {
-                    if !iv.getout {
-                        w.res.allsolid = true;
-                        return;
-                    }
-                    if iv.leave > fls {
-                        fls = iv.leave;
-                        changed = true;
-                    }
+    fn clip_box(&self, bi: usize, bx: &BoxBrush, b: &Brush, w: &mut Work) {
+        let s = w.cstart;
+        let d = w.delta;
+        let e = w.cext;
+        let inv = w.inv;
+        let mut ome = [0.0f32; 3];
+        let mut oxe = [0.0f32; 3];
+        let mut cross = [false; 3];
+        let mut start_out = false;
+        for k in 0..3 {
+            ome[k] = (bx.mins[k] - s[k]) - e[k];
+            oxe[k] = (bx.maxs[k] - s[k]) + e[k];
+            let som = 0.0 < ome[k];
+            let eom = d[k] < ome[k];
+            let sox = 0.0 > oxe[k];
+            let eox = d[k] > oxe[k];
+            if (som && eom) || (sox && eox) {
+                return;
+            }
+            cross[k] = (som != eom) || (sox != eox);
+            start_out |= som || sox;
+        }
+        let mut last_in = -f32::MAX;
+        let mut first_out = f32::MAX;
+        for k in 0..3 {
+            if cross[k] {
+                let a = ome[k] * inv[k];
+                let c = oxe[k] * inv[k];
+                last_in = last_in.max(a.min(c));
+                first_out = first_out.min(a.max(c));
+            }
+        }
+        if last_in.max(0.0) > first_out.min(1.0) {
+            return;
+        }
+        let mut t0 = -f32::MAX;
+        let mut t1 = f32::MAX;
+        let mut face = 0usize;
+        for k in 0..3 {
+            if cross[k] {
+                let a = (ome[k] - DIST_EPSILON) * inv[k];
+                let c = (oxe[k] + DIST_EPSILON) * inv[k];
+                let (mn, mx, fi) = if a <= c { (a, c, k) } else { (c, a, k + 3) };
+                if mn > t0 {
+                    t0 = mn;
+                    face = fi;
+                }
+                t1 = t1.min(mx);
+            }
+        }
+        let t1 = t1.min(1.0);
+        if !start_out {
+            w.res.startsolid = true;
+            w.res.contents = b.contents;
+            if t1 >= 1.0 {
+                w.res.allsolid = true;
+                w.res.fraction = 0.0;
+                w.res.fraction_left_solid = 1.0;
+            } else if t1 > w.res.fraction_left_solid {
+                w.res.fraction_left_solid = t1;
+                if w.res.fraction <= t1 {
+                    w.res.fraction = 1.0;
+                    w.res.texinfo = -1;
+                    w.res.hit_brush = None;
                 }
             }
-            if !changed {
-                break;
-            }
-        }
-        if fls <= w.res.fraction_left_solid {
             return;
         }
-        w.res.fraction_left_solid = fls;
-        if w.res.fraction > fls {
+        let t0 = t0.max(0.0);
+        let mut normal = [0.0f32; 3];
+        let dist = if face < 3 {
+            normal[face] = -1.0;
+            -bx.mins[face]
+        } else {
+            normal[face - 3] = 1.0;
+            bx.maxs[face - 3]
+        };
+        if w.point && t0 <= t1 && w.res.startsolid && t0 < w.res.fraction_left_solid {
+            let end_in = (0..3).all(|k| d[k] >= ome[k] && d[k] <= oxe[k]);
+            Self::absorb(w, t1, !end_in);
             return;
         }
-        let mut best: Option<Ival> = None;
-        for iv in &w.ivals {
-            if iv.enter > fls && best.map(|b| iv.enter < b.enter).unwrap_or(true) {
-                best = Some(*iv);
-            }
-        }
-        if let Some(b) = best {
-            w.res.fraction = b.enter;
-            w.res.normal = b.normal;
-            w.res.plane_dist = b.dist;
+        if t0 <= t1 && t0 < w.res.fraction && !(w.point && w.res.startsolid && t0 < w.res.fraction_left_solid) {
+            w.res.fraction = t0;
+            w.res.normal = normal;
+            w.res.plane_dist = dist;
             w.res.contents = b.contents;
-            w.res.hit_brush = Some(b.brush);
-            w.res.texinfo = b.texinfo;
+            w.res.hit_brush = Some(bi as u32);
+            w.res.texinfo = bx.tex[face];
+        }
+    }
+
+    fn absorb(w: &mut Work, leave: f32, getout: bool) {
+        if !getout {
+            w.res.allsolid = true;
+            w.res.fraction = 0.0;
+            w.res.fraction_left_solid = 1.0;
             return;
         }
-        w.res.fraction = 1.0;
-        w.res.texinfo = -1;
-        w.res.hit_brush = None;
-        if fls < 1.0 {
-            let k = (fls + 1e-4).min(1.0);
-            let s2 = [start[0] + k * (end[0] - start[0]), start[1] + k * (end[1] - start[1]), start[2] + k * (end[2] - start[2])];
-            let r2 = self.trace_model_ex(model, s2, end, [0.0; 3], [0.0; 3], mask, strict);
-            if !r2.startsolid && r2.fraction < 1.0 {
-                w.res.fraction = k + (1.0 - k) * r2.fraction;
-                w.res.normal = r2.normal;
-                w.res.plane_dist = r2.plane_dist;
-                w.res.contents = r2.contents;
-                w.res.hit_brush = r2.hit_brush;
-                w.res.texinfo = r2.texinfo;
+        if leave > w.res.fraction_left_solid {
+            w.res.fraction_left_solid = leave;
+            if w.res.fraction <= leave {
+                w.res.fraction = 1.0;
+                w.res.texinfo = -1;
+                w.res.hit_brush = None;
             }
         }
     }
 
     fn clip_brush(&self, bi: usize, b: &Brush, w: &mut Work) {
         if b.num_sides <= 0 {
+            return;
+        }
+        if let Some(bx) = self.boxb[bi].as_ref() {
+            self.clip_box(bi, bx, b, w);
             return;
         }
         let mut enter = -1.0f32;
@@ -441,11 +522,11 @@ impl CollisionModel {
             }
             return;
         }
-        if w.point && enter < leave && enter > -1.0 {
-            let (normal, dist) = clip.map(|p| (p.normal, p.dist)).unwrap_or(([0.0; 3], 0.0));
-            w.ivals.push(Ival { enter: enter.max(0.0), leave, getout, normal, dist, contents: b.contents, brush: bi as u32, texinfo: clip_tex });
+        if w.point && enter < leave && enter > -1.0 && w.res.startsolid && enter < w.res.fraction_left_solid {
+            Self::absorb(w, leave, getout);
+            return;
         }
-        if enter < leave && enter > -1.0 && enter < w.res.fraction && !(w.point && w.res.startsolid && enter <= w.res.fraction_left_solid) {
+        if enter < leave && enter > -1.0 && enter < w.res.fraction && !(w.point && w.res.startsolid && enter < w.res.fraction_left_solid) {
             let enter = enter.max(0.0);
             w.res.fraction = enter;
             if let Some(p) = clip {

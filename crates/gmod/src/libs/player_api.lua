@@ -1440,7 +1440,7 @@ local function idle(w, ply, s)
 	if CurTime() < s.idle_at then return end
 	anim(w, ply, s.active and (ACT_VM_RELOAD or 183) or (ACT_VM_IDLE or 174))
 end
-function __lemni_gravgun_frame(ply, w, buttons, pressed)
+function __lemni_gravgun_preframe(ply, w)
 	local s = gs(w)
 	if s.active then
 		local c = s.c
@@ -1455,6 +1455,9 @@ function __lemni_gravgun_frame(ply, w, buttons, pressed)
 			s.change = ST_NONE
 		end
 	end
+end
+function __lemni_gravgun_frame(ply, w, buttons, pressed)
+	local s = gs(w)
 	local a2 = band(buttons, bnot(s.a2deb))
 	if band(a2, IN_ATTACK2_) ~= 0 then
 		secondary(w, ply, s, pressed)
