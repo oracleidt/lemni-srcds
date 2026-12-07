@@ -4,6 +4,7 @@ use rapier3d::parry::shape::Shape;
 use rapier3d::prelude::*;
 
 const RECOVERY_GRAVITY_SCALE: f32 = 4.0;
+const RECOVERY_SPEED: f32 = 50.0 * 0.0254;
 const RECOVERY_STEPS: u8 = 2;
 const PENETRATION_CLEAR_DELAY: f32 = 1.0;
 
@@ -44,15 +45,14 @@ impl TerrainRecovery {
     pub(super) fn apply_impulses(&mut self, world: &mut PhysicsWorld, dt: f32) {
         let speed = world.gravity.length() * RECOVERY_GRAVITY_SCALE * dt;
         for (&handle, embed) in &mut self.embedded {
-            if embed.age > RECOVERY_STEPS {
-                continue;
-            }
             if embed.recovering && embed.age > 0 && speed > 0.0 {
                 if let Some(body) = world.bodies.get_mut(handle).filter(|body| body.is_dynamic()) {
-                    body.set_linvel(body.linvel() + embed.normal * speed, true);
+                    let vn = body.linvel().dot(embed.normal).max(0.0);
+                    let target = if embed.age > RECOVERY_STEPS { RECOVERY_SPEED } else { (vn + speed).min(RECOVERY_SPEED.max(vn)) };
+                    body.set_linvel(embed.normal * target, true);
                 }
             }
-            embed.age += 1;
+            embed.age = embed.age.saturating_add(1);
         }
     }
 }
@@ -83,10 +83,22 @@ impl PhysWorld {
                 self.refresh_collider_flags(handle);
             }
         }
-        let cleared: Vec<_> = self.terrain_recovery.embedded.iter()
-            .filter(|&(&handle, embed)| embed.age > RECOVERY_STEPS && self.embedded_surface(handle).is_none())
-            .map(|(&handle, _)| handle)
-            .collect();
+        let handles: Vec<_> = self.terrain_recovery.embedded.keys().copied().collect();
+        let mut cleared = Vec::new();
+        for handle in handles {
+            match self.embedded_surface(handle) {
+                Some(normal) => {
+                    if let Some(embed) = self.terrain_recovery.embedded.get_mut(&handle) {
+                        embed.normal = normal;
+                    }
+                }
+                None => {
+                    if self.terrain_recovery.embedded.get(&handle).is_some_and(|embed| embed.age > RECOVERY_STEPS) {
+                        cleared.push(handle);
+                    }
+                }
+            }
+        }
         for handle in cleared {
             self.clear_terrain_recovery(handle);
         }
@@ -113,33 +125,55 @@ impl PhysWorld {
             .flat_map(|collider| {
                 let pose = *body.position() * collider.position_wrt_parent().copied().unwrap_or(Pose::IDENTITY);
                 self.world.intersect_shape(pose, collider.shape(), filter)
-                    .filter_map(move |(_, surface)| overlap_normal(pose, collider.shape(), surface))
+                    .flat_map(move |(_, surface)| overlap_normals(pose, collider.shape(), surface))
             })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, normal)| normal)
+            .fold(Vec::<(f32, Vector)>::new(), |mut acc, (depth, normal)| {
+                match acc.iter_mut().find(|(_, n)| n.dot(normal) > 0.999) {
+                    Some(e) => e.0 = e.0.max(depth),
+                    None => acc.push((depth, normal)),
+                }
+                acc
+            })
+            .into_iter()
+            .fold(None::<Vector>, |sum, (depth, normal)| Some(sum.unwrap_or(Vector::ZERO) + normal * depth.max(1e-4)))
+            .and_then(|sum| (sum.length_squared() > 1e-12).then(|| sum.normalize()))
     }
 }
 
-fn overlap_normal(pose: Pose, shape: &dyn Shape, surface: &Collider) -> Option<(f32, Vector)> {
+fn overlap_normals(pose: Pose, shape: &dyn Shape, surface: &Collider) -> Vec<(f32, Vector)> {
     let surface_pose = surface.position();
     if let Some(mesh) = surface.shape().as_trimesh() {
         let relative = surface_pose.inv_mul(&pose);
         let bounds = shape.compute_aabb(&relative);
+        let center = bounds.center();
         return mesh.bvh().leaves(|node| node.aabb().intersects(&bounds)).filter_map(|index| {
             let triangle = mesh.triangle(index);
             let hit = contact(&relative, shape, &Pose::IDENTITY, &triangle, 0.0).ok()??;
             if hit.dist >= 0.0 {
                 return None;
             }
-            let center = relative.translation;
-            let separation = center - triangle.project_local_point(center, true).point;
             let normal = triangle.normal()?;
-            let outward = if separation.dot(normal) >= 0.0 { normal } else { -normal };
-            Some((separation.length_squared(), surface_pose.rotation * outward))
-        }).min_by(|a, b| a.0.total_cmp(&b.0));
+            let side = (center - triangle.a).dot(normal);
+            let outward = if side >= 0.0 { normal } else { -normal };
+            let depth = match lowest_along(shape, &relative, outward) {
+                Some(low) => triangle.a.dot(outward) - low,
+                None => -hit.dist,
+            };
+            Some((depth, surface_pose.rotation * outward))
+        }).filter(|(depth, _)| *depth > 0.0).collect();
     }
-    let hit = contact(&pose, shape, surface_pose, surface.shape(), 0.0).ok()??;
-    (hit.dist < 0.0).then_some((pose.translation.distance_squared(hit.point2), hit.normal2))
+    match contact(&pose, shape, surface_pose, surface.shape(), 0.0) {
+        Ok(Some(hit)) if hit.dist < 0.0 => vec![(-hit.dist, hit.normal2)],
+        _ => Vec::new(),
+    }
+}
+
+fn lowest_along(shape: &dyn Shape, pose: &Pose, dir: Vector) -> Option<f32> {
+    if let Some(sm) = shape.as_support_map() {
+        return Some(sm.support_point(pose, -dir).dot(dir));
+    }
+    let compound = shape.as_compound()?;
+    compound.shapes().iter().map(|(part_pose, part)| lowest_along(part.as_ref(), &(*pose * *part_pose), dir)).try_fold(f32::MAX, |m, v| v.map(|v| m.min(v)))
 }
 
 fn polyhedral(shape: &dyn Shape) -> bool {
