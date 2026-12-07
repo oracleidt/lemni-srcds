@@ -10,6 +10,7 @@ pub const MAX_EDICTS: usize = 1 << EDICT_BITS;
 pub const MAX_ENTS: usize = MAX_EDICTS * 2;
 pub const SERIAL_MASK: u32 = (1 << SERIAL_NUMBER_BITS) - 1;
 pub const FRAME_HISTORY: usize = 128;
+pub const ENTER_BUDGET_BITS: usize = 160 * 1024 * 8;
 
 #[derive(Clone)]
 pub struct Ent {
@@ -145,6 +146,12 @@ impl ClientFrames {
 
     pub fn clear(&mut self) {
         self.frames.clear();
+    }
+
+    pub fn retag(&mut self, from: u32, to: u32) {
+        if let Some(f) = self.frames.iter_mut().find(|f| f.tick == from) {
+            f.tick = to;
+        }
     }
 
     pub fn ticks(&self) -> Vec<u32> {
@@ -1132,7 +1139,14 @@ impl World {
                     }
                     record.ents.push((idx as u32, e.serial));
                 }
-                (Some(e), _) => {
+                (Some(e), prev) => {
+                    if w.bits_written() > ENTER_BUDGET_BITS && idx > viewer {
+                        if prev.is_some() {
+                            write_entity_header(&mut w, &mut header_base, idx as u32, UpdateKind::Delete);
+                            updated += 1;
+                        }
+                        continue;
+                    }
                     let owner = self.owner_of(idx).is_some_and(|o| o == viewer);
                     write_entity_header(&mut w, &mut header_base, idx as u32, UpdateKind::EnterPvs);
                     w.write_ubits(self.reg.classes[e.class].class_id, class_bits);

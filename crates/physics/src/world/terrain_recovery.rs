@@ -1,5 +1,5 @@
 use super::{HashMap, HashSet, PhysWorld};
-use rapier3d::parry::query::{contact, PointQuery};
+use rapier3d::parry::query::contact;
 use rapier3d::parry::shape::Shape;
 use rapier3d::prelude::*;
 

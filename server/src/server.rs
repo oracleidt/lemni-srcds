@@ -1860,6 +1860,7 @@ impl Server {
                     self.process_outbox();
                     if let Some(c) = self.clients[slot].as_mut() {
                         c.frames.clear();
+                        c.signon_rec = Some(rec.tick);
                         c.frames.push(rec);
                         c.snapshot_tick = Some(tick);
                         c.queue_reliable(&[pe]);
@@ -2825,6 +2826,14 @@ impl Server {
             if let (Some(snap), true) = (c.snapshot_tick, c.signon >= SIGNON_SPAWN) {
                 let acked = c.acked_tick.max(0) as u32;
                 let waiting_snapshot = c.acked_tick < snap && c.signon < SIGNON_FULL;
+                if let Some(st) = c.signon_rec {
+                    if c.acked_tick >= snap {
+                        if c.frames.get(acked).is_none() {
+                            c.frames.retag(st, acked);
+                        }
+                        c.signon_rec = None;
+                    }
+                }
                 c.frames.ack(acked);
                 let now = world.tick;
                 let base = if now.wrapping_sub(acked) > MAX_DELTA_AGE { None } else { c.frames.get(acked) };

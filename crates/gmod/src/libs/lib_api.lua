@@ -964,7 +964,7 @@ function __lemni_post_boot()
 		local function send_host(ply)
 			if not IsValid(ply) or ply:IsBot() or ply.__lemni_hostsent then return end
 			ply.__lemni_hostsent = true
-			ply:SendLua([[local P=FindMetaTable("Player") local o=P.IsListenServerHost function P:IsListenServerHost() if self==LocalPlayer() and self:IsSuperAdmin() then return true end return o(self) end]])
+			ply:SendLua([[local P=FindMetaTable("Player") local o=P.IsListenServerHost local b=false function P:IsListenServerHost() if b then return o(self) end if self==LocalPlayer() then b=true local k,r=pcall(self.IsSuperAdmin,self) b=false if k and r==true then return true end end return o(self) end]])
 			ply:SendLua([[local r=RunConsoleCommand function RunConsoleCommand(c,...) local v=isstring(c) and GetConVar(c) if v and bit.band(v:GetFlags(),8196)~=0 and LocalPlayer():IsSuperAdmin() then return r("lemni_hostcvar",c,...) end return r(c,...) end]])
 		end
 		__lemni_ihook_add("PlayerInitialSpawn", function(ply)

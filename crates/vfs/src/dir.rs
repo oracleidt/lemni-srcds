@@ -10,7 +10,9 @@ pub struct DirIndex {
     dirs: HashSet<String>,
     dir_names: HashMap<String, String>,
     children: OnceLock<HashMap<String, (Vec<String>, Vec<String>)>>,
-    neg: parking_lot::Mutex<HashMap<String, std::time::Instant>>,
+    neg: parking_lot::Mutex<HashMap<String, (std::time::Instant, u64)>>,
+    dneg: parking_lot::Mutex<HashMap<String, (bool, u64)>>,
+    built_gen: u64,
 }
 
 impl DirIndex {
@@ -44,7 +46,7 @@ impl DirIndex {
                 }
             }
         }
-        Ok(Self { root: root.to_path_buf(), files, dirs, dir_names, children: OnceLock::new(), neg: parking_lot::Mutex::new(HashMap::new()) })
+        Ok(Self { root: root.to_path_buf(), files, dirs, dir_names, children: OnceLock::new(), neg: parking_lot::Mutex::new(HashMap::new()), dneg: parking_lot::Mutex::new(HashMap::new()), built_gen: crate::generation() })
     }
 
     pub fn len(&self) -> usize {
@@ -68,11 +70,22 @@ impl DirIndex {
         let (path, cacheable) = match self.files.get(&n) {
             Some(f) => (f.0.clone(), false),
             None if frozen_path(&n) => return None,
-            None => (self.root.join(&n), first != "data"),
+            None => {
+                let content = first != "data" && first != "cfg" && first != "settings";
+                if content && crate::generation() == self.built_gen {
+                    return None;
+                }
+                let parent = n.rsplit_once('/').map(|x| x.0).unwrap_or("");
+                if content && self.dir_absent(parent) {
+                    return None;
+                }
+                (self.root.join(&n), first != "data")
+            }
         };
+        let content = first != "cfg" && first != "settings";
         if cacheable {
-            if let Some(t) = self.neg.lock().get(&n) {
-                if t.elapsed() < std::time::Duration::from_secs(1) {
+            if let Some((t, g)) = self.neg.lock().get(&n) {
+                if if content { *g == crate::generation() } else { t.elapsed() < std::time::Duration::from_secs(1) } {
                     return None;
                 }
             }
@@ -85,15 +98,46 @@ impl DirIndex {
                     if g.len() > 65536 {
                         g.clear();
                     }
-                    g.insert(n, std::time::Instant::now());
+                    g.insert(n, (std::time::Instant::now(), crate::generation()));
                 }
                 None
             }
         }
     }
 
+    fn dir_absent(&self, dir: &str) -> bool {
+        if dir.is_empty() || self.dirs.contains(dir) {
+            return false;
+        }
+        let g = crate::generation();
+        if g == self.built_gen {
+            return true;
+        }
+        let mut neg = self.dneg.lock();
+        if let Some((exists, at)) = neg.get(dir) {
+            if *at == g {
+                return !*exists;
+            }
+        }
+        let exists = self.root.join(dir).is_dir();
+        if neg.len() > 65536 {
+            neg.clear();
+        }
+        neg.insert(dir.to_string(), (exists, g));
+        !exists
+    }
+
     pub fn contains(&self, p: &str) -> bool {
-        self.files.contains_key(p) || self.live(p).is_some_and(|(_, m)| m.is_file())
+        if self.files.contains_key(p) {
+            return true;
+        }
+        let first = p.split('/').next().unwrap_or("");
+        if !matches!(first, "data" | "cfg" | "settings" | "addons" | "download" | "cache") {
+            if frozen_path(p) || crate::generation() == self.built_gen || self.dir_absent(p.rsplit_once('/').map(|x| x.0).unwrap_or("")) {
+                return false;
+            }
+        }
+        self.live(p).is_some_and(|(_, m)| m.is_file())
     }
 
     pub fn is_dir(&self, p: &str) -> bool {
@@ -171,6 +215,10 @@ impl DirIndex {
                     }
                 }
             }
+            return;
+        }
+        let mutable = matches!(first, "data" | "cfg" | "settings" | "addons" | "download" | "cache");
+        if !mutable && self.dir_absent(dir) {
             return;
         }
         let real = if dir.is_empty() { self.root.clone() } else { self.root.join(dir) };

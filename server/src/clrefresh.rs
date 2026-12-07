@@ -1,13 +1,14 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use crate::game::TABLE_CLIENT_LUA_FILES;
 use crate::server::Server;
 
 pub struct ClientRefresh {
-    tx: Sender<Vec<(String, PathBuf)>>,
+    tx: Sender<(Arc<vfs::Vfs>, Vec<String>)>,
     rx: Receiver<String>,
     known: usize,
     pub bundle_stale: bool,
@@ -15,13 +16,14 @@ pub struct ClientRefresh {
 
 impl ClientRefresh {
     pub fn start() -> Self {
-        let (tx, wrx) = std::sync::mpsc::channel::<Vec<(String, PathBuf)>>();
+        let (tx, wrx) = std::sync::mpsc::channel::<(Arc<vfs::Vfs>, Vec<String>)>();
         let (wtx, rx) = std::sync::mpsc::channel::<String>();
         let _ = std::thread::Builder::new().name("lua-refresh".into()).spawn(move || {
             let mut files: Vec<(String, PathBuf)> = Vec::new();
             let mut stamp: HashMap<String, Option<SystemTime>> = HashMap::new();
             loop {
-                while let Ok(list) = wrx.try_recv() {
+                while let Ok((vfs, paths)) = wrx.try_recv() {
+                    let list: Vec<(String, PathBuf)> = paths.into_iter().filter_map(|p| vfs.disk_path(&p, vfs::PathId::Game).map(|d| (p, d))).collect();
                     for (p, d) in &list {
                         if !stamp.contains_key(p) {
                             stamp.insert(p.clone(), std::fs::metadata(d).ok().and_then(|m| m.modified().ok()));
@@ -68,8 +70,8 @@ impl Server {
         };
         if let Some(paths) = paths {
             self.clrefresh.known = paths.len();
-            let list: Vec<(String, PathBuf)> = paths.into_iter().filter(|p| is_real(p)).filter_map(|p| self.vfs.disk_path(&p, vfs::PathId::Game).map(|d| (p, d))).collect();
-            let _ = self.clrefresh.tx.send(list);
+            let list: Vec<String> = paths.into_iter().filter(|p| is_real(p)).collect();
+            let _ = self.clrefresh.tx.send((self.vfs.clone(), list));
         }
         let mut changed: Vec<String> = Vec::new();
         while let Ok(p) = self.clrefresh.rx.try_recv() {

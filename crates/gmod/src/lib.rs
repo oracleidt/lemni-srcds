@@ -810,6 +810,9 @@ impl Runtime {
     pub fn autorefresh(&self) -> Vec<String> {
         let vfs = self.shared.lock().vfs.clone();
         let n = self.shared.lock().included.len();
+        if self.shared.lock().watch.take_refail() {
+            self.shared.lock().watch_n = usize::MAX;
+        }
         if n != self.shared.lock().watch_n {
             let mut sh = self.shared.lock();
             let paths: Vec<(String, Option<std::path::PathBuf>)> = sh.included.iter().filter(|(_, v)| v.is_some()).map(|(k, _)| (k.clone(), sh.disk_of.get(k).cloned())).collect();

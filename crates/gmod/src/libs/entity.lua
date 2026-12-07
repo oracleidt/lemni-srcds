@@ -798,7 +798,7 @@ function PlayerMeta:IsBot()
 	E.ISBOT[self] = c
 	return c
 end
-function PlayerMeta:IsListenServerHost() local c = GetConVar("lemni_superadmin_host") return c and c:GetBool() and self:IsSuperAdmin() or false end
+do local busy = false function PlayerMeta:IsListenServerHost() if busy then return false end local c = GetConVar("lemni_superadmin_host") if not (c and c:GetBool()) then return false end busy = true local ok, r = pcall(self.IsSuperAdmin, self) busy = false return ok and r == true end end
 function PlayerMeta:Ping() local _, _, _, _, _, p = pinfo(self) return p or 0 end
 function PlayerMeta:TimeConnected() local _, _, _, _, _, _, t = pinfo(self) return t and (SysTime() - t) or 0 end
 function PlayerMeta:IsConnected() return valid(self) end

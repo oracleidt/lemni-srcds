@@ -15,6 +15,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 static FROZEN: AtomicBool = AtomicBool::new(false);
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn bump_generation() {
+    GENERATION.fetch_add(1, Ordering::AcqRel);
+}
+
+pub(crate) fn generation() -> u64 {
+    GENERATION.load(Ordering::Acquire)
+}
 
 pub fn set_frozen(on: bool) {
     FROZEN.store(on, Ordering::Relaxed);
@@ -103,11 +112,12 @@ pub struct Mount {
     pub tag: Tag,
     pub source: Source,
     adirs: OnceLock<HashMap<String, bool>>,
+    alist: parking_lot::Mutex<HashMap<String, std::sync::Arc<(Vec<String>, Vec<String>)>>>,
 }
 
 impl Mount {
     pub fn new(name: String, tag: Tag, source: Source) -> Self {
-        Self { name, tag, source, adirs: OnceLock::new() }
+        Self { name, tag, source, adirs: OnceLock::new(), alist: parking_lot::Mutex::new(HashMap::new()) }
     }
 
     fn archive_dirs(&self) -> &HashMap<String, bool> {
@@ -161,12 +171,15 @@ impl Mount {
     }
 
     pub fn exists(&self, path: &str) -> bool {
-        let p = normalize(path);
+        self.exists_norm(&normalize(path))
+    }
+
+    pub fn exists_norm(&self, p: &str) -> bool {
         match &self.source {
-            Source::Dir(d) => d.contains(&p),
-            Source::Vpk(v) => v.entries.contains_key(&p),
-            Source::Gma(g) => g.files.contains_key(&p),
-            Source::Zip(z) => z.entries.contains_key(&p),
+            Source::Dir(d) => d.contains(p),
+            Source::Vpk(v) => v.entries.contains_key(p),
+            Source::Gma(g) => g.files.contains_key(p),
+            Source::Zip(z) => z.entries.contains_key(p),
         }
     }
 
@@ -200,33 +213,50 @@ impl Mount {
     pub fn list(&self, dir: &str, files: &mut BTreeSet<String>, dirs: &mut BTreeSet<String>) {
         let d = normalize(dir);
         let prefix = if d.is_empty() { String::new() } else { format!("{d}/") };
-        let mut scan = |keys: &mut dyn Iterator<Item = &String>| {
-            for k in keys {
-                if let Some(rest) = k.strip_prefix(&prefix) {
-                    match rest.find('/') {
-                        Some(i) => {
-                            dirs.insert(rest[..i].to_string());
-                        }
-                        None => {
-                            files.insert(rest.to_string());
-                        }
-                    }
-                }
-            }
-        };
-        if !matches!(self.source, Source::Dir(_)) && !d.is_empty() && !self.archive_dirs().contains_key(&d) {
+        if let Source::Dir(di) = &self.source {
+            di.list(&d, files, dirs);
             return;
         }
-        match &self.source {
-            Source::Dir(di) => di.list(&d, files, dirs),
-            Source::Vpk(v) => scan(&mut v.entries.keys()),
-            Source::Gma(g) => scan(&mut g.files.keys()),
-            Source::Zip(z) => scan(&mut z.entries.keys()),
+        if !d.is_empty() && !self.archive_dirs().contains_key(&d) {
+            return;
         }
+        let cached = self.alist.lock().get(&d).cloned();
+        let entry = match cached {
+            Some(e) => e,
+            None => {
+                let mut f = BTreeSet::new();
+                let mut s = BTreeSet::new();
+                let mut scan = |keys: &mut dyn Iterator<Item = &String>| {
+                    for k in keys {
+                        if let Some(rest) = k.strip_prefix(&prefix) {
+                            match rest.find('/') {
+                                Some(i) => {
+                                    s.insert(rest[..i].to_string());
+                                }
+                                None => {
+                                    f.insert(rest.to_string());
+                                }
+                            }
+                        }
+                    }
+                };
+                match &self.source {
+                    Source::Vpk(v) => scan(&mut v.entries.keys()),
+                    Source::Gma(g) => scan(&mut g.files.keys()),
+                    Source::Zip(z) => scan(&mut z.entries.keys()),
+                    Source::Dir(_) => {}
+                }
+                let e = std::sync::Arc::new((f.into_iter().collect::<Vec<_>>(), s.into_iter().collect::<Vec<_>>()));
+                self.alist.lock().insert(d.clone(), e.clone());
+                e
+            }
+        };
+        files.extend(entry.0.iter().cloned());
+        dirs.extend(entry.1.iter().cloned());
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PathId {
     Game,
     Mod,
@@ -295,9 +325,18 @@ impl PathId {
     }
 }
 
+type Located = Option<(Arc<Mount>, String)>;
+
 #[derive(Default)]
 pub struct Vfs {
-    mounts: RwLock<Vec<Arc<Mount>>>,
+    mounts: RwLock<Arc<Vec<Arc<Mount>>>>,
+    lcache: parking_lot::Mutex<HashMap<(PathId, String), (Located, std::time::Instant, u64)>>,
+    dcache: parking_lot::Mutex<HashMap<(PathId, String), (bool, std::time::Instant, u64)>>,
+    fcache: parking_lot::Mutex<HashMap<(PathId, String), (Arc<(Vec<String>, Vec<String>)>, std::time::Instant, u64)>>,
+}
+
+fn mutable_path(p: &str) -> bool {
+    matches!(p.split('/').next().unwrap_or(""), "data" | "cfg" | "settings" | "addons" | "download" | "cache")
 }
 
 impl Vfs {
@@ -306,19 +345,28 @@ impl Vfs {
     }
 
     pub fn mount(&self, m: Mount) {
-        self.mounts.write().push(Arc::new(m));
+        Arc::make_mut(&mut *self.mounts.write()).push(Arc::new(m));
+        self.lcache.lock().clear();
+        self.dcache.lock().clear();
+        self.fcache.lock().clear();
     }
 
     pub fn mount_front(&self, m: Mount) {
-        self.mounts.write().insert(0, Arc::new(m));
+        Arc::make_mut(&mut *self.mounts.write()).insert(0, Arc::new(m));
+        self.lcache.lock().clear();
+        self.dcache.lock().clear();
+        self.fcache.lock().clear();
     }
 
     pub fn unmount(&self, name: &str) {
-        self.mounts.write().retain(|m| m.name != name);
+        Arc::make_mut(&mut *self.mounts.write()).retain(|m| m.name != name);
+        self.lcache.lock().clear();
+        self.dcache.lock().clear();
+        self.fcache.lock().clear();
     }
 
     pub fn mounts(&self) -> Vec<Arc<Mount>> {
-        self.mounts.read().clone()
+        (**self.mounts.read()).clone()
     }
 
     pub fn mount_dir(&self, name: &str, tag: Tag, root: impl AsRef<Path>) -> std::io::Result<()> {
@@ -387,6 +435,11 @@ impl Vfs {
     }
 
     pub fn read(&self, path: &str, id: PathId) -> Option<Vec<u8>> {
+        let (m, cand) = self.locate(path, id)?;
+        if let Some(d) = m.read(&cand) {
+            return Some(d);
+        }
+        self.lcache.lock().clear();
         let ms = self.mounts.read().clone();
         for cand in Self::candidates(path, id) {
             for m in ms.iter().filter(|m| id.accepts(m)) {
@@ -404,15 +457,34 @@ impl Vfs {
     }
 
     pub fn locate(&self, path: &str, id: PathId) -> Option<(Arc<Mount>, String)> {
-        let ms = self.mounts.read().clone();
-        for cand in Self::candidates(path, id) {
-            for m in ms.iter().filter(|m| id.accepts(m)) {
-                if m.exists(&cand) {
-                    return Some((m.clone(), cand));
+        let cands = Self::candidates(path, id);
+        let cacheable = !matches!(id, PathId::Data | PathId::Write | PathId::Download) && !cands.iter().any(|c| mutable_path(c));
+        let key = if cacheable { Some((id, normalize(path))) } else { None };
+        if let Some(k) = &key {
+            if let Some((r, t, g)) = self.lcache.lock().get(k) {
+                if *g == generation() && t.elapsed() < std::time::Duration::from_secs(3) {
+                    return r.clone();
                 }
             }
         }
-        None
+        let ms = self.mounts.read().clone();
+        let mut found = None;
+        'outer: for cand in cands {
+            for m in ms.iter().filter(|m| id.accepts(m)) {
+                if m.exists_norm(&cand) {
+                    found = Some((m.clone(), cand));
+                    break 'outer;
+                }
+            }
+        }
+        if let Some(k) = key {
+            let mut c = self.lcache.lock();
+            if c.len() > 200_000 {
+                c.clear();
+            }
+            c.insert(k, (found.clone(), std::time::Instant::now(), generation()));
+        }
+        found
     }
 
     pub fn exists(&self, path: &str, id: PathId) -> bool {
@@ -428,8 +500,26 @@ impl Vfs {
     }
 
     pub fn is_dir(&self, path: &str, id: PathId) -> bool {
+        let cands = Self::candidates(path, id);
+        let cacheable = !matches!(id, PathId::Data | PathId::Write | PathId::Download) && !cands.iter().any(|c| mutable_path(c));
+        let key = if cacheable { Some((id, normalize(path))) } else { None };
+        if let Some(k) = &key {
+            if let Some((r, t, g)) = self.dcache.lock().get(k) {
+                if *g == generation() && t.elapsed() < std::time::Duration::from_secs(3) {
+                    return *r;
+                }
+            }
+        }
         let ms = self.mounts.read().clone();
-        Self::candidates(path, id).iter().any(|c| ms.iter().filter(|m| id.accepts(m)).any(|m| m.is_dir(c)))
+        let r = cands.iter().any(|c| ms.iter().filter(|m| id.accepts(m)).any(|m| m.is_dir(c)));
+        if let Some(k) = key {
+            let mut c = self.dcache.lock();
+            if c.len() > 200_000 {
+                c.clear();
+            }
+            c.insert(k, (r, std::time::Instant::now(), generation()));
+        }
+        r
     }
 
     pub fn size(&self, path: &str, id: PathId) -> Option<u64> {
@@ -446,10 +536,19 @@ impl Vfs {
             Some(i) => (&pat[..i], &pat[i + 1..]),
             None => ("", pat.as_str()),
         };
+        let prefixes: &[&str] = if id == PathId::Lua { &["lua/", "gamemodes/"] } else { id.prefixes() };
+        let cacheable = !matches!(id, PathId::Data | PathId::Write | PathId::Download) && !prefixes.iter().any(|pre| mutable_path(&format!("{pre}{dir}")));
+        let key = (id, pat.clone());
+        if cacheable {
+            if let Some((r, t, g)) = self.fcache.lock().get(&key) {
+                if *g == generation() && t.elapsed() < std::time::Duration::from_secs(3) {
+                    return (r.0.clone(), r.1.clone());
+                }
+            }
+        }
         let mut files = BTreeSet::new();
         let mut dirs = BTreeSet::new();
         let ms = self.mounts.read().clone();
-        let prefixes: &[&str] = if id == PathId::Lua { &["lua/", "gamemodes/"] } else { id.prefixes() };
         for pre in prefixes {
             let full = format!("{pre}{dir}");
             let full = full.trim_end_matches('/');
@@ -461,6 +560,13 @@ impl Vfs {
         let f: Vec<String> = files.into_iter().filter(|n| wildcard(mask, &n.to_ascii_lowercase()) && seen.insert(n.to_ascii_lowercase())).collect();
         let mut seen = std::collections::HashSet::new();
         let d: Vec<String> = dirs.into_iter().filter(|n| wildcard(mask, &n.to_ascii_lowercase()) && seen.insert(n.to_ascii_lowercase())).collect();
+        if cacheable {
+            let mut c = self.fcache.lock();
+            if c.len() > 20_000 {
+                c.clear();
+            }
+            c.insert(key, (Arc::new((f.clone(), d.clone())), std::time::Instant::now(), generation()));
+        }
         (f, d)
     }
 }

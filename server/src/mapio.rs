@@ -274,6 +274,7 @@ impl Server {
         for c in self.clients.iter_mut().flatten() {
             c.signon = 2;
             c.snapshot_tick = None;
+            c.signon_rec = None;
             c.frames.clear();
             c.tables_tick = 0;
             c.table_acked = 0;
