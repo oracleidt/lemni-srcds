@@ -1292,7 +1292,7 @@ impl Server {
             let d = g.dispcol.clone();
             (cm, crate::trace::movement_solids_cached(&mut g), d)
         };
-        let disp_fn = move |s: [f32; 3], e: [f32; 3], mn: [f32; 3], mx: [f32; 3]| disp.as_ref().and_then(|d| d.sweep(s, e, mn, mx));
+        let disp_fn = move |s: [f32; 3], e: [f32; 3], mn: [f32; 3], mx: [f32; 3]| disp.as_ref().and_then(|d| d.sweep_player(s, e, mn, mx));
         if self.cmd_fns.as_ref().is_none_or(|c| c.0 != self.tick) {
             self.cmd_fns = self.lua.as_ref().and_then(|rt| {
                 let env = gmod::ienv(&rt.lua);
@@ -1472,6 +1472,9 @@ impl Server {
             if in_vehicle_now {
                 noclip_req = false;
             }
+            if noclip_req {
+                self.noclip_toggle(slot);
+            }
             if c.impulse != 0 && !noclip_req {
                 impulses.push(c.impulse);
             }
@@ -1568,9 +1571,6 @@ impl Server {
                         Err(e) => rt.report_error(&e),
                     }
                 }
-            }
-            if noclip_req {
-                self.noclip_toggle(slot);
             }
         }
         if let Some((rt, _, _, _)) = &lua {

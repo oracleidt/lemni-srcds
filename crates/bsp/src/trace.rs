@@ -200,6 +200,17 @@ impl CollisionModel {
             let head = m.head_node;
             if start == end {
                 self.test_position(head, &mut w);
+                if model == 0 && !w.res.startsolid {
+                    if let Some(l) = self.leaf_at(w.cstart) {
+                        if l.contents & mask & crate::CONTENTS_SOLID != 0 {
+                            w.res.startsolid = true;
+                            w.res.allsolid = true;
+                            w.res.fraction = 0.0;
+                            w.res.fraction_left_solid = 1.0;
+                            w.res.contents = l.contents;
+                        }
+                    }
+                }
             } else {
                 let cs = w.cstart;
                 let ce = [cs[0] + w.delta[0], cs[1] + w.delta[1], cs[2] + w.delta[2]];

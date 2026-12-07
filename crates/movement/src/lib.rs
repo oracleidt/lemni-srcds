@@ -422,8 +422,14 @@ impl<'a> Mover<'a> {
         let mut r = self.cm.trace(start, end, self.mins, self.maxs, mask);
         if let Some(x) = self.extra {
             if !r.allsolid && mask & bsp::CONTENTS_SOLID != 0 {
-                if let Some((f, n, _)) = x(start, end, self.mins, self.maxs) {
-                    if f < r.fraction {
+                if let Some((f, n, ss)) = x(start, end, self.mins, self.maxs) {
+                    if ss {
+                        r.startsolid = true;
+                        r.allsolid = true;
+                        r.fraction = 0.0;
+                        r.endpos = start;
+                        r.contents = bsp::CONTENTS_SOLID;
+                    } else if f < r.fraction {
                         r.fraction = f;
                         r.normal = n;
                         r.contents = bsp::CONTENTS_SOLID;

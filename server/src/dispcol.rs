@@ -1111,6 +1111,11 @@ impl DispCollision {
         }
         Some((h.fraction, h.normal, false))
     }
+
+    pub fn sweep_player(&self, start: [f32; 3], end: [f32; 3], mins: [f32; 3], maxs: [f32; 3]) -> Option<(f32, [f32; 3], bool)> {
+        let h = self.trace(start, end, mins, maxs)?;
+        Some((if h.startsolid { 0.0 } else { h.fraction }, h.normal, h.startsolid))
+    }
 }
 
 thread_local! {
