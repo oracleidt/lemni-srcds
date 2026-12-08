@@ -204,6 +204,10 @@ impl Game {
                 }
             }
             if def.name == "CPredictedViewModel" {
+                if geti("m_fEffects") & EF_NODRAW != 0 {
+                    mode[idx] = TRANSMIT_NEVER;
+                    continue;
+                }
                 mode[idx] = TRANSMIT_OWNER;
                 owner[idx] = match handle_idx(geti("m_hOwner")) {
                     Some(o) if o >= 1 && o <= np => o as u16,

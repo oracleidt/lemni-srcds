@@ -19,6 +19,7 @@ const WATER_LIN_DRAG: f32 = 1.0;
 const WATER_ANG_DRAG: f32 = 2.0;
 const JOINT_SUBSTEPS: usize = 3;
 const CONTACT_SKIN: f32 = 0.25;
+const PROP_SOFT_CCD: f32 = 48.0;
 const WELD_MASS_RATIO: f32 = 20.0;
 const POUNDS_TO_KILOGRAMS: f32 = 0.45359237;
 const SOURCE_PHYSICS_INTERVAL: f32 = 0.015;
@@ -256,6 +257,7 @@ struct Hooks<'a> {
     cgroup: &'a HashMap<RigidBodyHandle, i32>,
     players: &'a HashMap<RigidBodyHandle, PlayerCtl>,
     player_ignore: &'a HashSet<RigidBodyHandle>,
+    player_pen: &'a HashSet<(RigidBodyHandle, RigidBodyHandle)>,
     wheels: &'a HashMap<RigidBodyHandle, RigidBodyHandle>,
     slick: &'a HashSet<RigidBodyHandle>,
     terrain_recovery: &'a terrain_recovery::TerrainRecovery,
@@ -297,7 +299,7 @@ impl PhysicsHooks for Hooks<'_> {
                     return None;
                 }
                 let (pc, other) = if let Some(c) = pa { (c, b) } else { (pb.unwrap(), a) };
-                if !pc.enabled || self.player_ignore.contains(&other) {
+                if !pc.enabled || self.player_ignore.contains(&other) || self.player_pen.contains(&ordered(a, b)) {
                     return None;
                 }
                 if let Some(ob) = ctx.bodies.get(other) {
@@ -350,6 +352,7 @@ pub struct PhysWorld {
     shadows: HashMap<RigidBodyHandle, (ShadowParams, f32)>,
     players: HashMap<RigidBodyHandle, PlayerCtl>,
     player_ignore: HashSet<RigidBodyHandle>,
+    player_pen: HashSet<(RigidBodyHandle, RigidBodyHandle)>,
     cgroup: HashMap<RigidBodyHandle, i32>,
     wheels: HashMap<RigidBodyHandle, RigidBodyHandle>,
     weld_boost: HashMap<ImpulseJointHandle, RigidBodyHandle>,
@@ -410,6 +413,7 @@ impl PhysWorld {
             shadows: HashMap::default(),
             players: HashMap::default(),
             player_ignore: HashSet::default(),
+            player_pen: HashSet::default(),
             cgroup: HashMap::default(),
             wheels: HashMap::default(),
             weld_boost: HashMap::default(),
@@ -739,6 +743,7 @@ impl PhysWorld {
         .pose(make_pose(pos, ang))
         .linear_damping(params.damping.max(0.0))
         .angular_damping(params.rot_damping.max(0.0))
+        .soft_ccd_prediction(if motion == MotionType::Dynamic { PROP_SOFT_CCD * INCHES_TO_METERS } else { 0.0 })
         .user_data(user_data as u128)
         .build();
         let h = self.world.insert_body(rb);
@@ -2016,6 +2021,7 @@ impl PhysWorld {
             return;
         }
         self.update_terrain_recovery(dt);
+        self.update_player_penetration();
         let idle = self.world.islands.active_bodies().next().is_none()
             && self.world.bodies.modified_handles().next().is_none()
             && !self.world.colliders.has_pending_changes()
@@ -2062,7 +2068,7 @@ impl PhysWorld {
             self.apply_players(sub);
             self.pre_substep(sub);
             self.update_tension_springs();
-            let hooks = Hooks { pairs: &self.nocollide, cgroup: &self.cgroup, players: &self.players, player_ignore: &self.player_ignore, wheels: &self.wheels, slick: &self.slick, terrain_recovery: &self.terrain_recovery, world_body: self.world_body, player_overlap_dt: dt };
+            let hooks = Hooks { pairs: &self.nocollide, cgroup: &self.cgroup, players: &self.players, player_ignore: &self.player_ignore, player_pen: &self.player_pen, wheels: &self.wheels, slick: &self.slick, terrain_recovery: &self.terrain_recovery, world_body: self.world_body, player_overlap_dt: dt };
             self.world.physics_pipeline.step(
                 self.world.gravity,
                 &self.world.integration_parameters,

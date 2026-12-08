@@ -368,6 +368,23 @@ impl Server {
                 }
             }
             let dt = dt.min(0.1);
+            const PSI: f32 = 0.015;
+            let dt = if dt > 0.0 {
+                let ph = g.phys.as_mut().unwrap();
+                ph.psi_accum = (ph.psi_accum + dt).min(0.1 + PSI);
+                let steps = ((ph.psi_accum + 1e-5) / PSI).floor();
+                ph.psi_accum = (ph.psi_accum - steps * PSI).max(0.0);
+                steps * PSI
+            } else {
+                0.0
+            };
+            if dt <= 0.0 && !sim.is_some_and(|s| s.paused) {
+                drop(g);
+                if let Some(rt) = &self.lua {
+                    rt.physenv_sync(gravity, started.elapsed().as_secs_f32());
+                }
+                return;
+            }
             let t0 = Instant::now();
             g.vehicles_pre_step(dt);
             g.players_vphys_pre(dt.max(1e-4));

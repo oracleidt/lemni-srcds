@@ -143,6 +143,8 @@ fn sweep_parts<'a>(parts: impl Iterator<Item = (&'a SharedShape, &'a Pose)>, sta
     best
 }
 
+const PLAYER_PENETRATION_DEPTH: f32 = 2.0;
+
 fn side_overlap_normal(manifolds: &[ContactManifold], flip: bool) -> Option<(Vector, f32)> {
     manifolds.iter()
         .filter(|m| m.data.normal.z.abs() < 0.7)
@@ -504,6 +506,54 @@ impl PhysWorld {
             }
             many if many.iter().any(|&normal| velocity.dot(normal) > 0.0) => Vector::ZERO,
             _ => velocity,
+        }
+    }
+
+    pub(super) fn update_player_penetration(&mut self) {
+        if self.players.is_empty() {
+            self.player_pen.clear();
+            return;
+        }
+        let deep = PLAYER_PENETRATION_DEPTH * INCHES_TO_METERS;
+        let mut found = Vec::new();
+        for (&handle, ctl) in &self.players {
+            if !ctl.enabled {
+                continue;
+            }
+            let Some(shadow) = self.world.bodies.get(handle) else { continue };
+            for &collider in shadow.colliders() {
+                for pair in self.world.narrow_phase.contact_pairs_with(collider) {
+                    let Some(rigid) = pair.rigid() else { continue };
+                    let other_collider = if pair.collider1 != collider { pair.collider1 } else { pair.collider2 };
+                    let Some(other) = self.world.colliders.get(other_collider).and_then(|c| c.parent()) else { continue };
+                    if self.players.contains_key(&other) || !self.world.bodies.get(other).is_some_and(|b| b.is_dynamic()) {
+                        continue;
+                    }
+                    let depth = rigid.manifolds.iter().flat_map(|m| m.points.iter()).map(|pt| -pt.dist).fold(0.0f32, f32::max);
+                    if depth > deep {
+                        found.push(super::ordered(handle, other));
+                    }
+                }
+            }
+        }
+        self.player_pen.extend(found);
+        if self.player_pen.is_empty() {
+            return;
+        }
+        let pairs: Vec<_> = self.player_pen.iter().copied().collect();
+        for (a, b) in pairs {
+            let (Some(ba), Some(bb)) = (self.world.bodies.get(a), self.world.bodies.get(b)) else {
+                self.player_pen.remove(&(a, b));
+                continue;
+            };
+            let overlapping = ba.colliders().iter().filter_map(|&c| self.world.colliders.get(c)).any(|ca| {
+                bb.colliders().iter().filter_map(|&c| self.world.colliders.get(c)).any(|cb| {
+                    matches!(rapier3d::parry::query::contact(ca.position(), ca.shape(), cb.position(), cb.shape(), 0.0), Ok(Some(c)) if c.dist < 0.0)
+                })
+            });
+            if !overlapping {
+                self.player_pen.remove(&(a, b));
+            }
         }
     }
 
