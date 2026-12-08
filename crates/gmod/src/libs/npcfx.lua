@@ -25,6 +25,7 @@ local PLAYER_TABLE = {
 }
 local PROP_TABLE = NPC_TABLE
 local PLAYER_MASS = 85
+local PLAYER_IMPACT_SCALE = 1.3
 local HELD = setmetatable({}, { __mode = "k" })
 local ATTACKER = setmetatable({}, { __mode = "k" })
 local SHADOWED = {}
@@ -151,7 +152,13 @@ local function player_shadow_collision(ply, other, px, py, pz, pre_my, post_my, 
 	if ply == physics_attacker(other, 0) then return end
 	local po = other:GetPhysicsObject()
 	if not valid(po) or not po:IsMotionEnabled() then return end
-	local damage = calc_impact(PLAYER_TABLE, PLAYER_MASS, false, other, false, pre_my, post_my, pre_ot, post_ot, 1, false)
+	local pl = len(pre_ot[1], pre_ot[2], pre_ot[3])
+	if pl > 0 then
+		local dx, dy, dz = pre_ot[1] / pl, pre_ot[2] / pl, pre_ot[3] / pl
+		local f = post_ot[1] * dx + post_ot[2] * dy + post_ot[3] * dz
+		if f > 0 then post_ot = { post_ot[1] - dx * f, post_ot[2] - dy * f, post_ot[3] - dz * f } end
+	end
+	local damage = calc_impact(PLAYER_TABLE, PLAYER_MASS, false, other, false, pre_my, post_my, pre_ot, post_ot, PLAYER_IMPACT_SCALE, false)
 	if damage <= 0 then return end
 	local fs = (GetConVarNumber and GetConVarNumber("phys_impactforcescale")) or 1
 	local force = Vector(post_my[1], post_my[2], post_my[3]) * PLAYER_MASS * fs

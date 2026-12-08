@@ -20,6 +20,7 @@ const WATER_ANG_DRAG: f32 = 2.0;
 const JOINT_SUBSTEPS: usize = 3;
 const CONTACT_SKIN: f32 = 0.25;
 const PROP_SOFT_CCD: f32 = 48.0;
+const DYNAMIC_CONTACT_FREQUENCY: f32 = 120.0;
 const WELD_MASS_RATIO: f32 = 20.0;
 const POUNDS_TO_KILOGRAMS: f32 = 0.45359237;
 const SOURCE_PHYSICS_INTERVAL: f32 = 0.015;
@@ -384,6 +385,9 @@ pub struct PhysWorld {
     broken: Vec<BrokenConstraint>,
     bsp: Option<BspCollision>,
     world_colliders: Vec<ColliderHandle>,
+    brush_colliders: HashSet<ColliderHandle>,
+    recovery_hulls: Vec<(Aabb, SharedShape)>,
+    recovery_grid: HashMap<(i32, i32, i32), Vec<u32>>,
     max_linear_speed: f32,
     max_angular_speed: f32,
     substep_dt: f32,
@@ -403,6 +407,7 @@ impl PhysWorld {
         let mut world = PhysicsWorld::new();
         world.gravity = to_m([0.0, 0.0, -600.0]);
         world.integration_parameters.dt = 1.0 / 66.0;
+        world.integration_parameters.contact_softness = rapier3d::dynamics::SpringCoefficients::new(DYNAMIC_CONTACT_FREQUENCY, 10.0);
         let world_body = world.insert_body(RigidBodyBuilder::fixed().user_data(0).build());
         let mut bodies = HashMap::default();
         bodies.insert(
@@ -445,6 +450,9 @@ impl PhysWorld {
             broken: Vec::new(),
             bsp: None,
             world_colliders: Vec::new(),
+            brush_colliders: HashSet::default(),
+            recovery_hulls: Vec::new(),
+            recovery_grid: HashMap::default(),
             max_linear_speed: 4000.0,
             max_angular_speed: 7_272.728,
             substep_dt: 1.0 / 66.0,
@@ -526,6 +534,33 @@ impl PhysWorld {
         }
         self.texinfo_surface = texinfo_surface;
         let mut shapes: Vec<(SharedShape, u16)> = Vec::new();
+        self.brush_colliders.clear();
+        self.recovery_hulls.clear();
+        self.recovery_grid.clear();
+        if self.world_mode == WorldMode::TriMesh {
+            if let Some(m) = col.models.first() {
+                for hull in &m.hulls {
+                    if let Some(s) = hull_to_shape(hull).shared() {
+                        let aabb = s.compute_aabb(&Pose::IDENTITY);
+                        let (lo, hi) = (recovery_cell(aabb.mins), recovery_cell(aabb.maxs));
+                        let span = (hi.0 - lo.0 + 1) as i64 * (hi.1 - lo.1 + 1) as i64 * (hi.2 - lo.2 + 1) as i64;
+                        let id = self.recovery_hulls.len() as u32;
+                        if span <= 4096 {
+                            for x in lo.0..=hi.0 {
+                                for y in lo.1..=hi.1 {
+                                    for z in lo.2..=hi.2 {
+                                        self.recovery_grid.entry((x, y, z)).or_default().push(id);
+                                    }
+                                }
+                            }
+                        } else {
+                            self.recovery_grid.entry((i32::MIN, 0, 0)).or_default().push(id);
+                        }
+                        self.recovery_hulls.push((aabb, s));
+                    }
+                }
+            }
+        }
         match self.world_mode {
             WorldMode::TriMesh => {
                 if let Some(m) = col.models.first() {
@@ -548,6 +583,7 @@ impl PhysWorld {
                 }
             }
         }
+        let brush_count = shapes.len();
         let (dv, di, mut dt) = col.displacement_mesh_tex();
         for t in dt.iter_mut() {
             if *t >= 0 {
@@ -565,13 +601,16 @@ impl PhysWorld {
                 }
             }
         }
-        for (s, surf) in shapes {
+        for (k, (s, surf)) in shapes.into_iter().enumerate() {
             let c = self.surface_collider(ColliderBuilder::new(s), surf)
                 .restitution_combine_rule(CoefficientCombineRule::WorldGeometricMean)
                 .collision_groups(InteractionGroups::new(Group::GROUP_31, Group::ALL, rapier3d::geometry::InteractionTestMode::And))
                 .build();
             let h = self.insert_collider(c, self.world_body);
             self.world_colliders.push(h);
+            if k < brush_count && !self.recovery_hulls.is_empty() {
+                self.brush_colliders.insert(h);
+            }
         }
         self.bsp = Some(col);
     }
@@ -2768,6 +2807,36 @@ fn compound_drag_basis(colliders: &ColliderSet, b: &RigidBody) -> ([f32; 3], [f3
     match out {
         Some((mn, mx)) => drag_from_extents(mx - mn, [1.0; 3]),
         None => ([0.0; 3], [0.0; 3]),
+    }
+}
+
+const RECOVERY_CELL: f32 = 512.0 * INCHES_TO_METERS;
+
+fn recovery_cell(p: Vector) -> (i32, i32, i32) {
+    ((p.x / RECOVERY_CELL).floor() as i32, (p.y / RECOVERY_CELL).floor() as i32, (p.z / RECOVERY_CELL).floor() as i32)
+}
+
+impl PhysWorld {
+    pub(crate) fn recovery_hulls_near(&self, bounds: &Aabb) -> Vec<u32> {
+        let (lo, hi) = (recovery_cell(bounds.mins), recovery_cell(bounds.maxs));
+        let mut out: Vec<u32> = self.recovery_grid.get(&(i32::MIN, 0, 0)).cloned().unwrap_or_default();
+        let span = (hi.0 - lo.0 + 1) as i64 * (hi.1 - lo.1 + 1) as i64 * (hi.2 - lo.2 + 1) as i64;
+        if span > 512 {
+            return (0..self.recovery_hulls.len() as u32).collect();
+        }
+        for x in lo.0..=hi.0 {
+            for y in lo.1..=hi.1 {
+                for z in lo.2..=hi.2 {
+                    if let Some(v) = self.recovery_grid.get(&(x, y, z)) {
+                        out.extend_from_slice(v);
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out.retain(|&i| self.recovery_hulls[i as usize].0.intersects(bounds));
+        out
     }
 }
 

@@ -118,15 +118,54 @@ impl PhysWorld {
         {
             return None;
         }
-        let is_world = |_: ColliderHandle, collider: &Collider| collider.parent() == Some(self.world_body);
+        let is_world = |h: ColliderHandle, collider: &Collider| collider.parent() == Some(self.world_body) && !self.brush_colliders.contains(&h);
         let filter = QueryFilter::default().predicate(&is_world);
-        body.colliders().iter().filter_map(|&id| self.world.colliders.get(id))
+        let parts: Vec<(Pose, &Collider)> = body.colliders().iter().filter_map(|&id| self.world.colliders.get(id))
             .filter(|collider| collider.is_enabled() && !collider.is_sensor() && polyhedral(collider.shape()))
-            .flat_map(|collider| {
-                let pose = *body.position() * collider.position_wrt_parent().copied().unwrap_or(Pose::IDENTITY);
-                self.world.intersect_shape(pose, collider.shape(), filter)
-                    .flat_map(move |(_, surface)| overlap_normals(pose, collider.shape(), surface))
-            })
+            .map(|collider| (*body.position() * collider.position_wrt_parent().copied().unwrap_or(Pose::IDENTITY), collider))
+            .collect();
+        let mut surfaces: Vec<(f32, Vector)> = Vec::new();
+        let mut solid: Vec<Vector> = Vec::new();
+        for (pose, collider) in &parts {
+            surfaces.extend(self.world.intersect_shape(*pose, collider.shape(), filter).flat_map(|(_, surface)| overlap_normals(*pose, collider.shape(), surface)));
+            let bounds = collider.shape().compute_aabb(pose);
+            for i in self.recovery_hulls_near(&bounds) {
+                let hull = &self.recovery_hulls[i as usize].1;
+                if let Ok(Some(hit)) = contact(pose, collider.shape(), &Pose::IDENTITY, hull.as_ref(), 0.0) {
+                    if hit.dist < 0.0 && !solid.iter().any(|n| n.dot(hit.normal2) > 0.999) {
+                        solid.push(hit.normal2);
+                    }
+                }
+            }
+        }
+        if !solid.is_empty() {
+            let mut candidates = solid.clone();
+            if !candidates.iter().any(|n| n.z > 0.999) {
+                candidates.push(Vector::Z);
+            }
+            for (_, n) in &surfaces {
+                if !candidates.iter().any(|c| c.dot(*n) > 0.999) {
+                    candidates.push(*n);
+                }
+            }
+            let base = candidates.len();
+            for i in 0..base {
+                for j in i + 1..base {
+                    let s = candidates[i] + candidates[j];
+                    if s.length_squared() > 1e-4 {
+                        let s = s.normalize();
+                        if !candidates.iter().any(|c| c.dot(s) > 0.999) {
+                            candidates.push(s);
+                        }
+                    }
+                }
+            }
+            return candidates.into_iter()
+                .map(|dir| (self.solid_exit_distance(&parts, dir), dir))
+                .min_by(|a, b| a.0.total_cmp(&b.0).then(b.1.z.total_cmp(&a.1.z)))
+                .map(|(_, dir)| dir);
+        }
+        surfaces.into_iter()
             .fold(Vec::<(f32, Vector)>::new(), |mut acc, (depth, normal)| {
                 match acc.iter_mut().find(|(_, n)| n.dot(normal) > 0.999) {
                     Some(e) => e.0 = e.0.max(depth),
@@ -137,6 +176,40 @@ impl PhysWorld {
             .into_iter()
             .fold(None::<Vector>, |sum, (depth, normal)| Some(sum.unwrap_or(Vector::ZERO) + normal * depth.max(1e-4)))
             .and_then(|sum| (sum.length_squared() > 1e-12).then(|| sum.normalize()))
+    }
+
+    fn solid_exit_distance(&self, parts: &[(Pose, &Collider)], dir: Vector) -> f32 {
+        let mut travel = 0.0f32;
+        for _ in 0..6 {
+            let mut need = travel;
+            for (pose, collider) in parts {
+                let moved = Pose::from_translation(dir * travel) * *pose;
+                let bounds = collider.shape().compute_aabb(&moved);
+                let Some(low) = lowest_along(collider.shape(), &moved, dir) else { continue };
+                for i in self.recovery_hulls_near(&bounds) {
+                    let hull = &self.recovery_hulls[i as usize].1;
+                    let overlapping = matches!(contact(&moved, collider.shape(), &Pose::IDENTITY, hull.as_ref(), 0.0), Ok(Some(hit)) if hit.dist < 0.0);
+                    if !overlapping {
+                        continue;
+                    }
+                    let far = 4096.0 * crate::INCHES_TO_METERS;
+                    let start = Pose::from_translation(dir * far) * moved;
+                    let exit = match rapier3d::parry::query::cast_shapes(&start, -dir, collider.shape(), &Pose::IDENTITY, Vector::ZERO, hull.as_ref(), rapier3d::parry::query::ShapeCastOptions::with_max_time_of_impact(far)) {
+                        Ok(Some(hit)) => (far - hit.time_of_impact).max(0.0),
+                        _ => {
+                            let Some(sm) = hull.as_support_map() else { continue };
+                            (sm.support_point(&Pose::IDENTITY, dir).dot(dir) - low).max(0.0)
+                        }
+                    };
+                    need = need.max(travel + exit + 1e-4);
+                }
+            }
+            if need <= travel + 1e-5 {
+                return travel;
+            }
+            travel = need;
+        }
+        travel
     }
 }
 
@@ -153,10 +226,15 @@ fn overlap_normals(pose: Pose, shape: &dyn Shape, surface: &Collider) -> Vec<(f3
                 return None;
             }
             let normal = triangle.normal()?;
-            let side = (center - triangle.a).dot(normal);
-            let outward = if side >= 0.0 { normal } else { -normal };
+            let outward = if normal.z.abs() >= 0.3 {
+                if normal.z > 0.0 { normal } else { -normal }
+            } else if (center - triangle.a).dot(normal) >= 0.0 {
+                normal
+            } else {
+                -normal
+            };
             let depth = match lowest_along(shape, &relative, outward) {
-                Some(low) => triangle.a.dot(outward) - low,
+                Some(low) => (triangle.a.dot(outward) - low).min(-hit.dist),
                 None => -hit.dist,
             };
             Some((depth, surface_pose.rotation * outward))
