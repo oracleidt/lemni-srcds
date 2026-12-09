@@ -405,10 +405,24 @@ function __lemni_nw2_reset(e) NW2[e] = nil end
 
 local NWVARS = I.NWVARS
 local NWP = setmetatable({}, { __mode = "k" })
+local NWKEY = {}
+local function nwkey(k)
+	if NWKEY[k] then return end
+	NWKEY[k] = true
+	if util and util.AddNetworkString then util.AddNetworkString(k) end
+end
 for _, kind in ipairs({ "Angle", "Bool", "Entity", "Float", "Int", "String", "Vector", "Var" }) do
 	local base = EntityMeta["SetNW" .. kind]
+	local gbase = _G["SetGlobal" .. kind]
+	if gbase then
+		_G["SetGlobal" .. kind] = function(k, v, ...)
+			if k ~= nil then nwkey(tostring(k)) end
+			return gbase(k, v, ...)
+		end
+	end
 	local setter = function(self, k, v)
 		k = tostring(k)
+		if not NWKEY[k] then nwkey(k) end
 		local t = NWVARS[self]
 		local old = t and t[k]
 		local p = NWP[self] and NWP[self][k]

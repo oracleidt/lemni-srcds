@@ -57,6 +57,15 @@ impl StringTable {
         }
     }
 
+    pub fn truncate(&mut self, n: usize) {
+        if n >= self.entries.len() {
+            return;
+        }
+        self.entries.truncate(n);
+        self.changed_tick.truncate(n);
+        self.lookup.retain(|_, v| *v < n);
+    }
+
     pub fn max_entries(&self) -> usize {
         1 << self.max_entries_log2
     }

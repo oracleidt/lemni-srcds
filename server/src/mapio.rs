@@ -124,6 +124,13 @@ impl Server {
             for idx in std::mem::take(&mut st.decals_freed) {
                 g.world.remove(idx);
             }
+        }
+        {
+            let list = std::mem::take(&mut st.static_decals);
+            self.compute_static_decals(&list);
+        }
+        {
+            let mut g = self.game.lock();
             let now = g.curtime;
             g.navblock = crate::navblock::NavBlockState { test_at: Some(now + 1.0), timers: Default::default() };
         }

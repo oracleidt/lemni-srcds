@@ -397,7 +397,6 @@ impl Network {
         for (hi, h) in self.hints.iter_mut().enumerate() {
             if h.node >= 0 && (h.node as usize) < self.nodes.len() {
                 self.nodes[h.node as usize].hint = hi as i32;
-                h.pos = self.nodes[h.node as usize].origin;
                 h.yaw = self.nodes[h.node as usize].yaw;
             } else {
                 h.node = -1;

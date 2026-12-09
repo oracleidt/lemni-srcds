@@ -699,7 +699,7 @@ local BREAK_SOUNDS = { [0] = "Breakable.MatGlass", [1] = "Breakable.MatWood", [2
 local function do_break(e, s, att)
 	if s.broken then return end
 	s.broken = true
-	local mat = s.material or 0
+	local mat = s.brkmat or 0
 	local pos = e:WorldSpaceCenter()
 	local snd = BREAK_SOUNDS[mat]
 	if snd then E.sound({ name = snd, origin = { pos.x, pos.y, pos.z }, entity = 0, level = 75, pitch = 100, volume = 1, channel = 0, flags = 0, dsp = 0 }) end
@@ -725,9 +725,9 @@ local function do_break(e, s, att)
 end
 local BREAKABLE = { input = {} }
 BREAKABLE.init = function(e, s, kv)
-	s.material = kn(kv, "material", 0)
+	s.brkmat = kn(kv, "material", 0)
 	local hp = kn(kv, "health", 0)
-	s.unbreakable = s.material == 7 or (hp <= 0 and CLASSES[e] ~= "func_breakable_surf")
+	s.unbreakable = s.brkmat == 7 or (hp <= 0 and CLASSES[e] ~= "func_breakable_surf")
 	if CLASSES[e] == "func_breakable_surf" and hp <= 0 then hp = 1 end
 	e:SetHealth(hp)
 	setprop(e, "m_iMaxHealth", hp)
@@ -762,6 +762,11 @@ MC.func_breakable_surf = BREAKABLE
 local PHYSBOX = inherit(BREAKABLE, { input = {} })
 PHYSBOX.init = function(e, s, kv)
 	BREAKABLE.init(e, s, kv)
+	if IsValid(e:GetPhysicsObject()) then
+		if e:GetSolid() == 0 then e:SetSolid(SOLID_VPHYSICS or 6) end
+		if e:GetMoveType() == 0 then e:SetMoveType(MOVETYPE_VPHYSICS or 6) end
+	end
+	if e:GetMaxHealth() <= 0 then e:SetMaxHealth(1) end
 	timer.Simple(0, function()
 		if not isvalid(e) then return end
 		local ph = e:GetPhysicsObject()

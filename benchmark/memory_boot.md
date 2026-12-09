@@ -4,17 +4,17 @@
 
 Working set of the server process (RAM in use), same scenes as the other pages. Lower is better.
 
-| Scene | Stock | Lemni 1.1.13 |
+| Scene | Stock | Lemni 1.2.0 |
 |---|---:|---:|
-| Idle, gm_construct, one bot | 185 MB | 155 MB |
-| 300 props settled in a pile | 201 MB | 176 MB |
-| 40 NPCs | 205 to 206 MB | 183 to 190 MB |
-| DarkRP with addons, 100 clients | 325 to 326 MB | 246 to 270 MB |
-| 100 clients and 150 props, run 1 | 309 MB | 249 MB |
-| 100 clients and 150 props, run 2 | 296 MB | 262 MB |
-| 100 clients and 150 props, run 3 | 314 MB | 243 MB |
+| Idle, gm_construct, one bot | 188 MB | 160 MB |
+| 300 props settled in a pile | 201 MB | 180 MB |
+| 40 NPCs | 208 MB | 190 MB to 199 MB |
+| DarkRP with addons, 100 clients | 331 MB to 333 MB | 271 MB to 313 MB |
+| 100 clients and 150 props, run 1 | 311 MB | 311 MB |
+| 100 clients and 150 props, run 2 | 317 MB | 321 MB |
+| 100 clients and 150 props, run 3 | 306 MB | 244 MB |
 
-Lemni uses less memory than stock in every scene, including 40 NPCs since 1.1.13. With 100 clients it used 243 to 262 MB against about 306 MB for stock (average 251 MB), and DarkRP with addons 55 to 80 MB less than stock. Until 1.1.10 Lemni was above stock with many clients because Lua garbage piled up between collections; since 1.1.11 the collector runs a bit more often (`lua_gc_pause = 130`, 1 to 2 points of CPU).
+Lemni uses less memory than stock in almost every scene. With 100 clients it used 244 to 321 MB against 306 to 317 MB for stock: the Windows memory allocator keeps freed pages for a while, so this number moves a lot from run to run. With DarkRP and addons it used 20 to 60 MB less than stock. Since 1.1.11 the Lua garbage collector runs a bit more often (`lua_gc_pause = 130`, 1 to 2 points of CPU) so Lua garbage does not pile up with many players.
 
 ## Boot
 

@@ -163,8 +163,27 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         "create",
         lua.create_function(|lua, (class, server_class, script): (String, Option<String>, Option<String>)| {
             let c = ctx(lua);
-            let name_id = c.shared.lock().pool_string(&class);
+            let (name_id, fresh) = {
+                let sh = c.shared.lock();
+                match sh.peek_string(&class) {
+                    Some(id) => (id, false),
+                    None if sh.net_strings.len() < 4096 => (sh.net_strings.len() as u16, true),
+                    None => (0, false),
+                }
+            };
             let r = c.engine.lock().create(&class, server_class.as_deref(), script.as_deref(), name_id);
+            if fresh {
+                if let Some((i, _)) = r {
+                    if i < 8192 {
+                        let mut sh = c.shared.lock();
+                        let id = sh.pool_string(&class);
+                        if id != name_id {
+                            drop(sh);
+                            let _ = c.engine.lock().set(i, "m_RealClassName", EVal::Int(id as i64));
+                        }
+                    }
+                }
+            }
             Ok(match r {
                 Some((i, s)) => MultiValue::from_vec(vec![Value::Integer(i as i64), Value::Integer(s as i64)]),
                 None => MultiValue::new(),

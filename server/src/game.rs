@@ -450,7 +450,7 @@ impl Game {
         }
         let tick = self.next_stamp();
         let Some(t) = self.tables.tables.get_mut(table) else { return 0 };
-        match t.add(&norm, Some(vec![1]), tick) {
+        match t.add(&norm, Some(vec![if table == TABLE_MODELPRECACHE { 3 } else { 1 }]), tick) {
             Ok(i) => i as i32,
             Err(_) => match t.add(&norm, None, tick) {
                 Ok(i) => i as i32,

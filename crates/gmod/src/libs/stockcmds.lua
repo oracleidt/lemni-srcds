@@ -299,6 +299,7 @@ local function class_report(filter)
 	for _, e in ipairs(ents.GetAll()) do
 		if not filter or filter(e) then
 			local c = e:GetClass()
+			if c == "hint" then c = "ai_hint" elseif c == "network" then c = "ai_network" end
 			counts[c] = (counts[c] or 0) + 1
 			total = total + 1
 		end
@@ -318,7 +319,7 @@ function C.report_entities()
 end
 
 function C.report_simthinklist()
-	local total = class_report(function(e) return e.Think ~= nil end)
+	local total = class_report(function(e) local c = e:GetClass() return c == "scene_manager" or (e.Think ~= nil and e.IsScripted and e:IsScripted()) or e:IsNPC() or e:IsNextBot() end)
 	MsgN("Total " .. total .. " entities (0 empty, " .. total .. " edicts)")
 end
 

@@ -66,6 +66,61 @@ static MSTAT_N: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
 static MSTAT_ITEMS: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
 static MSTAT_BITS: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
 
+static SIGNON_TABLES: std::sync::Mutex<Vec<stringtable::StringTable>> = std::sync::Mutex::new(Vec::new());
+
+fn signon_dump(m: &Msg, signon: u8) {
+    let Some(p) = std::env::var_os("BOT_SIGNON_DUMP") else { return };
+    use std::io::Write;
+    let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) else { return };
+    let hex = |b: &Bits| -> String {
+        let bytes = b.data.len().min(b.bits.div_ceil(8));
+        let mut s = format!("{}b:", b.bits);
+        for x in &b.data[..bytes] {
+            s.push_str(&format!("{:02x}", x));
+        }
+        s
+    };
+    let line = match m {
+        Msg::Tick { .. } | Msg::PacketEntities { .. } => return,
+        Msg::SendTable { needs_decoder, data } => format!("SendTable dec={} {}", needs_decoder, hex(data)),
+        Msg::GameEventList { count, data } => format!("GameEventList {} {}", count, hex(data)),
+        Msg::UserMessage { msg_type, data } => format!("UserMessage {} {}", msg_type, hex(data)),
+        Msg::GModServerToClient(data) => format!("GMod {}", hex(data)),
+        Msg::TempEntities { num, data } => format!("TempEntities {} {}", num, hex(data)),
+        Msg::Sounds { reliable, num_sounds, data } => format!("Sounds {} {} {}", reliable, num_sounds, hex(data)),
+        Msg::GameEvent(data) => format!("GameEvent {}", hex(data)),
+        Msg::CreateStringTable(c) => {
+            let mut tabs = SIGNON_TABLES.lock().unwrap();
+            let id = tabs.len();
+            let mut s = format!("CreateStringTable {} max={} udfixed={:?}", c.name, c.max_entries_log2, c.userdata_fixed);
+            if let Ok(t) = stringtable::StringTable::from_create(id, c) {
+                for (i, e) in t.entries.iter().enumerate() {
+                    let ud = e.userdata.as_deref().map(|u| u.iter().map(|x| format!("{:02x}", x)).collect::<String>()).unwrap_or_default();
+                    s.push_str(&format!("\n  [{}] {} = {}", i, e.string, ud));
+                }
+                tabs.push(t);
+            }
+            s
+        }
+        Msg::UpdateStringTable { table_id, changed, data } => {
+            let mut tabs = SIGNON_TABLES.lock().unwrap();
+            let mut s = format!("UpdateStringTable {} changed={}", table_id, changed);
+            if let Some(t) = tabs.get_mut(*table_id as usize) {
+                let before = t.entries.len();
+                let _ = t.parse_update(&mut data.reader(), *changed as usize);
+                s.push_str(&format!(" ({})", t.name));
+                for (i, e) in t.entries.iter().enumerate().skip(before.min(t.entries.len())) {
+                    let ud = e.userdata.as_deref().map(|u| u.iter().map(|x| format!("{:02x}", x)).collect::<String>()).unwrap_or_default();
+                    s.push_str(&format!("\n  [{}] {} = {}", i, e.string, ud));
+                }
+            }
+            s
+        }
+        other => format!("{:?}", other),
+    };
+    let _ = writeln!(f, "S{} {}", signon, line);
+}
+
 fn mstat_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("BOT_MSTAT").is_some())
@@ -248,6 +303,9 @@ impl Bot {
                 MSTAT_N[i].fetch_add(1, Ordering::Relaxed);
                 MSTAT_ITEMS[i].fetch_add(extra, Ordering::Relaxed);
                 MSTAT_BITS[i].fetch_add((r.pos() - p0) as u64, Ordering::Relaxed);
+            }
+            if self.id == 0 && self.signon < 6 {
+                signon_dump(&m, self.signon);
             }
             match m {
                 Msg::Tick { tick, .. } => self.last_tick = tick,

@@ -4,6 +4,7 @@ pub use ffiapi::{set_direct_engine, set_in_world, set_point_contents, userinfo_c
 mod fswatch;
 pub use libs::game::{CleanupRequest, EventValue, ExtState, PhysEnv, PhysPerformance, PhysSim};
 pub use libs::utilx::{decompress, DECOMPRESS_PROTECT};
+pub use libs::cvars::set_lua_archive_saved;
 pub mod kv;
 mod libs;
 pub mod native;
@@ -59,6 +60,10 @@ pub struct Shared {
 }
 
 impl Shared {
+    pub fn peek_string(&self, name: &str) -> Option<u16> {
+        self.net_lookup.get(&name.to_ascii_lowercase()).copied()
+    }
+
     pub fn pool_string(&mut self, name: &str) -> u16 {
         let key = name.to_ascii_lowercase();
         if let Some(&id) = self.net_lookup.get(&key) {
@@ -86,8 +91,26 @@ pub struct Timer {
 }
 
 #[derive(Default)]
+pub struct OrderHasher(u64);
+
+impl std::hash::Hasher for OrderHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(8) ^ b as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        }
+    }
+    fn write_u64(&mut self, v: u64) {
+        self.0 = v.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+}
+
+#[derive(Default)]
 pub struct TimerStore {
-    map: std::collections::BTreeMap<u64, Timer>,
+    map: std::collections::HashMap<u64, Timer, std::hash::BuildHasherDefault<OrderHasher>>,
+    top: u64,
     ids: HashMap<String, u64>,
     heap: std::collections::BinaryHeap<std::cmp::Reverse<(u64, u64)>>,
 }
@@ -118,6 +141,7 @@ impl TimerStore {
         if t.paused_left.is_none() {
             self.heap.push(std::cmp::Reverse((time_key(t.next), t.order)));
         }
+        self.top = self.top.max(t.order);
         self.map.insert(t.order, t);
         old
     }
@@ -160,11 +184,17 @@ impl TimerStore {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Timer> {
-        self.map.values()
+        let mut v: Vec<&Timer> = self.map.values().collect();
+        v.sort_by_key(|t| t.order);
+        v.into_iter()
     }
 
     pub fn max_order(&self) -> Option<u64> {
-        self.map.keys().next_back().copied()
+        if self.map.is_empty() {
+            None
+        } else {
+            Some(self.top)
+        }
     }
 
     pub fn take_due(&mut self, now: f64, floor: Option<u64>, simple: bool) -> Vec<(u64, Option<String>)> {
@@ -235,7 +265,7 @@ impl Ctx {
         if let mlua::Error::SyntaxError { message, .. } = err {
             self.shared.lock().errors += 1;
             let st = lua_stack(lua, 1);
-            self.print_error(&format!("\n{} {}\n{st}", error_tag(&st), message.trim_end()));
+            self.print_error(&format!("\n{} {}\n{st}\n", error_tag(&st), message.trim_end()));
             return;
         }
         self.report_error(err);
@@ -379,7 +409,7 @@ impl Ctx {
                             h ^= b as u64;
                             h = h.wrapping_mul(0x100000001b3);
                         }
-                        let _ = accel.call::<()>((full.as_str(), format!("{h:016x}")));
+                        let _ = accel.call::<()>((full.as_str(), format!("{h:016x}"), lua.create_string(&data)?));
                     }
                 }
                 Ok(v)

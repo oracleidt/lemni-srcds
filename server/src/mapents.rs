@@ -45,6 +45,7 @@ pub struct MapState {
     pub ent_map: HashMap<usize, usize>,
     pub disabled: std::collections::HashSet<usize>,
     pub network: Option<usize>,
+    pub static_decals: Vec<([f32; 3], String, bool)>,
 }
 
 fn parse_vec(s: &str) -> Option<[f32; 3]> {
@@ -516,16 +517,19 @@ pub fn rebuild_model_precache(game: &mut Game, map: &str, num_models: usize) {
     let mut t = stringtable::StringTable::new(TABLE_MODELPRECACHE, "modelprecache", old.max_entries(), old.userdata_fixed);
     t.filenames = old.filenames;
     let _ = t.add("", Some(vec![0]), 0);
-    let _ = t.add(&format!("maps/{map}.bsp"), Some(vec![1]), 0);
+    let _ = t.add(&format!("maps/{map}.bsp"), Some(vec![3]), 0);
     for i in 1..num_models {
-        let _ = t.add(&format!("*{i}"), Some(vec![1]), 0);
+        let _ = t.add(&format!("*{i}"), Some(vec![3]), 0);
     }
     for e in old.entries.iter() {
         let s = &e.string;
         if s.is_empty() || s.starts_with("maps/") || s.starts_with('*') {
             continue;
         }
-        let _ = t.add(s, Some(vec![1]), 0);
+        let _ = t.add(s, Some(vec![3]), 0);
+        if s.eq_ignore_ascii_case("models/weapons/c_superphyscannon.mdl") {
+            break;
+        }
     }
     game.tables.tables[TABLE_MODELPRECACHE] = t;
 }
@@ -599,6 +603,7 @@ pub fn spawn_map(game: &mut Game, b: &bsp::Bsp, map: &str, vfs: &vfs::Vfs, max_p
         game.world.remove(i);
     }
     let mut decals_freed: Vec<usize> = Vec::new();
+    let mut static_decals: Vec<([f32; 3], String, bool)> = Vec::new();
     for e in &ents {
         let cls = e.classname().to_string();
         let mut me = MapEnt { index: None, classname: cls.clone(), targetname: e.get("targetname").unwrap_or("").to_string(), kv: e.kv.clone() };
@@ -643,8 +648,20 @@ pub fn spawn_map(game: &mut Game, b: &bsp::Bsp, map: &str, vfs: &vfs::Vfs, max_p
                 }
             }
         } else if cls == "infodecal" && e.get("targetname").map(|s| s.is_empty()).unwrap_or(true) {
+            let tex = e.get("texture").unwrap_or("").to_string();
+            let tex_index = if tex.is_empty() { -1 } else { game.decal_precache(&tex) };
             if let Some(idx) = spawn_server_only(game, base) {
                 decals_freed.push(idx);
+            }
+            let flags = e.get("spawnflags").and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(0);
+            let dm = max_players > 1;
+            if tex_index >= 0 && !(dm && flags & 2048 != 0) {
+                let low = e.get("LowPriority").or_else(|| e.get("lowpriority")).and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(0) != 0;
+                static_decals.push((e.vector("origin").unwrap_or([0.0; 3]), tex, low));
+            }
+        } else if cls == "infodecal" {
+            if let Some(tex) = e.get("texture").filter(|t| !t.is_empty()) {
+                game.decal_precache(tex);
             }
         } else if skip_server_only(&cls, e) {
         } else if let Some(idx) = spawn_server_only_for(game, &cls, base) {
@@ -663,6 +680,7 @@ pub fn spawn_map(game: &mut Game, b: &bsp::Bsp, map: &str, vfs: &vfs::Vfs, max_p
         st.ents.push(me);
     }
     st.decals_freed = decals_freed;
+    st.static_decals = static_decals;
     st
 }
 

@@ -57,6 +57,7 @@ static TOKEN: Mutex<Option<String>> = Mutex::new(None);
 static SECURE: AtomicBool = AtomicBool::new(false);
 static LOGGED_ON: AtomicBool = AtomicBool::new(false);
 static LAN: AtomicBool = AtomicBool::new(false);
+static STARTED: AtomicBool = AtomicBool::new(false);
 
 fn state() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -107,16 +108,17 @@ pub fn register(cvars: &cvar::Registry) {
             if ctx.caller.is_some() {
                 return;
             }
+            if LOGGED_ON.load(Ordering::Relaxed) || STARTED.load(Ordering::Relaxed) {
+                crate::conln!("Warning: Game server already logged into steam.  You need to use the sv_setsteamaccount command earlier.");
+                return;
+            }
+            if LAN.load(Ordering::Relaxed) {
+                crate::conln!("Warning: sv_setsteamaccount is not applicable in LAN mode.");
+            }
             let Some(token) = args.first().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
                 crate::conln!("Usage: sv_setsteamaccount <login_token>");
                 return;
             };
-            if LAN.load(Ordering::Relaxed) {
-                crate::conln!("Warning: sv_setsteamaccount is not applicable in LAN mode.");
-            }
-            if LOGGED_ON.load(Ordering::Relaxed) {
-                crate::conln!("Warning: Game server already logged into steam.  You need to use the sv_setsteamaccount command earlier.");
-            }
             *TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(token);
         }),
     );
@@ -210,6 +212,7 @@ fn is_lan_addr(ip: IpAddr) -> bool {
 }
 
 fn init(srv: &mut Server) {
+    STARTED.store(true, Ordering::Relaxed);
     let lan = srv.cvars.int("sv_lan") != 0 || srv.cfg.lan;
     LAN.store(lan, Ordering::Relaxed);
     if lan {

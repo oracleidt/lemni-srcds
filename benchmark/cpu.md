@@ -4,32 +4,36 @@ All numbers are the share of one CPU core used by the server process (100% = one
 
 ## 100 real clients (network benchmark)
 
-100 headless clients connect over the network, move and send commands, with 150 props on the map. Three runs each.
+100 headless clients connect over the network, move and send commands, with 150 props on the map.
 
 | Run | Stock CPU | Lemni CPU | Stock p95 | Lemni p95 |
 |---|---:|---:|---:|---:|
-| 1 | 105.2% | 31.9% | 112.5% | 40.6% |
-| 2 | 105.3% | 32.0% | 110.9% | 42.2% |
-| 3 | 105.4% | 30.2% | 110.9% | 37.5% |
+| 1 | 107.2% | 30.3% | 114.1% | 39.1% |
+| 2 | 105.4% | 30.4% | 114.1% | 35.9% |
+| 3 | 106.0% | 33.0% | 112.5% | 40.6% |
 
-Stock needs a full core to hold 66 ticks per second with 100 players. Lemni holds the same tick rate (66.7) with less than a third of a core, using 20 threads where stock uses 39.
+Stock needs a full core to hold 66 ticks per second with 100 players. Lemni holds the same tick rate with about a third of a core, using 21 threads where stock uses 39.
 
 ## DarkRP with addons
 
-See [darkrp.md](darkrp.md): about 105% to 106% for stock against about 34% to 36% for Lemni with 100 clients.
+See [darkrp.md](darkrp.md).
 
 ## 24 bots
 
-24 bots with `sv_hibernate_think 1`, two runs each.
+24 bots with `sv_hibernate_think 1`.
 
 | Run | Stock | Lemni |
 |---|---:|---:|
-| 1 | 10.7% | 2.4% |
-| 2 | 10.2% | 2.7% |
+| 1 | 10.8% | 2.9% |
+| 2 | 10.7% | 2.6% |
 
 ## Idle
 
-Empty server with one bot: stock 10.0%, Lemni 2.2%.
+Empty server with one bot: stock 12.4%, Lemni 2.4%.
+
+## 3000 frozen props
+
+3000 frozen props on gm_construct, one bot and one connected client. Stock 15.9% to 17.3%, Lemni 6.6% to 6.9%. Since 1.2.0 frozen and sleeping props are not copied back to their entities every tick, so they cost almost nothing and are not resent to players.
 
 ## NPCs, parked vehicles and physics
 

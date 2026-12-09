@@ -877,16 +877,18 @@ do
 		local buf, fstr = __lemni_u8buf, __lemni_ffistring
 		local raw_crc, raw_b64 = util.CRC, util.Base64Encode
 		local tostr = tostring
-		util.CRC = function(s, ...)
+		util.CRC = function(...)
+			local s = ...
 			if type(s) == "string" then return tostr(ccrc(s, #s)) end
-			return raw_crc(s, ...)
+			return raw_crc(...)
 		end
-		util.Base64Encode = function(s, inline, ...)
+		util.Base64Encode = function(...)
+			local s, inline = ...
 			if type(s) == "string" and buf and fstr and (inline == nil or type(inline) == "boolean") then
 				local n = cb64(s, #s, buf, 65536, inline and 1 or 0)
 				if n >= 0 then return fstr(buf, n) end
 			end
-			return raw_b64(s, inline, ...)
+			return raw_b64(...)
 		end
 	end
 	local function const(t, k)

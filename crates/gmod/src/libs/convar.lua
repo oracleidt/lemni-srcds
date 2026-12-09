@@ -22,6 +22,7 @@ local GENP
 local u32ptr = __lemni_u32ptr
 function __lemni_cvar_bind(f) u32ptr = f end
 local VC = {}
+local F32
 local function val(self)
 	local name = NAMES[self]
 	if not GENP then GENP = u32ptr(cv.__GenPtr()) end
@@ -31,7 +32,9 @@ local function val(self)
 	local v, _, _, flags = cv.__Get(name)
 	local text = v or ""
 	local display = bit.band(flags or 0, FCVAR_NEVER_AS_STRING) ~= 0 and "FCVAR_NEVER_AS_STRING" or text
-	c = { g, display, tonumber(text:match("^%s*[-+]?%d*%.?%d+[eE]?[-+]?%d*")) or 0 }
+	F32 = F32 or __lemni_f32
+	local num = tonumber(text:match("^%s*[-+]?%d*%.?%d+[eE]?[-+]?%d*")) or 0
+	c = { g, display, F32 and F32(num) or num }
 	VC[name] = c
 	return c
 end

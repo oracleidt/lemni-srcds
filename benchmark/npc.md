@@ -4,8 +4,8 @@
 
 | Window | Stock CPU | Lemni CPU | Stock RAM | Lemni RAM |
 |---|---:|---:|---:|---:|
-| 1 | 10.4% | 3.1% | 205 MB | 183 MB |
-| 2 | 11.0% | 2.4% | 206 MB | 189 MB |
-| 3 | 11.8% | 2.2% | 206 MB | 190 MB |
+| 1 | 11.2% | 2.6% | 208 MB | 190 MB |
+| 2 | 10.6% | 2.3% | 208 MB | 194 MB |
+| 3 | 10.2% | 2.2% | 208 MB | 199 MB |
 
-Lemni runs the 40 NPCs with about a quarter of the CPU stock needs and about 15 to 20 MB less memory. Since 1.1.13 animation data is loaded on first use and models with the same animations share their tables.
+Lemni runs the 40 NPCs with about a quarter of the CPU stock needs and less memory.

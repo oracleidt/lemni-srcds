@@ -1333,7 +1333,11 @@ local function fire_stop(e, s)
 	fire(e, "OnExtinguished", nil)
 	if hasf(s, 128) then timer.Simple(0, function() if isvalid(e) then e:Remove() end end) end
 end
-FIRE.init = function(e, s) if hasf(s, 4) then set_think(e, s, now() + 0.1) s.autostart = true end end
+FIRE.init = function(e, s)
+	local mn, mx = e:OBBMins(), e:OBBMaxs()
+	if mn == mx then e:SetCollisionBounds(Vector(-8, -8, 0), Vector(8, 8, 8)) end
+	if hasf(s, 4) then set_think(e, s, now() + 0.1) s.autostart = true end
+end
 FIRE.think = function(e, s, t)
 	if s.autostart then s.autostart = nil fire_start(e, s) return end
 	if not s.burning then return end

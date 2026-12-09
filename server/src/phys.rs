@@ -76,6 +76,7 @@ pub struct PhysState {
     pub psi_accum: f32,
     pub shadows: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
     pub mshadows: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
+    pub lua_shadows: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
     pub held: std::collections::HashSet<usize, rustc_hash::FxBuildHasher>,
     pub owner_nc: HashMap<usize, (usize, BodyId, BodyId)>,
     pub pre_key: (u64, u64, usize, usize, usize, usize, usize),
@@ -222,6 +223,7 @@ impl PhysState {
             psi_accum: 0.0,
             shadows: Default::default(),
             mshadows: Default::default(),
+            lua_shadows: Default::default(),
             held: Default::default(),
             owner_nc: HashMap::default(),
             pre_key: (u64::MAX, 0, 0, 0, 0, 0, 0),
@@ -336,6 +338,7 @@ impl Game {
             return -1;
         }
         match self.phys_body(idx) {
+            Some(_) if p.mshadows.contains(&idx) && p.lua_shadows.contains(&idx) => 3,
             Some(_) if p.mshadows.contains(&idx) => 15,
             Some(b) => 1 | if p.world.is_motion_enabled(b) { 2 } else { 0 } | if p.world.is_asleep(b) { 4 } else { 0 },
             None => 0,
@@ -568,6 +571,7 @@ impl Game {
             p.world.enable_collisions(b, false);
         }
         p.mshadows.insert(idx);
+        p.lua_shadows.remove(&idx);
         true
     }
 
@@ -749,25 +753,24 @@ impl Game {
         let broken: Vec<ConstraintId> = p.world.broken_constraints().iter().map(|b| b.id).collect();
         p.broken = p.constraints.iter().filter(|(_, (c, _))| broken.contains(c)).map(|(i, _)| *i).collect();
         let any_active = p.world.any_active();
-        let updates: Vec<(usize, [f32; 3], [f32; 3], [f32; 3])> = p
-            .bodies
-            .iter()
-            .filter(|_| any_active)
-            .filter(|(i, (b, _))| {
-                !p.pre_parented.contains(*i)
-                    && !p.ragdolls.contains_key(*i)
-                    && !p.world.is_asleep(*b)
-                    && p.world.motion_type(*b) == Some(MotionType::Dynamic)
-                    && self.world.ents.get(**i).and_then(Option::as_ref).is_some_and(|entity| {
-                        PhysicsFields::integer(entity, self.physics_fields[entity.class].move_type) != Some(0)
-                    })
-            })
-            .filter_map(|(i, (b, _))| {
-                let (pos, ang) = p.world.get_pos_ang(*b)?;
-                let vel = p.world.get_velocity(*b).unwrap_or([0.0; 3]);
-                Some((*i, pos, ang, vel))
-            })
-            .collect();
+        let mut updates: Vec<(usize, [f32; 3], [f32; 3], [f32; 3])> = Vec::new();
+        if any_active {
+            let mut act: Vec<(usize, BodyId)> = p.world.active_bodies_with_data().filter_map(|(b, ud)| p.bodies.get(&(ud as usize)).filter(|e| e.0 == b).map(|_| (ud as usize, b))).collect();
+            act.sort_unstable_by_key(|x| x.0);
+            for (i, b) in act {
+                if p.pre_parented.contains(&i)
+                    || p.ragdolls.contains_key(&i)
+                    || p.world.is_asleep(b)
+                    || p.world.motion_type(b) != Some(MotionType::Dynamic)
+                    || !self.world.ents.get(i).and_then(Option::as_ref).is_some_and(|entity| PhysicsFields::integer(entity, self.physics_fields[entity.class].move_type) != Some(0))
+                {
+                    continue;
+                }
+                let Some((pos, ang)) = p.world.get_pos_ang(b) else { continue };
+                let vel = p.world.get_velocity(b).unwrap_or([0.0; 3]);
+                updates.push((i, pos, ang, vel));
+            }
+        }
         self.phys_sync_ragdolls();
         for (i, pos, ang, vel) in updates {
             if pos.iter().chain(ang.iter()).any(|v| !v.is_finite()) {
@@ -1019,6 +1022,17 @@ pub fn phys_set(g: &mut Game, idx: usize, key: &str, v: gmod::engine::EVal) -> b
         },
         "physinit_box" => return g.phys_create(idx, "box", [0.0; 3], true),
         "physinit_shadow" => return g.phys_create_shadow(idx),
+        "physinit_mshadow" => {
+            let ok = g.phys_create_model_shadow(idx);
+            if let Some(p) = g.phys.as_mut() {
+                if ok {
+                    p.lua_shadows.insert(idx);
+                } else {
+                    p.lua_shadows.remove(&idx);
+                }
+            }
+            return ok;
+        }
         "physshadow_remove" => {
             if g.phys.as_ref().is_some_and(|p| p.shadows.contains(&idx)) {
                 g.phys_remove(idx);

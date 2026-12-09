@@ -505,13 +505,13 @@ function EntityMeta:GetModel()
 			if c ~= nil then return c end
 			c = E.get(i, "model")
 			if c == "" then return nil end
-			if c ~= nil then E.MSTR[mi] = c end
+			if c ~= nil then c = string.lower(c) E.MSTR[mi] = c end
 			return c
 		end
 	end
 	local c = E.get(i, "model")
 	if c == "" then return nil end
-	return c
+	return c and string.lower(c)
 end
 function EntityMeta:SetModel(m) local i = IDX[self] if i and i >= 0 then E.MNGEN = (E.MNGEN or 0) + 1 E.setstr(i, "model", tostring(m)) end end
 function EntityMeta:Health()
@@ -1046,7 +1046,7 @@ function ents.FindByClass(pattern)
 			for k = 1, #all do
 				local e = all[k]
 				local c = CLASSES[e] or ""
-				if c == "ai_hint" then c = "hint" end
+				if c == "ai_hint" then c = "hint" elseif c == "network" then c = "ai_network" end
 				if c == pattern then m = m + 1 hit[m] = e end
 			end
 			if gp then fc.r[pattern] = hit end
@@ -1059,7 +1059,7 @@ function ents.FindByClass(pattern)
 			for k = 1, #all do
 				local e = all[k]
 				local c = CLASSES[e] or ""
-				if c == "ai_hint" then c = "hint" end
+				if c == "ai_hint" then c = "hint" elseif c == "network" then c = "ai_network" end
 				local l = b[c]
 				if not l then l = {} b[c] = l end
 				l[#l + 1] = e
@@ -1075,7 +1075,7 @@ function ents.FindByClass(pattern)
 				for k = 1, #all do
 					local e = all[k]
 					local c = CLASSES[e] or ""
-					if c == "ai_hint" then c = "hint" end
+					if c == "ai_hint" then c = "hint" elseif c == "network" then c = "ai_network" end
 					if ok[c] then hit[#hit + 1] = e end
 				end
 			end
@@ -3320,8 +3320,7 @@ local ent_getmodel = EntityMeta.GetModel
 function WeaponMeta:GetModel()
 	local o = self:GetOwner()
 	if IsValid(o) and o:IsPlayer() then
-		local wm = self:GetWeaponWorldModel()
-		if wm and wm ~= "" then return wm end
+		return string.lower(self:GetWeaponWorldModel() or "")
 	end
 	return ent_getmodel(self)
 end
@@ -4353,6 +4352,10 @@ local base_convex = EntityMeta.PhysicsInitConvex
 function EntityMeta:PhysicsInitConvex(pts) base_convex(self, pts) return physinit(self, "physinit_box") end
 local base_mconvex = EntityMeta.PhysicsInitMultiConvex
 function EntityMeta:PhysicsInitMultiConvex(l) base_mconvex(self, l) return physinit(self, "physinit_box") end
+function EntityMeta:PhysicsInitShadow()
+	base_init(self, SOLID_VPHYSICS or 6)
+	return physinit(self, "physinit_mshadow")
+end
 function EntityMeta:PhysicsInitStatic(solid)
 	local ok = self:PhysicsInit(solid)
 	local p = self:GetPhysicsObject()

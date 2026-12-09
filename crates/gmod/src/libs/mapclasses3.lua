@@ -228,6 +228,8 @@ pdoor_close = function(e, s)
 	fire(e, "OnClose", s.activator)
 end
 PDOOR.init = function(e, s, kv)
+	if not IsValid(e:GetPhysicsObject()) and e:GetModel() then e:PhysicsInitShadow(false, false) end
+	if e:GetMoveType() == 0 or e:GetMoveType() == 6 then e:SetMoveType(MOVETYPE_PUSH or 7) end
 	s.dist = kn(kv, "distance", 90)
 	s.speed = kn(kv, "speed", 100)
 	if s.speed <= 0 then s.speed = 100 end

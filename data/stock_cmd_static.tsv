@@ -265,3 +265,7 @@ wc_create
 wc_destroy	
 wc_destroy_undo	
 wc_link_edit	
+vprof_playback_average	vprof_playback_average [# frames]\nIf # frames is -1, then it will average all the remaining frames in the vprof file.
+vprof_playback_stop	Stopping vprof playback...
+vprof_vtune_group	vprof_vtune_group groupName (disable to turn off)
+vtune	vtune "pause" | "resume" : Suspend or resume VTune's sampling.

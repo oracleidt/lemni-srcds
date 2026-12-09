@@ -2326,3 +2326,81 @@ zombie_decaymax	var	0.4	4
 zombie_decaymin	var	0.1	4			
 zombie_moanfreq	var	1	4			
 zombie_stepfreq	var	4	4			
+mp_slammoveyaw	var	0	8198			Force movement yaw along an animation path.
+sv_lagflushbonecache	var	1	6			Flushes entity bone cache on lag compensation
+sv_lagpushticks	var	0	6			Push computed lag compensation amount by this many ticks.
+sv_stepsize	var	18	8454			
+sv_unlag	var	1	6			Enables player lag compensation
+sv_unlag_debug	var	0	6			
+sv_unlag_fixstuck	var	0	6			Disallow backtracking a player for lag compensation if it will cause them to become stuck
+anim_showstate	var	-1	24582			Show the (client) animation state for the specified entity (-1 for none).
+anim_showstatelog	var	0	24582			1 to output anim_showstate to Msg(). 2 to store in AnimState.log. 3 for both.
+cl_clanid	var	0	130			Current clan ID for name decoration
+cl_cloud_settings	var	1	2			Cloud enabled from (from HKCU\\Software\\Valve\\Steam\\Apps\\appid\\Cloud)
+cl_interpolate	var	1.0	4194306			Interpolate entities on the client.
+cl_savescreenshotstosteam	var	0	2			Saves screenshots to the Steam's screenshot library
+cl_screenshotlocation	var		2			Location to tag the screenshot with
+cl_screenshotusertag	var		2			User to tag in the screenshot
+cl_simulate_no_quicktime	var	0	2			
+dbg_demofile	var	0	2			
+fast_poly_convert	var	1	2			
+gpu_level	var	3	2			
+mat_requires_rt_alloc_first	var	0	2			
+mat_surfaceid	var	0	16386			
+mod_dynamicloadpause	var	0	16386			
+mod_dynamicloadspew	var	0	2			
+mod_dynamicloadthrottle	var	0	16386			
+mod_dynamicmodeldebug	cmd		2			debug spew for dynamic model loading
+mod_dynamicunloadtex	var	1	2			
+mod_dynamicunloadtime	var	150	2			
+mod_forcedata	var	1	2			Forces all model file data into cache on model load.
+mod_load_anims_async	var	0	2			
+mod_load_mesh_async	var	0	2			
+mod_load_vcollide_async	var	0	2			
+mp_facefronttime	var	3	8198			After this amount of time of standing in place but aiming to one side, go ahead and move feet to face upper body.
+mp_feetyawrate	var	720	8198			How many degrees per second that we can turn our feet or upper body.
+mp_ik	var	1	8198			Use IK on in-place turns.
+mp_showgestureslots	var	-1	24582			Show multiplayer client/server gesture slot information for the specified player index (-1 for no one).
+nav_analyze_scripted	cmd		16390			commandline hook to run a nav_analyze and then quit.
+phys_enable_PIX_counters	var	1	16386			enable PIX counters
+phys_enable_experimental_optimizations	var	0	2			enable some experimental SIMD/VMX128 optimizations in physics and collision
+phys_enable_query_cache	var	1	2			
+phys_enable_simd_optimizations	var	1	2			enable some additional SIMD/VMX128 optimizations in physics and collision
+r_AirboatViewDampenDamp	var	1.0	24838			
+r_AirboatViewDampenFreq	var	7.0	24838			
+r_AirboatViewZHeight	var	0.0	24838			
+r_JeepViewDampenDamp	var	1.0	24838			
+r_JeepViewDampenFreq	var	7.0	24838			
+r_JeepViewZHeight	var	10.0	24838			
+r_entity	var	-1	16386			If set to any value other than -1, only render the entity with given ent index.
+r_flashlight_version2	var	0	16386			
+r_queued_decals	var	0	2			Offloads a bit of decal rendering setup work to the material system queue when enabled.
+rpt_vprof_time	var	0.25	2			
+save_in_memory	var	0	2			Set to 1 to save to memory instead of disk (Xbox 360)
+sv_backspeed	var	0.6	8198			How much to slow down backwards motion
+sv_bounce	var	0	8454			Bounce multiplier for when physically simulated objects collide with other objects.
+sv_creationtickcheck	var	1	16386			Do extended check for encoding of timestamps against tickcount
+sv_findsoundname	cmd		6			Find sound names which reference the specified wave files.
+sv_force_transmit_ents	var	0	16390			Will transmit all entities to client, regardless of PVS conditions (will still skip based on transmit flags, however).
+sv_instancebaselines	var	1	2			Enable instanced baselines. Saves network overhead.
+sv_netvisdist	var	10000	16390			Test networking visibility distance
+sv_optimizedmovement	var	1	8198			
+sv_pushaway_clientside	var	0	8198			Clientside physics push away (0=off, 1=only localplayer, 1=all players)
+sv_pushaway_clientside_size	var	15	8198			Minimum size of pushback objects
+sv_pushaway_force	var	30000	8198			How hard physics objects are pushed away from the players on the server.
+sv_pushaway_max_force	var	1000	8198			Maximum amount of force applied to physics objects by players.
+sv_pushaway_max_player_force	var	10000	24582			Maximum of how hard the player is pushed away from physics objects.
+sv_pushaway_min_player_speed	var	75	8198			If a player is moving slower than this, don't push away physics objects (enables ducking behind things).
+sv_pushaway_player_force	var	200000	24582			How hard the player is pushed away from physics objects (falls off with inverse square of distance).
+sv_report_client_settings	var	0	262			
+sv_sendtables	var	0	2			Force full sendtable sending path.
+sv_showanimstate	var	-1	16390			Show the (server) animation state for the specified entity (-1 for none).
+sv_showanimstate_log	var	0	16390			1 to output sv_showanimstate to Msg(). 2 to store in AnimStateServer.log. 3 for both.
+sv_soundemitter_filecheck	cmd		6			Report missing wave files for sounds and game_sounds files.
+sv_soundemitter_flush	cmd		6			Flushes the sounds.txt system (server only)
+sv_suppress_viewpunch	var	0	24582			
+sv_useexplicitdelete	var	1	2			Explicitly delete dormant client entities caused by AllowImmediateReuse().
+sv_waterdist	var	12	8198			Vertical view fixup when eyes are near water plane.
+vgui_drawtree_panelptr	var	0	2			Show the panel pointer values in the vgui_drawtree view.
+vgui_nav_lock	var	0	2			
+vgui_nav_lock_default_button	var	0	2			

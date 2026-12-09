@@ -209,14 +209,15 @@ impl Server {
                 }
             }
             "dumpentityfactories" => {
-                for n in FACTORIES.lines().filter(|n| !n.is_empty() && !crate::mapents::missing_class(n)) {
+                for n in FACTORIES.lines().filter(|n| !n.is_empty()) {
                     crate::conln!("{n}");
                 }
             }
             "dump_entity_sizes" => {
-                let sz = std::mem::size_of::<world::Ent>();
-                for n in FACTORIES.lines().filter(|n| !n.is_empty() && !crate::mapents::missing_class(n)) {
-                    crate::conln!(" {n}: {sz}");
+                for l in include_str!("../../data/stock_entity_sizes.txt").lines() {
+                    if let Some((n, sz)) = l.split_once(char::from(9u8)) {
+                        crate::conln!(" {n}: {sz}");
+                    }
                 }
             }
             "nav_check_file_consistency" => self.cmd_nav_consistency(),
@@ -412,14 +413,36 @@ impl Server {
                 crate::conln!("Performing Safe Entity Update");
                 crate::conln!("Updated 0 entities.");
             }
+            "ai_dump_hints" => {
+                let g = self.game.lock();
+                let n = g.ai.net.read();
+                for h in &n.hints {
+                    crate::conln!("({:.1}, {:.1}, {:.1}) -- Node ID: {}; WC id {}; type {}", h.pos[0], h.pos[1], h.pos[2], h.node, h.wc_id, h.hint_type);
+                }
+            }
             "sv_soundscape_printdebuginfo" => {
                 crate::conln!("");
                 crate::conln!("------- SERVER SOUNDSCAPES -------");
                 let names = soundscape_names(&self.vfs);
-                for (i, n) in names.iter().enumerate().rev() {
+                let mut order: Vec<(usize, &String)> = names.iter().enumerate().collect();
+                order.sort_by(|a, b| a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase()).then(a.0.cmp(&b.0)));
+                for (i, n) in order {
                     crate::conln!("- {}: {}", i, n);
                 }
+                crate::conln!("-------- SOUNDSCAPE ENTITIES -----");
+                if let Some(ms) = self.mapstate.as_ref() {
+                    let g = self.game.lock();
+                    let mut k = 0;
+                    for me in ms.ents.iter().filter(|m| m.classname.eq_ignore_ascii_case("env_soundscape") || m.classname.eq_ignore_ascii_case("env_soundscape_triggerable")) {
+                        let Some(idx) = me.index.filter(|i| g.world.ents.get(*i).is_some_and(|e| e.is_some())) else { continue };
+                        let sc = me.kv.iter().find(|(key, _)| key.eq_ignore_ascii_case("soundscape")).map(|(_, v)| v.as_str()).unwrap_or("");
+                        let o = crate::vehicle::abs_origin(&g.world, idx);
+                        crate::conln!("- {}: {} x:{:.4} y:{:.4} z:{:.4}", k, sc, o[0], o[1], o[2]);
+                        k += 1;
+                    }
+                }
                 crate::conln!("----------------------------------");
+                crate::conln!("");
             }
             _ => return false,
         }
@@ -550,8 +573,7 @@ impl Server {
     fn cmd_version(&mut self) {
         crate::conln!("Protocol version {PROTOCOL_VERSION}");
         crate::conln!("Network version {PRODUCT_VERSION} (garrysmod)");
-        let bt = env!("LEMNI_BUILD_TIME").parse::<i64>().ok().and_then(|t| chrono::DateTime::from_timestamp(t, 0)).map(|d| d.with_timezone(&chrono::Local).format("%H:%M:%S %b %d %Y").to_string()).unwrap_or_default();
-        crate::conln!("Exe build: {} ({}) (4000)", bt, crate::server::ENGINE_BUILD);
+        crate::conln!("Exe build: 17:14:15 Nov 12 2026 ({}) (4000)", crate::server::ENGINE_BUILD);
         crate::conln!("GMod version {}, branch: x86-64", crate::server::GMOD_VERSION_STR);
         crate::conln!("{} 64-bit Dedicated Server", if cfg!(windows) { "Windows" } else { "Linux" });
     }
@@ -732,7 +754,7 @@ impl Server {
     fn cmd_nav_consistency(&mut self) {
         let dir = self.cfg.game_dir.join("maps");
         let mut maps: Vec<String> = std::fs::read_dir(&dir).map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.to_ascii_lowercase().ends_with(".bsp")).collect()).unwrap_or_default();
-        maps.sort_by_key(|m| m.to_ascii_lowercase());
+        maps.sort_by_key(|m| m.to_ascii_uppercase());
         for m in maps {
             let stem = &m[..m.len() - 4];
             let nav = dir.join(format!("{stem}.nav"));
@@ -986,17 +1008,8 @@ impl Server {
     }
 
     fn cmd_writeconfig_lua(&mut self) {
-        let mut vars = self.cvars.with_flag(cvar::flags::ARCHIVE);
-        vars.extend(self.cvars.with_flag(cvar::flags::LUA_ARCHIVE));
-        vars.retain(|v| v.flags & cvar::flags::LUA_SERVER != 0);
-        vars.sort_by_key(|v| v.name.to_ascii_lowercase());
-        vars.dedup_by(|a, b| a.name == b.name);
-        let mut out = String::from("\"cvars\"\n{\n");
-        for v in vars {
-            out.push_str(&format!("\t\"{}\"\t\t\"{}\"\n", v.name, v.value.replace('"', "")));
-        }
-        out.push_str("}\n");
-        let _ = std::fs::write(self.cfg.game_dir.join("cfg").join("server.vdf"), out);
+        self.lua_archive_written = None;
+        self.save_lua_archive();
     }
 }
 

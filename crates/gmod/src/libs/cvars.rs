@@ -3,7 +3,21 @@ use mlua::{Function, Lua, Table, Value, Variadic};
 use std::sync::Arc;
 
 fn lua_hidden(name: &str) -> bool {
-    name.eq_ignore_ascii_case("rcon_password") || name.eq_ignore_ascii_case("sv_password") || name.eq_ignore_ascii_case("password")
+    ["rcon_password", "sv_password", "password", "rcon_address", "lua_error_url", "tv_password", "tv_relaypassword"].iter().any(|n| name.eq_ignore_ascii_case(n))
+}
+
+fn lua_hidden_reg(_reg: &cvar::Registry, name: &str) -> bool {
+    lua_hidden(name)
+}
+
+static LUA_ARCHIVE_SAVED: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> = std::sync::Mutex::new(None);
+
+pub fn set_lua_archive_saved(m: std::collections::HashMap<String, String>) {
+    *LUA_ARCHIVE_SAVED.lock().unwrap_or_else(|e| e.into_inner()) = Some(m);
+}
+
+fn lua_archive_saved(name: &str) -> Option<String> {
+    LUA_ARCHIVE_SAVED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&name.to_ascii_lowercase()).cloned())
 }
 
 fn convar_object(lua: &Lua, name: &str) -> mlua::Result<Value> {
@@ -37,6 +51,11 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             let fl = if fl & cvar::flags::ARCHIVE != 0 { (fl & !cvar::flags::ARCHIVE) | cvar::flags::LUA_ARCHIVE } else { fl };
             if !reg.exists(&name) {
                 reg.register_bounded(&name, &def, fl, help.as_deref().unwrap_or(""), min.map(|v| v as f32), max.map(|v| v as f32));
+                if fl & cvar::flags::LUA_ARCHIVE != 0 {
+                    if let Some(saved) = lua_archive_saved(&name) {
+                        reg.set(&name, &saved);
+                    }
+                }
             } else if reg.take_placeholder(&name) {
                 let prot = reg.get(&name).map(|v| v.flags & cvar::flags::PROTECTED).unwrap_or(0);
                 reg.redefine(&name, &def, fl | prot, help.as_deref().unwrap_or(""), min.map(|v| v as f32), max.map(|v| v as f32));
@@ -49,7 +68,8 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
         "GetConVar_Internal",
         lua.create_function(|lua, name: String| {
             let c = ctx(lua);
-            if !lua_hidden(&name) && c.shared.lock().cvars.get(&name).is_some() {
+            let reg = c.shared.lock().cvars.clone();
+            if !lua_hidden_reg(&reg, &name) && reg.get(&name).is_some() {
                 convar_object(lua, &name)
             } else {
                 Ok(Value::Nil)
@@ -62,11 +82,17 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     )?;
     g.set(
         "GetConVarNumber",
-        lua.create_function(|lua, name: String| Ok(if lua_hidden(&name) { 0.0 } else { ctx(lua).shared.lock().cvars.float(&name) as f64 }))?,
+        lua.create_function(|lua, name: String| {
+            let reg = ctx(lua).shared.lock().cvars.clone();
+            Ok(if lua_hidden_reg(&reg, &name) { 0.0 } else { reg.float(&name) as f64 })
+        })?,
     )?;
     g.set(
         "GetConVarString",
-        lua.create_function(|lua, name: String| Ok(if lua_hidden(&name) { String::new() } else { ctx(lua).shared.lock().cvars.string(&name) }))?,
+        lua.create_function(|lua, name: String| {
+            let reg = ctx(lua).shared.lock().cvars.clone();
+            Ok(if lua_hidden_reg(&reg, &name) { String::new() } else { reg.string(&name) })
+        })?,
     )?;
 
     let cv = lua.create_table()?;
@@ -74,7 +100,8 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     cv.set(
         "__Get",
         lua.create_function(|lua, name: String| {
-            let v = if lua_hidden(&name) { None } else { ctx(lua).shared.lock().cvars.get(&name) };
+            let reg = ctx(lua).shared.lock().cvars.clone();
+            let v = if lua_hidden_reg(&reg, &name) { None } else { reg.get(&name) };
             Ok(match v {
                 Some(v) => mlua::MultiValue::from_vec(vec![
                     Value::String(lua.create_string(&v.value)?),

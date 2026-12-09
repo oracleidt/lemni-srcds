@@ -69,19 +69,21 @@ do
 		end
 		return nil
 	end
-	function net.Send(v, ...)
-		if c_send and select("#", ...) == 0 then
+	function net.Send(...)
+		local v = ...
+		if c_send and select("#", ...) == 1 then
 			local n = fill(v)
 			if n then return c_send(sbuf, n, 0) end
 		end
-		return raw_send(v, ...)
+		return raw_send(...)
 	end
-	function net.SendOmit(v, ...)
-		if c_send and select("#", ...) == 0 then
+	function net.SendOmit(...)
+		local v = ...
+		if c_send and select("#", ...) == 1 then
 			local n = fill(v)
 			if n then return c_send(sbuf, n, 1) end
 		end
-		return raw_sendomit(v, ...)
+		return raw_sendomit(...)
 	end
 	started = function() if c_started then return c_started() ~= 0 end return raw_started() end
 	local NID = {}

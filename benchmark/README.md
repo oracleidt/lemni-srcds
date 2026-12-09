@@ -1,29 +1,29 @@
 # Lemni SRCDS benchmarks
 
-Measured results of Lemni SRCDS 1.1.13 against the stock Garry's Mod dedicated server, on the same machine, same map (gm_construct), same addons and same tick rate (66). Lemni was tested with the release build (the same `windows.zip` that is published on the CDN).
+Measured results of Lemni SRCDS 1.2.0 against the stock Garry's Mod dedicated server, on the same machine, same map (gm_construct), same addons and same tick rate (66). Lemni was tested with the release build (the same `windows.zip` that is published on the CDN).
 
 Test machine: Intel Core i5-12400F, 32 GB RAM, Windows 10. CPU numbers are the share of one core used by the server process (100% = one full core).
 
 ## Summary
 
-| Test | Stock | Lemni 1.1.13 |
+| Test | Stock | Lemni 1.2.0 |
 |---|---:|---:|
-| 100 real clients, 150 props | 105.3% of a core | 31.4% of a core |
-| DarkRP with addons, 100 clients | 105.0% to 106.1% | 34.0% to 36.1% |
-| 40 NPCs | 10.4% to 11.8% | 2.2% to 3.1% |
-| 300 props falling | 97.5% | 22.9% |
-| 300 props settled | 99.9% | 18.5% |
-| 24 bots | 10.2% to 10.7% | 2.4% to 2.7% |
-| Idle with one bot | 10.0% | 2.2% |
-| 14 parked LVS vehicles | 10.1% to 11.4% | 5.8% to 6.3% |
-| RAM, idle | 185 MB | 155 MB |
-| RAM, 100 clients (average) | 306 MB | 251 MB |
-| RAM, DarkRP with addons, 100 clients | 326 MB | 258 MB |
-| RAM, 40 NPCs | 206 MB | 183 to 190 MB |
-| 10 players joining at once | 6 to 8 s | under 2 s |
-| Boot until Lua is ready | 3.2 to 3.3 s | 2.8 to 3.0 s |
-| `util.TraceLine` | 3.79 us | 1.45 us |
-| `ents.FindByClass` | 19.35 us | 2.54 us |
+| 100 real clients, 150 props | 106.2% of a core | 31.2% of a core |
+| DarkRP with addons, 100 clients | 103.9% to 105.3% | 28.4% to 29.8% |
+| 40 NPCs | 10.2% to 11.2% | 2.2% to 2.6% |
+| 300 props falling | 97.3% | 25.2% |
+| 300 props settled | 99.9% | 21.0% |
+| 3000 frozen props, one player | 15.9% to 17.3% | 6.6% to 6.9% |
+| 24 bots | 10.7% to 10.8% | 2.6% to 2.9% |
+| Idle with one bot | 12.4% | 2.4% |
+| 14 parked LVS vehicles | 11.2% to 12.0% | 5.7% to 6.3% |
+| RAM, idle | 188 MB | 160 MB |
+| RAM, 100 clients (average) | 311 MB | 292 MB |
+| RAM, DarkRP with addons, 100 clients | 331 MB to 333 MB | 271 MB to 313 MB |
+| RAM, 40 NPCs | 208 MB | 190 MB to 199 MB |
+| `util.TraceLine` | 3.92 us | 0.89 us |
+| `ents.FindByClass` | 18.98 us | 2.59 us |
+| `timer.Simple` | 0.46 us | 0.27 us |
 
 ## Details
 

@@ -49,6 +49,18 @@ impl Game {
         }
     }
 
+    pub fn decal_precache(&mut self, name: &str) -> i32 {
+        let n = name.to_ascii_lowercase().replace('\\', "/");
+        let i = self.table_index(TABLE_DECALPRECACHE, &n);
+        let tick = self.next_stamp();
+        if let Some(t) = self.tables.tables.get_mut(TABLE_DECALPRECACHE) {
+            if i >= 0 && t.get(i as usize).is_some_and(|e| e.userdata.as_deref() == Some(&[1u8][..])) {
+                let _ = t.set_userdata(i as usize, Some(vec![3]), tick);
+            }
+        }
+        i
+    }
+
     fn table_index(&mut self, table: usize, name: &str) -> i32 {
         if let Some(t) = self.tables.tables.get(table) {
             if let Some(i) = t.find(name) {

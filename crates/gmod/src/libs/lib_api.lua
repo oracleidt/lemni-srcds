@@ -359,7 +359,7 @@ function sound.GetLoudestSoundHint(types, pos)
 	if not best then return nil end
 	return { type = best.type, origin = best.origin, volume = best.volume, expires = best.expiration, owner = best.owner }
 end
-function util.PrecacheSound(s) if type(s) == "string" and s ~= "" then E.precache_sound(s) end end
+function util.PrecacheSound(s) end
 
 local function particle_index(name) return E.precache_table("ParticleEffectNames", tostring(name or "")) end
 function ParticleEffect(name, pos, ang, parent)
@@ -578,12 +578,94 @@ local PhysMeta, PH = metas.PhysObj, I.PH
 if PhysMeta then
 	local function pd(p) return PH and PH[p] end
 	function PhysMeta:GetIndex() local d = pd(self) return d and d.bone or 0 end
+	local PNAME = setmetatable({}, { __mode = "k" })
+	local RAWMODEL = setmetatable({}, { __mode = "k" })
+	do
+		local prevset = EntityMeta.SetModel
+		function EntityMeta:SetModel(m)
+			RAWMODEL[self] = m ~= nil and tostring(m) or nil
+			return prevset(self, m)
+		end
+	end
+	local WORLDP
+	local function worldphys()
+		if WORLDP and PH[WORLDP] then return WORLDP end
+		local p = newproxy(false)
+		debug.setmetatable(p, PhysMeta)
+		PH[p] = { ent = game.GetWorld(), bone = 0, world = true, motion = true, gravity = true, collisions = true, drag = true, mass = 1, material = "default", damping = { 0, 0 }, asleep = false, angvel = Vector(0, 0, 0), inertia = Vector(1, 1, 1) }
+		WORLDP = p
+		return p
+	end
+	for fn, nm in pairs({ PhysicsInitSphere = "PhysicsInitSphere", PhysicsInitBox = "PhysicsInitBox", PhysicsInitConvex = "PhysicsInitConvex", PhysicsInitMultiConvex = "PhysicsInitMultiConvex", PhysicsInit = false, PhysicsInitStatic = false, PhysicsInitShadow = false }) do
+		local prev = EntityMeta[fn]
+		if prev then
+			EntityMeta[fn] = function(self, ...)
+				PNAME[self] = nm or nil
+				return prev(self, ...)
+			end
+		end
+	end
+	do
+		local prevget = EntityMeta.GetPhysicsObject
+		local IDXT = I.IDX
+		function EntityMeta:GetPhysicsObject()
+			local i = IDXT[self]
+			if i and (i == 0 or i >= 8192) then return worldphys() end
+			return prevget(self)
+		end
+		local pvalid = PhysMeta.IsValid
+		function PhysMeta:IsValid()
+			local d = pd(self)
+			if d and d.world then return true end
+			return pvalid(self)
+		end
+		for fn, f in pairs({
+			GetMass = function() return 1 end,
+			IsMotionEnabled = function() return true end,
+			IsMoveable = function() return false end,
+			IsAsleep = function() return true end,
+			GetPos = function() return Vector(0, 0, -0) end,
+			GetAngles = function() return Angle(0, 0, 0) end,
+			GetVelocity = function() return Vector(0, 0, 0) end,
+			GetAngleVelocity = function() return Vector(0, 0, 0) end,
+			Wake = function() end,
+			Sleep = function() end,
+			EnableMotion = function() end,
+			SetVelocity = function() end,
+			AddVelocity = function() end,
+			ApplyForceCenter = function() end,
+			ApplyForceOffset = function() end,
+			ApplyTorqueCenter = function() end,
+			SetPos = function() end,
+			SetAngles = function() end,
+		}) do
+			local prev = PhysMeta[fn]
+			PhysMeta[fn] = function(self, ...)
+				local d = pd(self)
+				if d and d.world then return f() end
+				return prev(self, ...)
+			end
+		end
+	end
 	function PhysMeta:GetName()
 		local d = pd(self)
-		if not d or not IsValid(d.ent) then return "" end
-		local bone = d.ent.TranslatePhysBoneToBone and d.ent:TranslatePhysBoneToBone(d.bone or 0) or -1
-		if bone and bone >= 0 then return d.ent:GetBoneName(bone) end
-		return ""
+		if not d then return "" end
+		if d.world then return "world" end
+		if not IsValid(d.ent) then return "" end
+		local n = PNAME[d.ent]
+		if n then return n end
+		local m = d.ent:GetModel() or ""
+		if d.ent:IsRagdoll() then
+			m = string.lower(m)
+			if string.sub(m, 1, 7) == "models/" then m = string.sub(m, 8) end
+			return m
+		end
+		return RAWMODEL[d.ent] or m
+	end
+	function PhysMeta:__tostring()
+		local d = pd(self)
+		if not d or not self:IsValid() then return "[NULL PhysObject]" end
+		return "PhysObject [" .. self:GetName() .. "][Entity " .. d.ent:EntIndex() .. "]"
 	end
 	function PhysMeta:GetPositionMatrix()
 		local m = Matrix()

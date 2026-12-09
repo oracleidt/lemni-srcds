@@ -142,8 +142,10 @@ do
 		if src:sub(1, 1) == "@" then src = src:sub(2) end
 		return src .. "	" .. tostring(i.linedefined) .. "	" .. tostring(i.lastlinedefined)
 	end
+	local qblocked, qset_add = __lemni_qblocked, __lemni_qset_add
 	local function blocked(f)
 		if qn == 0 or type(f) ~= "function" then return false end
+		if qblocked then return qblocked(f) end
 		local k = key(f)
 		return k ~= nil and Q[k] == true
 	end
@@ -155,16 +157,19 @@ do
 		if wrapped or not timer then return end
 		wrapped = true
 		local tc, ts = timer.Create, timer.Simple
-		timer.Create = function(id, delay, reps, f, ...)
+		local select = select
+		timer.Create = function(...)
+			local f = select(4, ...)
 			if blocked(f) then
-				MsgN("[Lemni] timer " .. tostring(id) .. " from " .. where(f) .. " was not created: it crashed or froze the server before (data/lemni_quarantine.txt)")
+				MsgN("[Lemni] timer " .. tostring((...)) .. " from " .. where(f) .. " was not created: it crashed or froze the server before (data/lemni_quarantine.txt)")
 				return
 			end
-			return tc(id, delay, reps, f, ...)
+			return tc(...)
 		end
-		timer.Simple = function(delay, f, ...)
+		timer.Simple = function(...)
+			local _, f = ...
 			if blocked(f) then return end
-			return ts(delay, f, ...)
+			return ts(...)
 		end
 	end
 	function __lemni_quarantine_scan()
@@ -201,6 +206,7 @@ do
 		if not Q[k] then
 			Q[k] = true
 			qn = qn + 1
+			if qset_add then qset_add(tostring(src), tonumber(first) or 0, tonumber(last) or 0) end
 		end
 		wrap()
 		__lemni_quarantine_scan()
@@ -210,7 +216,11 @@ do
 	if type(pre) == "table" then
 		for _, e in ipairs(pre) do
 			local k = tostring(e[1]) .. "	" .. tostring(e[2]) .. "	" .. tostring(e[3])
-			if not Q[k] then Q[k] = true qn = qn + 1 end
+			if not Q[k] then
+				Q[k] = true
+				qn = qn + 1
+				if qset_add then qset_add(tostring(e[1]), tonumber(e[2]) or 0, tonumber(e[3]) or 0) end
+			end
 		end
 		if qn > 0 then wrap() end
 	end

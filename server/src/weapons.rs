@@ -171,6 +171,9 @@ impl Game {
         let ph = self.handle(p) as i32;
         let (vm, wm) = self.weapon_model_indices(w);
         let cls = self.classname(w);
+        let wm_name = if wm > 0 { self.tables.tables.get(TABLE_MODELPRECACHE).and_then(|t| t.get(wm as usize)).map(|e| e.string.clone()).unwrap_or_default() } else { String::new() };
+        let has_phy = wm_name.to_ascii_lowercase().strip_suffix(".mdl").is_some_and(|b| self.vfs.as_ref().is_some_and(|v| v.exists(&format!("{b}.phy"), vfs::PathId::Game)));
+        let solid = if has_phy { 6 } else { 2 };
         let team = geti(self, p, "m_iTeamNum");
         for (k, v) in [
             ("m_hOwner", ph),
@@ -180,7 +183,7 @@ impl Game {
             ("m_iState", WEAPON_IS_CARRIED),
             ("m_fEffects", EF_BONEMERGE | EF_BONEMERGE_FASTCULL),
             ("m_CollisionGroup", 11),
-            ("m_nSolidType", 6),
+            ("m_nSolidType", solid),
             ("m_usSolidFlags", 132),
             ("m_triggerBloat", 36),
             ("m_spawnflags", 1 << 30),

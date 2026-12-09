@@ -1594,6 +1594,10 @@ impl PhysWorld {
         }
     }
 
+    pub fn active_bodies_with_data(&self) -> impl Iterator<Item = (BodyId, u32)> + '_ {
+        self.world.islands.active_bodies().filter_map(move |h| self.bodies.get(&h).map(|st| (BodyId(h), st.user_data)))
+    }
+
     pub fn any_active(&self) -> bool {
         self.world.islands.active_bodies().next().is_some()
     }
@@ -2260,7 +2264,7 @@ impl PhysWorld {
         let rho = self.air_density;
         let max_lin = self.max_linear_speed * INCHES_TO_METERS;
         let max_ang = self.max_angular_speed * DEG;
-        let Self { world, extra, water, surfaces, .. } = self;
+        let Self { world, extra, water, surfaces, cgroup, .. } = self;
         let gz = -world.gravity.z;
         let PhysicsWorld { islands, bodies, colliders, .. } = world;
         for h in islands.active_bodies() {
@@ -2293,7 +2297,7 @@ impl PhysWorld {
                     }
                 }
             }
-            if !water.is_empty() {
+            if !water.is_empty() && cgroup.get(&h).is_none_or(|g| *g != 10) {
                 if let Some(e) = extra.get(i) {
                     if e.buoyancy > 0.0 {
                         let mut lo = Vector::splat(f32::MAX);

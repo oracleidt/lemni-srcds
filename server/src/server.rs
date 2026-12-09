@@ -44,6 +44,9 @@ pub struct Server {
     pub quit: bool,
     empty_ticks: u64,
     pub fixture: Option<crate::fixture::SignonFixture>,
+    pub static_decals: Vec<Msg>,
+    pub lua_archive_written: Option<String>,
+    lua_archive_gen: u64,
     pub map_md5: [u8; 16],
     pub spawn_count: i32,
     pub net_tick: i32,
@@ -96,7 +99,8 @@ pub struct Server {
 pub fn register_core_cvars(r: &Registry, cfg: &LaunchConfig) {
     let n = flags::NOTIFY;
     let rep = flags::REPLICATED;
-    r.register("hostname", "Garry's Mod", 0, "Hostname for server.");
+    r.register("hostname", "", 0, "Hostname for server.");
+    r.set("hostname", "My Garry's Mod Server");
     r.register("sv_password", "", n | flags::PROTECTED | flags::DONTRECORD, "Server password for entry into multiplayer games");
     r.register("sv_lan", "0", 0, "Server is a lan server. ( no authentication, no non-class C addresses ) Use 'hide_server' cvar to hide the server from the server browser.");
     if cfg.lan {
@@ -150,9 +154,8 @@ pub fn register_core_cvars(r: &Registry, cfg: &LaunchConfig) {
     r.register("sv_hibernate_think", "0", 0, "Run Think while hibernating");
     r.register("rcon_password", "", flags::DONTRECORD, "remote console password.");
     r.register("gamemode", "sandbox", n | rep, "The current gamemode");
-    r.register("sv_tags", "", n, "Server tags.");
+    r.register("sv_tags", "", 0, "Server tags.");
     r.register("sv_location", "", 0, "Server location tag reported to the server browser (two letter country code).");
-    r.register("mp_friendlyfire", "0", n | rep, "Allows team members to injure other members of their team");
     r.register("sv_friction", "8", n | rep, "World friction.");
     r.register("sv_stopspeed", "10", n | rep, "Minimum stopping speed when on ground.");
     r.register("sv_accelerate", "10", n | rep, "");
@@ -239,6 +242,9 @@ impl Server {
             quit: false,
             empty_ticks: 0,
             fixture: None,
+            static_decals: Vec::new(),
+            lua_archive_written: None,
+            lua_archive_gen: 0,
             map_md5: [0; 16],
             spawn_count: 0,
             net_tick: 1,
@@ -317,6 +323,7 @@ impl Server {
                 (v.name, val)
             })
             .collect();
+        q.rules.sort_by_key(|r| r.0.to_ascii_lowercase());
     }
 
     pub fn query_players(&self) -> Vec<a2s::PlayerEntry> {
@@ -360,10 +367,8 @@ impl Server {
         let (cat, ws) = self.gamemode_meta(gm);
         let mut t = String::new();
         let extra = self.cvars.string("sv_tags");
-        if !extra.trim().is_empty() {
-            t.push_str(extra.trim());
-            t.push(' ');
-        }
+        t.push_str(extra.trim());
+        t.push(' ');
         t.push_str(&format!("gm:{gm}"));
         if let Some(ws) = ws {
             t.push_str(&format!(" gmws:{ws}"));
@@ -649,16 +654,70 @@ impl Server {
     }
 
     fn banner(&self) -> String {
+        let gm = self.cvars.string("gamemode");
         format!(
-            "\n{}\nGamemode: {}\nMap: {}\nPlayers: {} / {}\nBuild: lemni {} ({})\n",
+            "
+{}
+Gamemode: {} ({})
+Map: {}
+Players: {} / {}
+Build: {} ({})
+Server Number: {}
+0
+
+",
             self.cvars.string("hostname"),
-            self.lua_gamemode_title().unwrap_or_else(|| title_case(&self.cvars.string("gamemode"))),
+            self.lua_gamemode_title().unwrap_or_else(|| title_case(&gm)),
+            gm,
             self.map,
             self.player_count(),
             self.cfg.max_players,
-            env!("CARGO_PKG_VERSION"),
-            PRODUCT_VERSION
+            GMOD_VERSION_STR,
+            ENGINE_BUILD,
+            self.spawn_count
         )
+    }
+
+    pub fn compute_static_decals(&mut self, list: &[([f32; 3], String, bool)]) {
+        let g = self.game.lock();
+        let mut out = Vec::with_capacity(list.len());
+        for (origin, tex, low) in list {
+            let n = tex.to_ascii_lowercase().replace('\\', "/");
+            let Some(decal) = g.tables.tables.get(crate::sound::TABLE_DECALPRECACHE).and_then(|t| t.find(&n)) else { continue };
+            let start = [origin[0] - 5.0, origin[1] - 5.0, origin[2] - 5.0];
+            let end = [origin[0] + 5.0, origin[1] + 5.0, origin[2] + 5.0];
+            let mut filter: Vec<u32> = Vec::new();
+            let mut hit_ent = 0usize;
+            for _ in 0..32 {
+                let q = gmod::engine::TraceQuery { start, end, mins: [0.0; 3], maxs: [0.0; 3], mask: 0x200400B, filter: filter.clone(), ignore_world: false, world_only: false, collision_group: 0 };
+                let tr = crate::trace::trace(&g, &q);
+                if tr.entity <= 0 || tr.fraction >= 1.0 && !tr.startsolid {
+                    break;
+                }
+                let idx = tr.entity as usize;
+                let cls = g.classname(idx);
+                let ignored = cls.starts_with("weapon_") || cls.starts_with("item_") || cls.starts_with("npc_") || matches!(cls.as_str(), "prop_ragdoll" | "prop_dynamic" | "prop_static" | "prop_physics");
+                let brush = g.world.model_index(idx).filter(|mi| *mi > 0).and_then(|mi| g.tables.tables.get(crate::game::TABLE_MODELPRECACHE).and_then(|t| t.get(mi as usize))).is_some_and(|e| e.string.starts_with('*'));
+                if ignored || !brush {
+                    filter.push(idx as u32);
+                    continue;
+                }
+                hit_ent = idx;
+                break;
+            }
+            if hit_ent == 0 {
+                out.push(Msg::BspDecal { pos: *origin, decal: decal as u32, entity: None, low_priority: *low });
+            } else {
+                let mi = g.world.model_index(hit_ent).unwrap_or(0);
+                if mi == 0 {
+                    continue;
+                }
+                let pos = crate::game::world_to_local(*origin, crate::vehicle::abs_origin(&g.world, hit_ent), g.abs_angles(hit_ent));
+                out.push(Msg::BspDecal { pos, decal: decal as u32, entity: Some((hit_ent as u32, mi as u32)), low_priority: *low });
+            }
+        }
+        drop(g);
+        self.static_decals = out;
     }
 
     pub fn load_fixture_tables(&mut self) {
@@ -688,6 +747,12 @@ impl Server {
                 }
                 _ => {}
             }
+        }
+        if let Some(t) = g.tables.tables.get_mut(crate::game::TABLE_SOUNDPRECACHE) {
+            t.truncate(3);
+        }
+        if let Some(t) = g.tables.tables.get_mut(crate::sound::TABLE_DECALPRECACHE) {
+            t.truncate(213);
         }
         let max = self.cfg.max_players as usize;
         if let Some(t) = g.tables.tables.get_mut(TABLE_USERINFO) {
@@ -992,8 +1057,16 @@ impl Server {
         let Some(block) = fx.blocks.get(idx) else { return Vec::new() };
         let mut out = Vec::with_capacity(block.len());
         let mut tables_done = false;
+        let mut decals_done = false;
         for m in block {
             let m = match m {
+                Msg::BspDecal { .. } => {
+                    if !decals_done {
+                        decals_done = true;
+                        out.extend(self.static_decals.iter().cloned());
+                    }
+                    continue;
+                }
                 Msg::Print(_) if idx == 0 => Msg::Print(self.banner()),
                 Msg::ServerInfo(_) => Msg::ServerInfo(Box::new(self.server_info(slot))),
                 Msg::Tick { .. } => self.tick_msg(),
@@ -2324,11 +2397,8 @@ impl Server {
                 "lua_openscript" => {
                     if let (Some(name), Some(rt)) = (toks.get(1), &self.lua) {
                         crate::conln!("Running script {name}...");
-                        let f: Option<mlua::Function> = rt.lua.globals().get("include").ok();
-                        if let Some(f) = f {
-                            if let Err(e) = f.call::<()>(name.clone()) {
-                                crate::conln!("{e}");
-                            }
+                        if let Err(e) = rt.include(name) {
+                            crate::conln!("{e}");
                         }
                     }
                 }
@@ -2445,6 +2515,7 @@ impl Server {
         names.sort_by_key(|n| n.to_ascii_lowercase());
         crate::conln!("cvar list");
         crate::conln!("--------------");
+        names.retain(|n| self.cvars.get(n).map(|v| v.flags).or_else(|| self.cvars.command(n).map(|c| c.flags)).is_none_or(|fl| fl & (f::DEVELOPMENTONLY | f::HIDDEN) == 0));
         for n in &names {
             if let Some(v) = self.cvars.get(n) {
                 let fv = cvar::parse_float(&v.value) as f64;
@@ -2480,8 +2551,10 @@ impl Server {
             let (h, m, s) = (secs / 3600, (secs / 60) % 60, secs % 60);
             if h > 0 {
                 format!("{h}h {m}m {s}s")
-            } else {
+            } else if m > 0 {
                 format!("{m}m {s}s")
+            } else {
+                format!("{s}s")
             }
         };
         let a = self.net.local_addr();
@@ -3035,7 +3108,39 @@ impl Server {
         }
     }
 
+    pub fn load_lua_archive(&mut self) {
+        let mut m = std::collections::HashMap::new();
+        if let Ok(text) = std::fs::read_to_string(self.cfg.game_dir.join("cfg").join("server.vdf")) {
+            let toks: Vec<String> = cvar::tokenize(&text.replace(['{', '}'], " "));
+            let mut it = toks.into_iter().skip(1);
+            while let (Some(k), Some(v)) = (it.next(), it.next()) {
+                m.insert(k.to_ascii_lowercase(), v);
+            }
+        }
+        gmod::set_lua_archive_saved(m);
+    }
+
+    pub fn save_lua_archive(&mut self) {
+        let mut vars = self.cvars.with_flag(cvar::flags::LUA_ARCHIVE);
+        vars.retain(|v| v.flags & cvar::flags::LUA_SERVER != 0);
+        if vars.is_empty() {
+            return;
+        }
+        vars.sort_by_key(|v| v.name.to_ascii_lowercase());
+        let mut out = String::from("\"CVars\"\n{\n");
+        for v in vars {
+            out.push_str(&format!("\t\"{}\"\t\t\"{}\"\n", v.name, v.value.replace('"', "")));
+        }
+        out.push_str("}\n");
+        if self.lua_archive_written.as_deref() == Some(out.as_str()) {
+            return;
+        }
+        let _ = std::fs::write(self.cfg.game_dir.join("cfg").join("server.vdf"), &out);
+        self.lua_archive_written = Some(out);
+    }
+
     pub fn boot_lua(&mut self) {
+        self.load_lua_archive();
         self.cmd_fns = None;
         self.voice.hook = None;
         self.mount_gamemode_content();
@@ -3354,6 +3459,13 @@ impl Server {
             self.perf.0 += work.as_secs_f64();
             self.perf.1 = self.perf.1.max(work.as_secs_f64());
             self.perf.2 += 1;
+            if self.perf.2 % 66 == 0 {
+                let gen = self.cvars.generation();
+                if gen != self.lua_archive_gen {
+                    self.lua_archive_gen = gen;
+                    self.save_lua_archive();
+                }
+            }
             if self.perf.2 >= 660 {
                 if self.cvars.float("lemni_perf") >= 1.0 {
                     let n = self.perf.2 as f64;

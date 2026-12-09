@@ -114,6 +114,7 @@ impl PhysWorld {
         let body = self.world.bodies.get(handle)?;
         if !body.is_dynamic() || self.world_colliders.is_empty() || self.wheels.contains_key(&handle)
             || self.has_nocollide(super::BodyId(handle), self.world_body())
+            || self.cgroup.get(&handle).is_some_and(|g| *g == 10)
             || self.world.impulse_joints.attached_joints(handle).next().is_some()
         {
             return None;

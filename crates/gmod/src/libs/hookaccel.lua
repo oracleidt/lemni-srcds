@@ -7,6 +7,7 @@ local type, pairs, rawget, rawset, select, tostring = type, pairs, rawget, rawse
 local format, concat = string.format, table.concat
 local clock = os.clock
 
+local FNK = "fn"
 local KNOWN = { ["686832227765d8cd"] = "base", ["2bd82674240b8d83"] = "ulib" }
 
 local function upv(f, name)
@@ -23,9 +24,21 @@ local function key_literal(k, keys)
 	return "K[" .. #keys .. "]"
 end
 
-local function build_ulib(name, T, IsValid, BH, inval, slow)
+local function liner(LS, LE)
+	local cur = 1
+	return function(want)
+		want = want or cur
+		if want <= cur then return " " end
+		local n = want - cur
+		cur = want
+		return string.rep(string.char(10), n)
+	end
+end
+
+local function build_ulib(name, T, IsValid, BH, inval, slow, LS, LE, LD)
 	local keys, out = {}, {}
-	out[#out + 1] = "local T, K, IsValid, BH, name, inval, slow, ver0 = ... return function(gm, ...) local v, a, b, c, d, e, f, P, k"
+	local at = liner()
+	out[#out + 1] = "local T, K, IsValid, BH, name, inval, slow, ver0 = ..." .. at(LD) .. "return function(gm, ...) local v, a, b, c, d, e, f, P, k"
 	for i = -2, 2 do
 		local P = T[i]
 		if i > -2 then out[#out + 1] = format("if inval() ~= ver0 then return slow(name, gm, %d, ...) end", i) end
@@ -34,7 +47,7 @@ local function build_ulib(name, T, IsValid, BH, inval, slow)
 			for key in pairs(P) do
 				local lit = key_literal(key, keys)
 				local ret = (i > -2 and i < 2) and " if a ~= nil then return a, b, c, d, e, f end" or ""
-				out[#out + 1] = format("k = %s v = P[k] if v then if v.isstring then a, b, c, d, e, f = v.fn(...)%s elseif IsValid(k) then a, b, c, d, e, f = v.fn(k, ...)%s else P[k] = nil BH[name][k] = nil inval(true) end end", lit, ret, ret)
+				out[#out + 1] = format("k = %s v = P[k] if v then if v.isstring then%sa, b, c, d, e, f = v.fn(...)%s elseif IsValid(k) then%sa, b, c, d, e, f = v.fn(k, ...)%s else P[k] = nil BH[name][k] = nil inval(true) end end", lit, at(type(key) == "string" and LS or LE), ret, at(type(key) ~= "string" and LE or nil), ret)
 			end
 		end
 	end
@@ -42,18 +55,19 @@ local function build_ulib(name, T, IsValid, BH, inval, slow)
 	return keys, concat(out, " ")
 end
 
-local function build_base(name, T, IsValid, isstring, inval)
+local function build_base(name, T, IsValid, isstring, inval, LS, LE, LD)
 	local keys, out = {}, {}
-	out[#out + 1] = "local T, K, IsValid, isstring, name, inval = ... return function(gm, ...) local v, a, b, c, d, e, f, k"
+	local at = liner()
+	out[#out + 1] = "local T, K, IsValid, isstring, name, inval = ..." .. at(LD) .. "return function(gm, ...) local v, a, b, c, d, e, f, k"
 	for key in pairs(T) do
 		local lit = key_literal(key, keys)
-		out[#out + 1] = format("k = %s v = T[k] if v then if isstring(k) then a, b, c, d, e, f = v(...) elseif IsValid(k) then a, b, c, d, e, f = v(k, ...) else T[k] = nil inval(true) end if a ~= nil then return a, b, c, d, e, f end end", lit)
+		out[#out + 1] = format("k = %s v = T[k] if v then if isstring(k) then%sa, b, c, d, e, f = v(...) elseif IsValid(k) then%sa, b, c, d, e, f = v(k, ...) else T[k] = nil inval(true) end if a ~= nil then return a, b, c, d, e, f end end", lit, at(type(key) == "string" and LS or LE), at(type(key) ~= "string" and LE or nil))
 	end
 	out[#out + 1] = "if not gm then return end local G = gm[name] if G == nil then return end return G(gm, ...) end"
 	return keys, concat(out, " ")
 end
 
-local function accel(kind, H, orig)
+local function accel(kind, H, orig, chunkname, LS, LE, LD)
 	local Hooks = upv(orig, "Hooks")
 	local IsValid = upv(orig, "IsValid")
 	if type(Hooks) ~= "table" or type(IsValid) ~= "function" then return false end
@@ -108,11 +122,11 @@ local function accel(kind, H, orig)
 		end
 		local keys, src
 		if kind == "ulib" then
-			keys, src = build_ulib(name, T, IsValid, BH, inval, slow)
+			keys, src = build_ulib(name, T, IsValid, BH, inval, slow, LS, LE, LD)
 		else
-			keys, src = build_base(name, T, IsValid, isstring, inval)
+			keys, src = build_base(name, T, IsValid, isstring, inval, LS, LE, LD)
 		end
-		local chunk = gen(src, "=lemni_hookcall")
+		local chunk = gen(src, chunkname or "=lemni_hookcall")
 		if not chunk then DYN[name] = true return nil end
 		local fn
 		if kind == "ulib" then
@@ -133,8 +147,7 @@ local function accel(kind, H, orig)
 				c = build(name, T)
 				if c == nil then return orig(name, gm, ...) end
 			end
-			local r1, r2, r3, r4, r5, r6 = c.fn(gm, ...)
-			return r1, r2, r3, r4, r5, r6
+			return c[FNK](gm, ...)
 		end
 		if not gm then return end
 		local G = gm[name]
@@ -277,7 +290,7 @@ do
 	end
 end
 
-function __lemni_hook_accel(path, hash)
+function __lemni_hook_accel(path, hash, text)
 	local kind = KNOWN[hash]
 	if not kind or not gen then return end
 	local H = rawget(_G, "hook")
@@ -287,5 +300,23 @@ function __lemni_hook_accel(path, hash)
 	local info = getinfo(orig, "S")
 	local src = info and info.source or ""
 	if src:sub(-#path) ~= path then return end
-	accel(kind, H, orig)
+	local LS, LE
+	if type(text) == "string" and src:sub(1, 1) == "@" then
+		local n = 0
+		local NL, CR = string.char(10), string.char(13)
+		for line in (text:gsub(CR, "") .. NL):gmatch("([^" .. NL .. "]*)" .. NL) do
+			n = n + 1
+			if line:find("=%s*v%.?f?n?%(%s*k%s*,%s*%.%.%.%s*%)") then
+				LE = LE or n
+			elseif line:find("=%s*v%.?f?n?%(%s*%.%.%.%s*%)") then
+				LS = LS or n
+			end
+		end
+	end
+	local LD = info.linedefined
+	if LS and LE and type(LD) == "number" and LD > 0 and LD < LS and LD < LE then
+		accel(kind, H, orig, src, LS, LE, LD)
+	else
+		accel(kind, H, orig)
+	end
 end

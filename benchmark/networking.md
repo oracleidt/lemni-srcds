@@ -2,13 +2,13 @@
 
 The network benchmark connects 100 headless clients over UDP to each server. The clients complete the full connection (signon, string tables, Lua files), then move and send commands for 30 seconds while the server streams entity snapshots. Both servers keep every client connected and alive.
 
-| | Stock | Lemni 1.1.13 |
+| | Stock | Lemni 1.2.0 |
 |---|---:|---:|
 | Clients connected and alive | 100 / 100 | 100 / 100 |
 | Server ticks per second | 66.6 to 66.8 | 66.7 |
-| CPU (average of 3 runs) | 105.3% of a core | 31.4% of a core |
-| CPU p95 (worst of 3 runs) | 112.5% | 42.2% |
-| Threads | 39 | 20 |
+| CPU (average of 3 runs) | 106.2% of a core | 31.2% of a core |
+| CPU p95 (worst of 3 runs) | 114.1% | 40.6% |
+| Threads | 39 | 21 |
 
 Network snapshots share unchanged data between clients, and clientside Lua is sent as a few compressed bundles for faster joins (`fast_join` in `lemni.ini`).
 

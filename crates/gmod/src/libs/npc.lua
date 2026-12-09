@@ -219,7 +219,7 @@ DEFS = {
 	npc_helicopter = { model = "models/combine_helicopter.mdl", bounds = { -100, -100, -60, 100, 100, 60 }, hp = 600, cls = 9, blood = 3, brain = "static", eye = 0, fly = true },
 	npc_combinegunship = { model = "models/gunship.mdl", bounds = { -100, -100, -60, 100, 100, 60 }, hp = 600, cls = 10, blood = 3, brain = "static", eye = 0, fly = true },
 	npc_combinedropship = { model = "models/combine_dropship.mdl", bounds = { -200, -200, -100, 200, 200, 100 }, hp = 1000, cls = 9, blood = 3, brain = "static", eye = 0, fly = true },
-	npc_bullseye = { hidden = true, bounds = { -16, -16, -16, 16, 16, 16 }, hp = 35, cls = 6, brain = "none", eye = 0, nogravity = true },
+	npc_bullseye = { hidden = true, bounds = { -16, -16, -16, 16, 16, 16 }, hp = 35, cls = 6, brain = "none", eye = 0, nogravity = true, movetype = 0, sflags = 16, takedamage = 2 },
 }
 end
 local SKIP = { npc_maker = true, npc_template_maker = true, npc_grenade_frag = true, npc_satchel = true, npc_tripmine = true, npc_launcher = true, npc_enemyfinder = true, npc_enemyfinder_combinecannon = true,
@@ -2222,6 +2222,8 @@ local function apply_hull(st, e)
 	e:SetSolid(2)
 	e:SetMoveType(def.movetype or (def.fly and 4 or 3))
 	e:SetCollisionGroup(def.collision or 9)
+	if def.sflags then e:AddSolidFlags(def.sflags) end
+	if def.takedamage then E.setint(st.idx, "prop:m_takedamage", def.takedamage) end
 	E.setint(st.idx, "prop:m_nSurroundType", 0)
 end
 

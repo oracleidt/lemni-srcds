@@ -17,9 +17,10 @@ pub fn start() {
     let h = h as usize;
     std::thread::spawn(move || {
         let h = h as windows_sys::Win32::Foundation::HANDLE;
+        let all = std::env::var_os("LEMNI_SAMPLE_ALL").is_some();
         std::thread::sleep(Duration::from_secs(delay));
         let mut counts: HashMap<u64, u32> = HashMap::new();
-        let mut callers: HashMap<(u64, [u64; 3]), u32> = HashMap::new();
+        let mut callers: HashMap<(u64, [u64; 5]), u32> = HashMap::new();
         let (base, size) = unsafe {
             let m = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()) as *const u8;
             let pe = *(m.add(0x3c) as *const u32) as usize;
@@ -39,9 +40,9 @@ pub fn start() {
                 if GetThreadContext(h, &mut *ctx) != 0 {
                     *counts.entry(ctx.Rip).or_default() += 1;
                     total += 1;
-                    if !(ctx.Rip >= base && ctx.Rip < base + size) {
+                    if all || !(ctx.Rip >= base && ctx.Rip < base + size) {
                         let sp = ctx.Rsp as *const u64;
-                        let mut chain = [0u64; 3];
+                        let mut chain = [0u64; 5];
                         let mut n = 0;
                         let mut mbi: windows_sys::Win32::System::Memory::MEMORY_BASIC_INFORMATION = std::mem::zeroed();
                         let lim = if windows_sys::Win32::System::Memory::VirtualQuery(sp as *const _, &mut mbi, std::mem::size_of::<windows_sys::Win32::System::Memory::MEMORY_BASIC_INFORMATION>()) != 0 {
@@ -54,7 +55,7 @@ pub fn start() {
                             if v >= base && v < base + size {
                                 chain[n] = v;
                                 n += 1;
-                                if n == 3 {
+                                if n == 5 {
                                     break;
                                 }
                             }
@@ -122,7 +123,7 @@ pub fn start() {
         text.push_str("
 external samples by caller:
 ");
-        for (n, c) in cv.iter().take(40) {
+        for (n, c) in cv.iter().take(if all { 400 } else { 40 }) {
             text.push_str(&format!("{:6.2}%  {}
 ", *c as f64 * 100.0 / total.max(1) as f64, n));
         }

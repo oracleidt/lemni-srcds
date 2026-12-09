@@ -18,8 +18,9 @@ timer.Simple = function(...)
 	end
 	return raw(...)
 end
-timer.Create = function(id, delay, reps, f, ...)
-	if c_create and type(id) == "string" and type(delay) == "number" and type(f) == "function" and (reps == nil or type(reps) == "number") then
+timer.Create = function(...)
+	local id, delay, reps, f = ...
+	if c_create and type(id) == "string" and type(delay) == "number" and type(f) == "function" and type(reps) == "number" then
 		local old = ids[id]
 		local o = c_create(id, #id, delay, reps or 1)
 		if o >= 0 then
@@ -29,9 +30,19 @@ timer.Create = function(id, delay, reps, f, ...)
 			return
 		end
 	end
-	return raw_create(id, delay, reps, f, ...)
+	local argerr = __lemni_argerr
+	if argerr then
+		local n = select("#", ...)
+		local ti = type(id)
+		if ti ~= "string" and ti ~= "number" then argerr(1, "string", id, n >= 1, 2) end
+		if tonumber(delay) == nil then argerr(2, "number", delay, n >= 2, 2) end
+		if tonumber(reps) == nil then argerr(3, "number", reps, n >= 3, 2) end
+		if type(f) ~= "function" then argerr(4, "function", f, n >= 4, 2) end
+	end
+	return raw_create(...)
 end
-local function remove(id, ...)
+local function remove(...)
+	local id = ...
 	if c_remove and type(id) == "string" then
 		local o = ids[id]
 		if o == nil then return end
@@ -40,11 +51,17 @@ local function remove(id, ...)
 		c_remove(id, #id)
 		return
 	end
-	return raw_remove(id, ...)
+	local argerr = __lemni_argerr
+	if argerr then
+		local ti = type(id)
+		if ti ~= "string" and ti ~= "number" then argerr(1, "string", id, select("#", ...) >= 1, 2) end
+	end
+	return raw_remove(...)
 end
 timer.Remove = remove
 timer.Destroy = remove
-timer.Exists = function(id, ...)
+timer.Exists = function(...)
+	local id = ...
 	if type(id) == "string" then return ids[id] ~= nil end
-	return raw_exists(id, ...)
+	return raw_exists(...)
 end

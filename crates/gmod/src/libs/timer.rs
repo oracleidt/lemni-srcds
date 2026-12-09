@@ -14,7 +14,7 @@ static FT: RwLock<Option<FfiTimers>> = RwLock::new(None);
 extern "C" fn ffi_simple(delay: f64) -> f64 {
     let g = FT.read();
     let Some(s) = g.as_ref() else { return -1.0 };
-    let now = s.shared.lock().curtime;
+    let now = f64::from_bits(crate::CLOCK[0].load(std::sync::atomic::Ordering::Relaxed));
     let order = {
         let mut o = s.order.lock();
         *o += 1;
@@ -22,6 +22,59 @@ extern "C" fn ffi_simple(delay: f64) -> f64 {
     };
     s.timers.lock().insert(Timer { id: None, delay, reps: 1, done: 0, next: now + delay.max(0.0), paused_left: None, func: None, order });
     order as f64
+}
+
+static QSET: parking_lot::RwLock<Vec<(Vec<u8>, i32, i32)>> = parking_lot::RwLock::new(Vec::new());
+
+unsafe extern "C-unwind" fn qblocked_c(l: *mut mlua::ffi::lua_State) -> std::os::raw::c_int {
+    use mlua::ffi;
+    let q = QSET.read();
+    if q.is_empty() || ffi::lua_type(l, 1) != ffi::LUA_TFUNCTION {
+        ffi::lua_pushboolean(l, 0);
+        return 1;
+    }
+    let mut ar: ffi::lua_Debug = std::mem::zeroed();
+    ffi::lua_pushvalue(l, 1);
+    let mut hit = false;
+    if ffi::lua_getinfo(l, c">S".as_ptr(), &mut ar) != 0 && !ar.source.is_null() {
+        let mut src = std::ffi::CStr::from_ptr(ar.source).to_bytes();
+        if src.first() == Some(&b'@') {
+            src = &src[1..];
+        }
+        hit = q.iter().any(|(s, a, b)| s.as_slice() == src && *a == ar.linedefined && *b == ar.lastlinedefined);
+    }
+    ffi::lua_pushboolean(l, hit as std::os::raw::c_int);
+    1
+}
+
+fn qset_add(src: &str, first: i32, last: i32) {
+    let mut q = QSET.write();
+    let s = src.strip_prefix('@').unwrap_or(src).as_bytes().to_vec();
+    if !q.iter().any(|(a, b, c)| *a == s && *b == first && *c == last) {
+        q.push((s, first, last));
+    }
+}
+
+unsafe extern "C-unwind" fn simple_c(l: *mut mlua::ffi::lua_State) -> std::os::raw::c_int {
+    use mlua::ffi;
+    let n = ffi::lua_gettop(l);
+    if n >= 2 && ffi::lua_type(l, 1) == ffi::LUA_TNUMBER && ffi::lua_type(l, 2) == ffi::LUA_TFUNCTION {
+        let o = ffi_simple(ffi::lua_tonumber(l, 1));
+        if o >= 0.0 {
+            ffi::lua_getfield_(l, ffi::LUA_REGISTRYINDEX, c"lemni_tfns".as_ptr());
+            ffi::lua_pushnumber(l, o);
+            ffi::lua_pushvalue(l, 2);
+            ffi::lua_rawset(l, -3);
+            return 0;
+        }
+    } else {
+        ffi::luaL_checknumber(l, 1);
+        ffi::luaL_checktype(l, 2, ffi::LUA_TFUNCTION);
+    }
+    ffi::lua_getfield_(l, ffi::LUA_REGISTRYINDEX, c"lemni_traw".as_ptr());
+    ffi::lua_insert(l, 1);
+    ffi::lua_call(l, n, ffi::LUA_MULTRET);
+    ffi::lua_gettop(l)
 }
 
 extern "C" fn ffi_create(id: *const u8, len: usize, delay: f64, reps: f64) -> f64 {
@@ -377,7 +430,21 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     lua.globals().set("timer", t)?;
     let a_create = ffi_create as extern "C" fn(*const u8, usize, f64, f64) -> f64 as usize as f64;
     let a_remove = ffi_remove as extern "C" fn(*const u8, usize) -> f64 as usize as f64;
+    lua.set_named_registry_value("lemni_tfns", fns.clone())?;
+    lua.set_named_registry_value("lemni_traw", raw.clone())?;
     crate::iload(lua, include_str!("timer.lua"), "=lemni_timer").call::<()>((fns, ffi_simple as extern "C" fn(f64) -> f64 as usize as f64, raw, ids, a_create, a_remove, raw_create, raw_remove, raw_exists))?;
+    let simple = unsafe { lua.create_c_function(simple_c)? };
+    let tt: mlua::Table = lua.globals().get("timer")?;
+    tt.set("Simple", simple)?;
+    let ienv = crate::ienv(lua);
+    ienv.set("__lemni_qblocked", unsafe { lua.create_c_function(qblocked_c)? })?;
+    ienv.set(
+        "__lemni_qset_add",
+        lua.create_function(|_, (src, first, last): (String, f64, f64)| {
+            qset_add(&src, first as i32, last as i32);
+            Ok(())
+        })?,
+    )?;
     Ok(())
 }
 

@@ -385,7 +385,7 @@ pub fn apply_engine_startup(srv: &mut Server) {
         srv.cvars.set("sv_region", "255");
     }
     srv.cvars.set("think_limit", "0");
-    for (k, v) in [("datacachesize", "512"), ("joy_xcontroller_found", "0"), ("mat_hdr_manual_tonemap_rate", "0.200000"), ("mat_motion_blur_enabled", "0"), ("r_flashlightdepthtexture", "0"), ("sv_allow_voice_from_file", "0"), ("sv_client_predict", "1")] {
+    for (k, v) in [("datacachesize", "512"), ("joy_xcontroller_found", "0"), ("mat_hdr_manual_tonemap_rate", "0.200000"), ("mat_motion_blur_enabled", "0"), ("r_flashlightdepthtexture", "0"), ("sv_allow_voice_from_file", "0"), ("sv_client_predict", "1"), ("mat_requires_rt_alloc_first", "1")] {
         srv.cvars.set(k, v);
     }
     srv.exec_file("game.cfg");
