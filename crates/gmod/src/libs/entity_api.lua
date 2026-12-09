@@ -1045,6 +1045,7 @@ function EntityMeta:CreateBoneFollowers()
 	local list = {}
 	for _, sd in ipairs(phy_solids(model)) do
 		local bone = self:LookupBone(sd.name)
+		E.pool("phys_bone_follower")
 		local fi, fs = E.create("phys_bone_follower", nil, nil)
 		if fi and bone then
 			local f = wrap(fi, fs, "phys_bone_follower")
@@ -2269,6 +2270,11 @@ function EntityMeta:Spawn(...)
 		local i = ix(self)
 		local pd = propdata(self:GetModel())
 		local hp = pd and tonumber(pd.health or "") or 0
+		if hp > 0 and (tonumber(pd.explosive_damage or "") or 0) <= 0 then
+			local info = util.GetModelInfo and util.GetModelInfo(self:GetModel())
+			local kv = info and info.KeyValues
+			if type(kv) ~= "string" or not string.find(kv, "break\"?%s*{") then hp = 0 end
+		end
 		if i and self:Health() <= 0 and hp > 0 then
 			E.setint(i, "health", floor(hp))
 			E.setint(i, "maxhealth", floor(hp))

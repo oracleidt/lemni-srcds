@@ -51,7 +51,7 @@ for _, name in ipairs({ "Entity", "Player", "Weapon", "NPC", "Vehicle", "NextBot
 		local t = TABLES[self]
 		if t then t[k] = v end
 	end
-	meta.__eq = function(a, b) return IDX[a] == IDX[b] and SERIAL[a] == SERIAL[b] end
+	if name == "Entity" then meta.__eq = function(a, b) return IDX[a] == IDX[b] and SERIAL[a] == SERIAL[b] end end
 	meta.__tostring = function(self)
 		local i = IDX[self]
 		if not i or i < 0 then return "[NULL Entity]" end
@@ -61,10 +61,12 @@ for _, name in ipairs({ "Entity", "Player", "Weapon", "NPC", "Vehicle", "NextBot
 		end
 		return name .. " [" .. ((i < 8192) and i or 0) .. "][" .. tostring(CLASSES[self]) .. "]"
 	end
-	meta.__concat = function(...)
-		local a, b = ...
-		if type(a) ~= "string" then __lemni_argerr(1, "string", a, true, 2, "__concat") end
-		__lemni_argerr(2, "string", b, select("#", ...) >= 2, 2, "__concat")
+	if name == "Entity" then
+		meta.__concat = function(...)
+			local a, b = ...
+			if type(a) ~= "string" then __lemni_argerr(1, "string", a, true, 2, "__concat") end
+			__lemni_argerr(2, "string", b, select("#", ...) >= 2, 2, "__concat")
+		end
 	end
 	proxymt[name] = meta
 end
@@ -1191,6 +1193,24 @@ end
 
 __lemni_sent_info = sent_info
 
+do
+	local CHAIN = {
+		npc_hunter = { "hunter_flechette" }, npc_vortigaunt = { "vort_charge_token" }, npc_combine_s = { "npc_handgrenade", "item_ammo_ar2_altfire" },
+		npc_clawscanner = { "combine_mine" }, npc_alyx = { "env_alyxemp" }, npc_barnacle = { "npc_barnacle_tongue_tip" }, npc_poisonzombie = { "npc_headcrab_poison" },
+		npc_strider = { "phys_bone_follower" }, npc_dog = { "phys_bone_follower" }, npc_helicopter = { "phys_bone_follower" }, weapon_bugbait = { "npc_grenade_bugbait" },
+		sent_anim = { "sent_anim" }, sent_point = { "sent_point" },
+		env_fire = { "env_fire" }, env_smoketrail = { "env_smoketrail" }, npc_bullseye = { "npc_bullseye" }, phys_spring = { "phys_spring" },
+		env_sporeexplosion = { "env_sporeexplosion" }, npc_heli_avoidsphere = { "npc_heli_avoidsphere" },
+	}
+	local done = {}
+	function __lemni_precache_chain(class)
+		if done[class] then return end
+		done[class] = true
+		local c = CHAIN[class]
+		if c then for _, n in ipairs(c) do E.pool(n) end end
+	end
+end
+
 local function call_ent(e, name, ...)
 	local t = TABLES[e]
 	local f = t and rawget(t, name)
@@ -1214,7 +1234,9 @@ function ents.Create(class)
 	if class == "" or class == "player" or class == "worldspawn" then return NULL end
 	if class == "instanced_scripted_scene" then return nil end
 	local st, sc, kind = sent_info(class)
+	if kind == "anim" or kind == "point" then __lemni_precache_chain("sent_" .. kind) end
 	local idx, serial = E.create(class, sc, st and class or nil)
+	if idx then __lemni_precache_chain(class) end
 	if idx then E.BORN[idx] = engine.TickCount() end
 	if not idx then return NULL end
 	cache[idx] = nil
@@ -1251,6 +1273,7 @@ function EntityMeta:Spawn()
 	local i = IDX[self]
 	if not SCRIPTED[i or -1] then
 		local c = CLASSES[self] or ""
+		if c == "env_sprite" and (self:GetModel() or "") ~= "" then E.pool("env_sprite") end
 		if c:sub(1, 5) == "prop_" or c:sub(1, 5) == "item_" or c:sub(1, 7) == "weapon_" then
 			local solid = tonumber(s.kv.solid or "")
 			if solid == nil then solid = 6 end
@@ -1273,6 +1296,10 @@ function EntityMeta:Spawn()
 			E.setstr(i, "weaponmodels", tostring(t.ViewModel or "") .. "|" .. tostring(wm))
 			if (self:GetModel() or "") == "" then self:SetModel(wm) end
 		end
+	end
+	if SCRIPTED[i or -1] and not self:IsWeapon() then
+		local t = TABLES[self]
+		if t and t.Type == "anim" and (self:GetModel() or "") == "" then self:SetModel("models/error.mdl") end
 	end
 	call_ent(self, "Initialize")
 	if i and SCRIPTED[i] and THINK_NEXT[i] == nil then
@@ -2212,7 +2239,12 @@ local function act_name(act)
 	return n
 end
 
-local function emdl(e) return minfo(e:GetModel()) end
+local function emdl(e)
+	local mdl = e:GetModel()
+	local m = minfo(mdl)
+	if not m and mdl and string.lower(string.sub(mdl, -4)) == ".mdl" then m = minfo("models/error.mdl") end
+	return m
+end
 
 function EntityMeta:GetNumBodyGroups() local m = emdl(self) return m and #m.bodyparts or 1 end
 function EntityMeta:GetBodygroupCount(g) local m = emdl(self) local bp = m and m.bodyparts[(tonumber(g) or 0) + 1] return bp and bp.num or 0 end
@@ -2611,7 +2643,7 @@ local function do_trace(t, hull)
 	end
 	out.Fraction = frac
 	out.HitPos = Vector(T[17], T[18], T[19])
-	out.HitNormal = Vector(T[20], T[21], T[22])
+	out.HitNormal = (len == 0 and not ss) and Vector(0, 0, -1) or Vector(T[20], T[21], T[22])
 	out.StartPos = Vector(sx, sy, sz)
 	out.Normal = len > 0 and Vector(dx / len, dy / len, dz / len) or Vector(0, 0, 0)
 	out.Hit = hit
@@ -2778,6 +2810,7 @@ function EntityMeta:SetModel(m)
 	E.MNGEN = (E.MNGEN or 0) + 1
 	E.setstr(i, "model", m)
 	local info = __lemni_model_info(m)
+	if not info and string.lower(string.sub(m, -4)) == ".mdl" then info = __lemni_model_info("models/error.mdl") end
 	if info and not self:IsPlayer() then
 		E.setvec(i, "prop:m_vecMins", info.hullmin[1], info.hullmin[2], info.hullmin[3])
 		E.setvec(i, "prop:m_vecMaxs", info.hullmax[1], info.hullmax[2], info.hullmax[3])
@@ -4337,9 +4370,16 @@ end
 
 local base_init = EntityMeta.PhysicsInit
 function EntityMeta:PhysicsInit(solid)
+	local os, om, omn, omx = self:GetSolid(), self:GetMoveType(), self:OBBMins(), self:OBBMaxs()
 	base_init(self, solid)
 	solid = tonumber(solid) or 6
-	if solid == (SOLID_VPHYSICS or 6) then return physinit(self, "physinit_model") end
+	if solid == (SOLID_VPHYSICS or 6) then
+		if physinit(self, "physinit_model") then return true end
+		self:SetSolid(os)
+		self:SetMoveType(om)
+		self:SetCollisionBounds(omn, omx)
+		return false
+	end
 	if solid == 0 then E.setint(IDX[self] or 0, "physdestroy", 1) end
 	return true
 end
@@ -4499,6 +4539,7 @@ function PMeta:SetAngleDragCoefficient(c) local i = pi_(self) if i then E.setnum
 function PMeta:GetEnergy() local i = pi_(self) if i then return E.get(i, K("energy")) or 0 end return 0 end
 local base_volume = PMeta.GetVolume
 function PMeta:GetVolume() local i = pi_(self) if i then local v = E.get(i, K("volume")) if v and v > 0 then return v end end return base_volume(self) end
+function __lemni_phys_area(o) local i = pi_(o) if i then local v = E.get(i, K("area")) if v and v > 0 then return v end end end
 function PMeta:IsGravityEnabled() local i = pi_(self) if i then return E.get(i, K("gravity")) == true end return false end
 function PMeta:IsCollisionEnabled() local i = pi_(self) if i then return E.get(i, K("collide")) == true end return false end
 function PMeta:CalculateForceOffset(force, pos)

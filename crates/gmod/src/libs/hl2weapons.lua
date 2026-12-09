@@ -255,8 +255,7 @@ local function punch_net(ply, P)
 end
 local function view_punch(ply, x, y, z)
 	if ply:InVehicle() then return end
-	local cv = GetConVar and GetConVar("sv_suppress_viewpunch")
-	if cv and cv:GetBool() then return end
+	if __lemni_cvar_num("sv_suppress_viewpunch") ~= 0 then return end
 	local P = pst(ply)
 	P.pv[1] = f32(P.pv[1] + f32(x * 20))
 	P.pv[2] = f32(P.pv[2] + f32(y * 20))

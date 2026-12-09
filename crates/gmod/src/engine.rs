@@ -173,6 +173,9 @@ pub trait Engine: Send {
     fn set(&mut self, index: u32, key: &str, v: EVal) -> bool;
     fn create(&mut self, class: &str, server_class: Option<&str>, script: Option<&str>, name_id: u16) -> Option<(u32, u32)>;
     fn remove(&mut self, index: u32);
+    fn networked(&self, _index: u32) -> bool {
+        true
+    }
     fn players(&self) -> Vec<PlayerData>;
     fn player_indices(&self) -> Vec<u32> {
         self.players().iter().map(|p| p.index).collect()

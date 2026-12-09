@@ -63,6 +63,7 @@ impl Game {
         let min = self.players.len() + 1;
         let Some(idx) = crate::mapents::spawn_with_template(self, "CPredictedViewModel", min) else { return 0 };
         self.classnames.insert(idx, "predicted_viewmodel".into());
+        self.netstr_pending.push("predicted_viewmodel");
         self.world.set(idx, "m_nViewModelIndex", Value::Int(n as i32));
         self.world.set(idx, "m_hOwner", Value::Int(ph));
         self.world.set(idx, "m_hOwnerEntity", Value::Int(ph));
@@ -173,7 +174,7 @@ impl Game {
         let cls = self.classname(w);
         let wm_name = if wm > 0 { self.tables.tables.get(TABLE_MODELPRECACHE).and_then(|t| t.get(wm as usize)).map(|e| e.string.clone()).unwrap_or_default() } else { String::new() };
         let has_phy = wm_name.to_ascii_lowercase().strip_suffix(".mdl").is_some_and(|b| self.vfs.as_ref().is_some_and(|v| v.exists(&format!("{b}.phy"), vfs::PathId::Game)));
-        let solid = if has_phy { 6 } else { 2 };
+        let solid = if has_phy && cls != "weapon_bugbait" { 6 } else { 2 };
         let team = geti(self, p, "m_iTeamNum");
         for (k, v) in [
             ("m_hOwner", ph),

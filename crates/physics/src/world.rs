@@ -454,7 +454,7 @@ impl PhysWorld {
             recovery_hulls: Vec::new(),
             recovery_grid: HashMap::default(),
             max_linear_speed: 4000.0,
-            max_angular_speed: 7_272.728,
+            max_angular_speed: 7_272.728_5,
             substep_dt: 1.0 / 66.0,
             world_mode: WorldMode::TriMesh,
             texinfo_surface: Vec::new(),
@@ -2799,7 +2799,7 @@ fn limit_inertia(i: Vector, limit: f32) -> Vector {
     if limit <= 0.0 {
         return i;
     }
-    let m = i.x.max(i.y).max(i.z) * limit;
+    let m = i.length() * limit;
     Vector::new(i.x.max(m), i.y.max(m), i.z.max(m))
 }
 

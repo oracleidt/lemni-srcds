@@ -58,6 +58,7 @@ pub struct ShapeInfo {
     pub surfaceprop: String,
     pub params: BodyParams,
     pub volume: f32,
+    pub area: f32,
 }
 
 pub struct PhysState {
@@ -71,6 +72,7 @@ pub struct PhysState {
     pub broken: Vec<usize>,
     pub ragdolls: HashMap<usize, crate::ragdoll::Ragdoll>,
     pub volumes: HashMap<usize, f32>,
+    pub areas: HashMap<usize, f32>,
     pub surface_data_seen: usize,
     pub last_sv_gravity: f32,
     pub psi_accum: f32,
@@ -218,6 +220,7 @@ impl PhysState {
             broken: Vec::new(),
             ragdolls: HashMap::default(),
             volumes: HashMap::default(),
+            areas: HashMap::default(),
             surface_data_seen: 0,
             last_sv_gravity: f32::NAN,
             psi_accum: 0.0,
@@ -307,8 +310,17 @@ impl Game {
             let first = phy.solid_params(0).or(phy.params.first());
             let surfaceprop = first.map(|p| p.surfaceprop.clone()).unwrap_or_else(|| "default".into());
             let params = solid_body_params(first, if single { phy.solids.first() } else { None }, &surfaces, mass);
-            let volume = phy.params.iter().map(|p| p.volume).sum::<f32>();
-            Some(ShapeInfo { shape: Arc::new(shape), surfaceprop, params, volume })
+            let used = if single { &phy.solids[..1] } else { &phy.solids[..] };
+            let mut volume = 0.0f32;
+            let mut area = 0.0f32;
+            for solid in used {
+                volume += solid.stock_volume();
+                area += solid.stock_surface_area();
+            }
+            if volume <= 0.0 {
+                volume = phy.params.iter().map(|p| p.volume).sum::<f32>();
+            }
+            Some(ShapeInfo { shape: Arc::new(shape), surfaceprop, params, volume, area })
         })();
         if let Some(p) = self.phys.as_mut() {
             p.shapes.insert(key, info.clone());
@@ -396,6 +408,7 @@ impl Game {
                 p.world.remove_constraint(c);
             }
             p.volumes.remove(&idx);
+            p.areas.remove(&idx);
             p.shadows.remove(&idx);
             p.mshadows.remove(&idx);
         }
@@ -424,6 +437,7 @@ impl Game {
             let mass = if volume_in3 > 0.0 { (m3 * d).clamp(0.1, 50000.0) } else { 1.0 };
             (mass, surf)
         };
+        let mut area = 0.0f32;
         let (shape, params, volume) = match kind {
             "model" => {
                 let model = self.model_name(idx);
@@ -433,6 +447,7 @@ impl Game {
                         if let Some(m) = &material {
                             bp.surface = self.phys.as_ref().unwrap().world.surfaces().index_of(m);
                         }
+                        area = s.area;
                         let vol = if s.volume > 0.0 {
                             s.volume
                         } else {
@@ -441,15 +456,7 @@ impl Game {
                         };
                         (s.shape.clone(), bp, vol)
                     }
-                    None => {
-                        let (a, b) = (getv(self, idx, "m_vecMins"), getv(self, idx, "m_vecMaxs"));
-                        if a == b {
-                            return false;
-                        }
-                        let vol = (b[0] - a[0]) * (b[1] - a[1]) * (b[2] - a[2]);
-                        let (_, surf) = density_mass(self, vol, &material);
-                        (Arc::new(CollisionShape::cuboid(a, b)), BodyParams { mass: 50.0, surface: surf, ..Default::default() }, vol)
-                    }
+                    None => return false,
                 }
             }
             "box" => {
@@ -479,6 +486,11 @@ impl Game {
         }
         p.bodies.insert(idx, (b, serial));
         p.volumes.insert(idx, volume);
+        if area > 0.0 {
+            p.areas.insert(idx, area);
+        } else {
+            p.areas.remove(&idx);
+        }
         if kind == "model" {
             if let Some(m) = self.model_name(idx) {
                 self.expand_bounds_to_phy(idx, &m);
@@ -512,7 +524,9 @@ impl Game {
         let p = self.phys.as_mut().unwrap();
         let Some(b) = p.world.add_body_with(&Arc::new(shape), MotionType::Kinematic, &params, pos, ang, idx as u32) else { return false };
         p.bodies.insert(idx, (b, serial));
-        p.volumes.insert(idx, sp.map(|x| x.volume).unwrap_or(0.0));
+        let v = solid.stock_volume();
+        p.volumes.insert(idx, if v > 0.0 { v } else { sp.map(|x| x.volume).unwrap_or(0.0) });
+        p.areas.insert(idx, solid.stock_surface_area());
         true
     }
 
@@ -927,6 +941,7 @@ pub fn phys_get(g: &Game, idx: usize, key: &str) -> Option<gmod::engine::EVal> {
         }
         "phys_ang" => EVal::Vec(p.world.get_ang(body?)?),
         "phys_volume" => EVal::Float(p.volumes.get(&idx).copied().unwrap_or(0.0) as f64),
+        "phys_area" => EVal::Float(p.areas.get(&idx).copied().unwrap_or(0.0) as f64),
         "phys_surfaceindex" => EVal::Int(body.map(|b| p.world.surface_of(b) as i64).unwrap_or(0)),
         "phys_gravity" => EVal::Bool(body.is_some_and(|b| p.world.is_player_shadow(b) || p.world.is_gravity_enabled(b))),
         "phys_collide" => EVal::Bool(body.map(|b| p.mshadows.contains(&idx) || p.world.is_collision_enabled(b)).unwrap_or(false)),

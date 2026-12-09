@@ -475,8 +475,7 @@ impl Game {
                 }
             }
             let origin = poses[0].0;
-            let qo = quantize(self, idx, "m_vecOrigin", Value::Vector(origin));
-            self.world.set(idx, "m_vecOrigin", qo);
+            self.world.set(idx, "m_vecOrigin", Value::Vector(origin));
             self.world.set(idx, "m_angRotation", Value::Vector([0.0; 3]));
             if !fresh {
                 let mins = [fmin[0] - origin[0], fmin[1] - origin[1], fmin[2] - origin[2]];

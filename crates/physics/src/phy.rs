@@ -44,6 +44,32 @@ impl PhySolid {
         }
         Some((mn, mx))
     }
+
+    pub fn stock_volume(&self) -> f32 {
+        let mut total = 0.0f32;
+        for (pts, tris) in self.convexes.iter().zip(self.convex_tris.iter()) {
+            let Some(first) = tris.first() else { continue };
+            let r = pts[first[0] as usize];
+            let mut v = 0.0f32;
+            for t in tris {
+                v += tetra_volume(r, pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]);
+            }
+            total += v;
+        }
+        total
+    }
+
+    pub fn stock_surface_area(&self) -> f32 {
+        let mut total = 0.0f32;
+        for (pts, tris) in self.convexes.iter().zip(self.convex_tris.iter()) {
+            let mut a = 0.0f32;
+            for t in tris {
+                a += triangle_area(pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]);
+            }
+            total += a;
+        }
+        total
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -329,4 +355,23 @@ fn rd_i16(d: &[u8], o: usize) -> Result<i16, PhyError> {
 
 fn rd_f32(d: &[u8], o: usize) -> Result<f32, PhyError> {
     rd::<4>(d, o).map(f32::from_le_bytes)
+}
+
+fn tetra_volume(r: [f32; 3], a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> f32 {
+    let (ax, ay, az) = (a[0] - r[0], a[1] - r[1], a[2] - r[2]);
+    let (bx, by, bz) = (b[0] - r[0], b[1] - r[1], b[2] - r[2]);
+    let (cx, cy, cz) = (c[0] - r[0], c[1] - r[1], c[2] - r[2]);
+    let t1 = (cz * by - cy * bz) * ax;
+    let t0 = (cx * bz - cz * bx) * ay;
+    let t2 = (cy * bx - cx * by) * az;
+    (((t0 + t1) + t2) * (1.0f32 / 6.0)).abs()
+}
+
+fn triangle_area(p0: [f32; 3], p1: [f32; 3], p2: [f32; 3]) -> f32 {
+    let (ax, ay, az) = (p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]);
+    let (bx, by, bz) = (p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]);
+    let x = bz * ay - by * az;
+    let y = bx * az - bz * ax;
+    let z = by * ax - bx * ay;
+    ((x * x + y * y) + z * z).sqrt() * 0.5
 }

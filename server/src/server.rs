@@ -1246,6 +1246,15 @@ Server Number: {}
         let crouch = self.cvars.int("bot_crouch") != 0;
         let attack = self.cvars.bool("bot_attack");
         let wander = self.cvars.bool("lemni_bot_wander");
+        if let Some(rt) = &self.lua {
+            let pend = std::mem::take(&mut self.game.lock().netstr_pending);
+            if !pend.is_empty() {
+                let mut sh = rt.shared.lock();
+                for p in pend {
+                    sh.pool_string(p);
+                }
+            }
+        }
         let lua_tick = self.lua.as_ref().map(|rt| rt.shared.lock().tick_count as i32);
         for (slot, num, va, engine) in bots {
             let num = lua_tick.map(|t| t.max(num)).unwrap_or(num);

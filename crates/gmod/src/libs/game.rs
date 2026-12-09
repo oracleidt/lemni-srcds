@@ -21,7 +21,7 @@ impl Default for PhysPerformance {
         Self {
             look_ahead_time_objects_vs_object: 0.5,
             look_ahead_time_objects_vs_world: 1.0,
-            max_angular_velocity: 7_272.728,
+            max_angular_velocity: 7_272.728_515_625,
             max_collision_checks_per_timestep: 50000.0,
             max_collisions_per_object_per_timestep: 10.0,
             max_friction_mass: 2500.0,

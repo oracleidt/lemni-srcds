@@ -18,8 +18,8 @@ pub use world::{
 
 pub use rapier3d;
 
-pub const METERS_TO_INCHES: f32 = 39.3701;
-pub const INCHES_TO_METERS: f32 = 1.0 / METERS_TO_INCHES;
+pub const METERS_TO_INCHES: f32 = 39.370_08;
+pub const INCHES_TO_METERS: f32 = 0.0254;
 
 pub fn groups_collide(a: i32, b: i32) -> bool {
     let (g0, g1) = if a > b { (b, a) } else { (a, b) };

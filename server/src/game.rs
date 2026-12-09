@@ -74,6 +74,7 @@ pub struct Game {
     pub players: Vec<Option<PlayerSlot>>,
     pub outbox: Vec<EngineCmd>,
     pub classnames: rustc_hash::FxHashMap<usize, String>,
+    pub netstr_pending: Vec<&'static str>,
     pub pending_created: Vec<usize>,
     pub brush_solidity: HashMap<usize, i32>,
     pub navblock: crate::navblock::NavBlockState,
@@ -159,6 +160,7 @@ impl Game {
             players: (0..max_players).map(|_| None).collect(),
             outbox: Vec::new(),
             classnames: Default::default(),
+            netstr_pending: Vec::new(),
             pending_created: Vec::new(),
             brush_solidity: HashMap::new(),
             navblock: Default::default(),
@@ -1359,6 +1361,11 @@ impl Engine for GameEngine {
         Some((idx as u32, serial))
     }
 
+    fn networked(&self, index: u32) -> bool {
+        let g = self.0.lock();
+        g.world.ents.get(index as usize).and_then(|e| e.as_ref()).is_some_and(|e| !e.dontsend)
+    }
+
     fn remove(&mut self, index: u32) {
         let mut g = self.0.lock();
         let idx = index as usize;
@@ -2253,6 +2260,7 @@ fn player_life(g: &mut Game, idx: usize, key: &str, v: EVal) -> bool {
             let min = g.players.len() + 1;
             let Some(r) = crate::mapents::spawn_with_template(g, "CHL2MPRagdoll", min) else { return false };
             g.classnames.insert(r, "hl2mp_ragdoll".into());
+            g.netstr_pending.push("hl2mp_ragdoll");
             let ph = g.handle(idx) as i32;
             let model = geti(g, "m_nModelIndex");
             let (origin, vel) = match &g.players[slot] {

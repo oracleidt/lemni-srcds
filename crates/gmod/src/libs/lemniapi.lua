@@ -185,3 +185,26 @@ function __lemni_ent_think(now, ...)
 end
 
 rawset(_G, "lemni", L)
+do
+	local EM = __lemni_metas.Entity
+	local function fold(name, keys, test)
+		local m = __lemni_metas[name]
+		if not m then return end
+		for _, k in ipairs(keys) do
+			local f, base = rawget(m, k), rawget(EM, k)
+			if f ~= nil and base ~= nil then
+				rawset(m, k, nil)
+				EM[k] = function(self, ...) if test(self) then return f(self, ...) end return base(self, ...) end
+			end
+		end
+	end
+	fold("Player", { "GetAbsVelocity", "GetVelocity", "Spawn" }, function(e) return e:IsPlayer() end)
+	fold("Weapon", { "GetModel" }, function(e) return e:IsWeapon() end)
+	fold("Vehicle", { "GetForward", "GetRight", "GetVelocity" }, function(e) return e:IsVehicle() end)
+	fold("NextBot", { "EyePos", "GetGroundEntity", "GetVelocity", "IsOnGround", "SetVelocity" }, function(e) return e:IsNextBot() end)
+	local vm, nm = __lemni_metas.Vehicle, __lemni_metas.NextBot
+	if vm then rawset(vm, "GetVehicleEntryAnim", nil) end
+	if nm then rawset(nm, "PlaySequenceAndMove", nil) end
+	local lm = __lemni_metas.CLuaLocomotion
+	if lm then rawset(lm, "IsAscendingOrDescendingLadder", nil) end
+end

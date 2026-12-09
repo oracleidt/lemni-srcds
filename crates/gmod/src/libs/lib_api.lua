@@ -704,9 +704,11 @@ if PhysMeta then
 	function PhysMeta:SetContents(c) local d = pd(self) if d then d.contents = floor(tonumber(c) or 0) end end
 	local raw_contents = PhysMeta.GetContents
 	function PhysMeta:GetContents() local d = pd(self) if d and d.contents then return d.contents end return raw_contents and raw_contents(self) or (CONTENTS_SOLID or 1) end
-	function PhysMeta:GetSpeedDamping() local d = pd(self) return d and d.damping and d.damping[1] or 0 end
-	function PhysMeta:GetRotDamping() local d = pd(self) return d and d.damping and d.damping[2] or 0 end
+	function PhysMeta:GetSpeedDamping() local l = self:GetDamping() return l or 0 end
+	function PhysMeta:GetRotDamping() local _, r = self:GetDamping() return r or 0 end
 	function PhysMeta:GetSurfaceArea()
+		local na = __lemni_phys_area and __lemni_phys_area(self)
+		if na then return na end
 		local cv = self.GetMeshConvexes and self:GetMeshConvexes()
 		if cv and #cv > 0 then
 			local area = 0

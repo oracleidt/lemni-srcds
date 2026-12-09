@@ -323,7 +323,84 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
     )?;
     u.set("IsValidProp", lua.create_function(|_, m: String| Ok(m.to_ascii_lowercase().ends_with(".mdl")))?)?;
     u.set("IsValidRagdoll", lua.create_function(|_, m: String| Ok(m.to_ascii_lowercase().ends_with(".mdl")))?)?;
-    u.set("GetModelMeshes", lua.create_function(|lua, _: Value| lua.create_table())?)?;
+    u.set(
+        "GetModelMeshes",
+        lua.create_function(|lua, (model, lod, body): (String, Option<f64>, Option<f64>)| {
+            let c = ctx(lua);
+            let vfs = c.shared.lock().vfs.clone();
+            let key = model.to_ascii_lowercase().replace(char::from(92u8), "/");
+            let Some(base) = key.strip_suffix(".mdl").map(str::to_string) else { return Ok(mlua::MultiValue::new()) };
+            let read = |p: &str| vfs.read(p, vfs::PathId::Game);
+            let (Some(mdl), Some(vvd)) = (read(&key), read(&format!("{base}.vvd"))) else { return Ok(mlua::MultiValue::new()) };
+            let Some(vtx) = [".dx90.vtx", ".vtx", ".dx80.vtx", ".sw.vtx"].iter().find_map(|e| read(&format!("{base}{e}"))) else { return Ok(mlua::MultiValue::new()) };
+            let Some(info) = mdl::parse(&mdl) else { return Ok(mlua::MultiValue::new()) };
+            let Some(meshes) = mdl::mesh::model_meshes(&mdl, &vvd, &vtx, lod.unwrap_or(0.0).max(0.0) as usize, body.unwrap_or(0.0) as i32) else { return Ok(mlua::MultiValue::new()) };
+            let rd16 = |o: usize| mdl.get(o..o + 2).map(|b| i16::from_le_bytes([b[0], b[1]]));
+            let rd32 = |o: usize| mdl.get(o..o + 4).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+            let numskinref = rd32(220).unwrap_or(0).max(0) as usize;
+            let skinindex = rd32(228).unwrap_or(0).max(0) as usize;
+            let dirs: Vec<String> = info.material_dirs.iter().map(|d| d.replace(char::from(92u8), "/").to_ascii_lowercase()).collect();
+            let material_path = |mi: usize| -> String {
+                let ti = if mi < numskinref { rd16(skinindex + mi * 2).map(|v| v.max(0) as usize).unwrap_or(mi) } else { mi };
+                let name = info.materials.get(ti).cloned().unwrap_or_default().replace(char::from(92u8), "/").to_ascii_lowercase();
+                let dir = dirs.iter().find(|d| vfs.exists(&format!("materials/{d}{name}.vmt"), vfs::PathId::Game)).or(dirs.first()).cloned().unwrap_or_default();
+                format!("{dir}{name}")
+            };
+            let vector: mlua::Function = lua.globals().get("Vector")?;
+            let matrix: mlua::Function = lua.globals().get("Matrix")?;
+            let vert = |v: &mdl::mesh::MeshVertex| -> mlua::Result<Table> {
+                let t = lua.create_table()?;
+                t.set("pos", vector.call::<Value>((v.pos[0], v.pos[1], v.pos[2]))?)?;
+                t.set("normal", vector.call::<Value>((v.normal[0], v.normal[1], v.normal[2]))?)?;
+                t.set("tangent", vector.call::<Value>((v.tangent[0], v.tangent[1], v.tangent[2]))?)?;
+                t.set("u", v.uv[0])?;
+                t.set("v", v.uv[1])?;
+                t.set("userdata", lua.create_sequence_from(v.tangent)?)?;
+                let w = lua.create_table()?;
+                for (i, (bone, weight)) in v.weights.iter().enumerate() {
+                    let e = lua.create_table()?;
+                    e.set("bone", *bone)?;
+                    e.set("weight", *weight)?;
+                    w.raw_set(i + 1, e)?;
+                }
+                t.set("weights", w)?;
+                Ok(t)
+            };
+            let out = lua.create_table()?;
+            for (i, m) in meshes.iter().enumerate() {
+                let t = lua.create_table()?;
+                t.set("material", material_path(m.material))?;
+                let tris = lua.create_table_with_capacity(m.triangles.len(), 0)?;
+                for (k, v) in m.triangles.iter().enumerate() {
+                    tris.raw_set(k + 1, vert(v)?)?;
+                }
+                t.set("triangles", tris)?;
+                let vs = lua.create_table_with_capacity(m.vertices.len(), 0)?;
+                for (k, v) in m.vertices.iter().enumerate() {
+                    vs.raw_set(k + 1, vert(v)?)?;
+                }
+                t.set("verticies", vs)?;
+                out.raw_set(i + 1, t)?;
+            }
+            let binds = lua.create_table()?;
+            for (i, b) in info.bones.iter().enumerate() {
+                let p = b.pose_to_bone;
+                let rows = lua.create_sequence_from([
+                    lua.create_sequence_from([p[0], p[1], p[2], p[3]])?,
+                    lua.create_sequence_from([p[4], p[5], p[6], p[7]])?,
+                    lua.create_sequence_from([p[8], p[9], p[10], p[11]])?,
+                    lua.create_sequence_from([0.0f32, 0.0, 0.0, 1.0])?,
+                ])?;
+                let e = lua.create_table()?;
+                if b.parent >= 0 {
+                    e.set("parent", b.parent)?;
+                }
+                e.set("matrix", matrix.call::<Value>(rows)?)?;
+                binds.raw_set(i, e)?;
+            }
+            Ok(mlua::MultiValue::from_vec(vec![Value::Table(out), Value::Table(binds)]))
+        })?,
+    )?;
     u.set(
         "KeyValuesToTable",
         lua.create_function(|lua, (text, escapes, preserve_case): (String, Option<bool>, Option<bool>)| {

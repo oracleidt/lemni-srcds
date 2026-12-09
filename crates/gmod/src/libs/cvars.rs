@@ -6,8 +6,8 @@ fn lua_hidden(name: &str) -> bool {
     ["rcon_password", "sv_password", "password", "rcon_address", "lua_error_url", "tv_password", "tv_relaypassword"].iter().any(|n| name.eq_ignore_ascii_case(n))
 }
 
-fn lua_hidden_reg(_reg: &cvar::Registry, name: &str) -> bool {
-    lua_hidden(name)
+fn lua_hidden_reg(reg: &cvar::Registry, name: &str) -> bool {
+    lua_hidden(name) || name.eq_ignore_ascii_case("sv_tags") || reg.with(name, |c| c.flags & 2 != 0).unwrap_or(false)
 }
 
 static LUA_ARCHIVE_SAVED: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> = std::sync::Mutex::new(None);
@@ -75,6 +75,10 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
                 Ok(Value::Nil)
             }
         })?,
+    )?;
+    g.set(
+        "__lemni_cvar_num",
+        lua.create_function(|lua, name: String| Ok(ctx(lua).shared.lock().cvars.float(&name) as f64))?,
     )?;
     g.set(
         "ConVarExists",

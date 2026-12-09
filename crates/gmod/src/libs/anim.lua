@@ -246,14 +246,12 @@ local function compute_gestures(s)
 	end
 end
 
-local slam_cv
 local function update(s, eyeyaw, eyepitch)
 	local ply = s.ply
 	local i = pidx(ply)
 	compute_main_sequence(s)
 	compute_gestures(s)
-	if not slam_cv then slam_cv = GetConVar("mp_slammoveyaw") end
-	local maxspeed = E.animop(i, 1, eyeyaw, eyepitch, ply:InVehicle() and 1 or 0, FrameTime(), CurTime(), slam_cv and slam_cv:GetBool() and 1 or 0) or 0
+	local maxspeed = E.animop(i, 1, eyeyaw, eyepitch, ply:InVehicle() and 1 or 0, FrameTime(), CurTime(), __lemni_cvar_num("mp_slammoveyaw") ~= 0 and 1 or 0) or 0
 	hook.Run("UpdateAnimation", ply, outer_vel(s), maxspeed)
 end
 

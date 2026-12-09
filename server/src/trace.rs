@@ -539,6 +539,15 @@ pub fn trace(g: &Game, q: &TraceQuery) -> TraceHit {
         }
     }
     let point = q.mins == [0.0; 3] && q.maxs == [0.0; 3];
+    if !q.ignore_world && !point && best.allsolid && best.entity == 0 && q.start != q.end && q.mask & (CONTENTS_SOLID | bsp::CONTENTS_WINDOW) != 0 {
+        if let Some(d) = g.dispcol.as_ref() {
+            if let Some(h) = crate::dispcol::with_mask(q.mask, || d.trace_max(q.start, q.end, q.mins, q.maxs, 1.0)) {
+                if !h.startsolid && !h.studio && h.fraction < 1.0 {
+                    best.normal = h.normal;
+                }
+            }
+        }
+    }
     if !q.ignore_world && q.mask & CONTENTS_SOLID != 0 && best.startsolid && point && !best.allsolid {
         if let Some(d) = g.dispcol.as_ref() {
             if let Some(h) = crate::dispcol::with_mask(q.mask, || d.trace_max(q.start, q.end, q.mins, q.maxs, 1.0)) {

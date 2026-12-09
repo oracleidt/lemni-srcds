@@ -6,6 +6,9 @@ use std::collections::HashSet;
 use std::time::Instant;
 use tracing::info;
 
+const NETSTR_PRECACHE: [&str; 62] = ["player_manager", "weapon_oldmanharpoon", "weapon_stunstick", "weapon_smg1", "grenade_ar2", "weapon_slam", "npc_tripmine", "npc_satchel", "weapon_shotgun", "weapon_rpg", "rpg_missile", "weapon_pistol", "weapon_physcannon", "weapon_frag", "npc_grenade_frag", "weapon_crowbar", "weapon_crossbow", "crossbow_bolt", "weapon_ar2", "prop_combine_ball", "env_entity_dissolver", "weapon_357", "weapon_citizensuitcase", "weapon_citizenpackage", "item_healthvial", "item_healthkit", "item_battery", "weapon_shotgun_hl1", "weapon_satchel", "weapon_rpg_hl1", "weapon_mp5_hl1", "weapon_hornetgun", "weapon_handgrenade", "weapon_glock_hl1", "weapon_gauss", "weapon_egon", "weapon_crossbow_hl1", "weapon_357_hl1", "ammo_357", "weaponbox", "weapon_tripmine", "weapon_snark", "monster_snark", "scene_manager", "weapon_crowbar_hl1", "ammo_buckshot", "ammo_rpgclip", "ammo_argrenades", "ammo_mp5grenades", "ammo_9mmbox", "ammo_9mmar", "ammo_mp5clip", "ammo_9mmclip", "ammo_glockclip", "ammo_gaussclip", "ammo_egonclip", "ammo_crossbow", "weapon_alyxgun", "vgui_screen", "entityflame", "weapon_physgun", "weapon_swep"];
+const NETSTR_SKIP: [&str; 11] = ["env_soundscape", "point_spotlight", "shadow_control", "env_tonemap_controller", "water_lod_control", "func_button", "gmod_gamerules", "network", "beam", "spotlight_end", "player_manager"];
+
 impl Server {
     pub fn spawn_map_entities(&mut self) {
         let Some(b) = self.bsp.clone() else { return };
@@ -23,14 +26,28 @@ impl Server {
         if let Some(rt) = &self.lua {
             let mut g = self.game.lock();
             let mut sh = rt.shared.lock();
-            for idx in 0..g.world.high_water {
-                let Some(e) = g.world.ents[idx].as_ref() else { continue };
-                if e.dontsend || idx != 0 {
-                    continue;
+            let np = g.players.len();
+            let mut pass = |g: &mut crate::game::Game, sh: &mut gmod::Shared, first: bool| {
+                for idx in 0..g.world.high_water {
+                    let Some(e) = g.world.ents[idx].as_ref() else { continue };
+                    if e.dontsend || (idx != 0) == first || (idx >= 1 && idx <= np) {
+                        continue;
+                    }
+                    let cls = g.classname(idx);
+                    if !first && NETSTR_SKIP.contains(&cls.as_str()) {
+                        continue;
+                    }
+                    let id = sh.pool_string(&cls);
+                    g.world.set(idx, "m_RealClassName", Value::Int(id as i32));
                 }
-                let cls = g.classname(idx);
-                let id = sh.pool_string(&cls);
-                g.world.set(idx, "m_RealClassName", Value::Int(id as i32));
+            };
+            pass(&mut *g, &mut *sh, true);
+            for c in NETSTR_PRECACHE {
+                sh.pool_string(c);
+            }
+            pass(&mut *g, &mut *sh, false);
+            for c in ["env_flare", "_firesmoke"] {
+                sh.pool_string(c);
             }
         }
         let sents: HashSet<usize> = st.lua_sents.iter().copied().collect();

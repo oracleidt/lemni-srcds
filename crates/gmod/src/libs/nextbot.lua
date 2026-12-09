@@ -39,7 +39,6 @@ LadderMeta.MetaName = "CNavLadder"
 LadderMeta.MetaID = 39
 LadderMeta.__index = LadderMeta
 LadderMeta.__tostring = function(l) return "CNavLadder [" .. tostring(LID[l] or 0) .. "]" end
-LadderMeta.__eq = function(a, b) return LID[a] ~= nil and LID[a] == LID[b] end
 
 local function area(id)
 	if not id or id == 0 then return nil end
@@ -990,8 +989,7 @@ end
 local base_setseq = EntityMeta.SetSequence
 EntityMeta.SetSequence = function(self, seq)
 	base_setseq(self, seq)
-	local sq = seqinfo(self, num(self, "prop:m_nSequence"))
-	return sq and sq.duration or 0
+	return self:SequenceDuration(num(self, "prop:m_nSequence"))
 end
 local base_resetseq = EntityMeta.ResetSequence
 function EntityMeta:ResetSequence(seq)

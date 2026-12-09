@@ -4,7 +4,7 @@ local SCRIPTED, CLASSES, TABLES, STATE, eidx = I.SCRIPTED, I.CLASSES, I.TABLES, 
 local metas = __lemni_metas
 local EntityMeta, NPCMeta = metas.Entity, metas.NPC
 local V, A = __lemni_vec, __lemni_ang
-local minfo = __lemni_model_info
+local minfo = function(m) local r = __lemni_model_info(m) if not r and type(m) == "string" and string.lower(string.sub(m, -4)) == ".mdl" then r = __lemni_model_info("models/error.mdl") end return r end
 local floor, abs, sqrt, min, max, random = math.floor, math.abs, math.sqrt, math.min, math.max, math.random
 local sin, cos, atan2, rad, deg = math.sin, math.cos, math.atan2, math.rad, math.deg
 
@@ -32,7 +32,7 @@ local function cvnum(name, def)
 	if not cv then return def end
 	return cv:GetFloat()
 end
-local function skill(name, def) return cvnum(name, def) end
+local function skill(name, def) local cv = GetConVar and GetConVar(name) if not cv then return def end return cv:GetFloat() end
 
 local function normyaw(a)
 	a = a % 360
@@ -49,34 +49,18 @@ local HULLS = {
 	[8] = { -38, -38, -38, 38, 38, 38 }, [9] = { -18, -18, 0, 18, 18, 100 },
 }
 
-local group_of
+local default_disp
 do
-local GOOD = { [1] = true, [2] = true, [3] = true, [8] = true, [18] = true, [24] = true }
-local COMBINE = { [9] = true, [10] = true, [11] = true, [13] = true, [14] = true, [15] = true, [16] = true, [17] = true, [20] = true, [25] = true, [36] = true }
-local ZOMBIE = { [12] = true, [19] = true }
-group_of = function(c)
-	if GOOD[c] then return "good" end
-	if COMBINE[c] then return "combine" end
-	if ZOMBIE[c] then return "zombie" end
-	if c == 4 then return "antlion" end
-	if c == 23 then return "fauna" end
-	if c == 5 then return "barnacle" end
-	if c == 7 then return "passive" end
-	if c == 0 or c == 6 then return "none" end
-	return "other" .. c
-end
-end
-local function default_disp(me, them)
-	local a, b = group_of(me), group_of(them)
-	if a == "none" or b == "none" then return D_NU end
-	if a == b then return D_LI end
-	if a == "fauna" then return D_FR end
-	if b == "fauna" then return D_NU end
-	if a == "barnacle" then return D_HT end
-	if b == "barnacle" then return a == "good" and D_HT or D_NU end
-	if a == "passive" then return b == "good" and D_NU or D_FR end
-	if b == "passive" then return a == "good" and D_NU or D_HT end
-	return D_HT
+	local REL_ROWS = { [0] = "44444444444444444444444444", "44331113311411111131144431", "43331144414421111132244431", "43331144414411111131244432", "41113441114111111111144411", "41111341114112114111444114", "44444444444444444444444444", "44441244444422444432424442", "44441244414411111131424441", "41111244133114444411444413", "41111444133144444411424413", "44441244414411111141444441", "41111441114144144414444424", "41111441144114444411444414", "41111444144114444411444414", "41111444144114444411444414", "41111444133143333314344413", "41111444144144444414444414", "43331243314411111141444431", "41111441114142124414444411", "41111441144114444411444414", "41111444144114444411444414", "44444444444444444444444444", "11111441111111111114111441", "43341444414414114131444144", "41111441133114444411444413" }
+	local REL_OVERRIDE = { npc_citizen = { npc_turret_floor = D_NU }, npc_vortigaunt = { npc_turret_floor = D_NU }, npc_alyx = { npc_turret_floor = D_FR, npc_antlion = D_FR, npc_antlionguard = D_FR }, npc_barney = { npc_turret_floor = D_FR }, npc_fisherman = { npc_turret_floor = D_FR } }
+	default_disp = function(me, them, mycls, theircls)
+		if mycls == "npc_gman" then return D_NU end
+		local ov = mycls and REL_OVERRIDE[mycls]
+		if ov and theircls and ov[theircls] then return ov[theircls] end
+		local r = REL_ROWS[me]
+		if not r or them < 0 or them > 25 then return D_NU end
+		return tonumber(r:sub(them + 1, them + 1))
+	end
 end
 
 local NW = {
@@ -95,7 +79,7 @@ local NW = {
 local HOLD_TO_T = { pistol = "pistol", revolver = "pistol", duel = "pistol", smg = "smg", ar2 = "ar2", crossbow = "ar2", shotgun = "shotgun", rpg = "rpg", melee = "melee", melee2 = "melee", knife = "melee", fist = "melee" }
 
 local BASEACT = {
-	idle = { "ACT_IDLE" }, angry = { "ACT_IDLE_ANGRY", "ACT_IDLE" }, walk = { "ACT_WALK", "ACT_RUN" }, run = { "ACT_RUN", "ACT_WALK" },
+	idle = { "ACT_IDLE" }, angry = { "ACT_IDLE_ANGRY", "ACT_IDLE" }, walk = { "ACT_WALK", "ACT_RUN", "ACT_WALK_RIFLE", "ACT_RUN_RIFLE" }, run = { "ACT_RUN", "ACT_WALK", "ACT_RUN_RIFLE", "ACT_WALK_RIFLE" },
 	attack = { "ACT_RANGE_ATTACK_SMG1", "ACT_RANGE_ATTACK1", "ACT_IDLE_ANGRY" }, melee = { "ACT_MELEE_ATTACK1", "ACT_MELEE_ATTACK_SWING" }, reload = { "ACT_RELOAD" },
 	leap = { "ACT_RANGE_ATTACK1", "ACT_JUMP" }, fly = { "ACT_FLY", "ACT_IDLE" }, cower = { "ACT_COWER", "ACT_IDLE" }, land = { "ACT_LAND", "ACT_IDLE" },
 	zap = { "ACT_RANGE_ATTACK1" }, flee = { "ACT_RUN_PROTECTED", "ACT_RUN_PANICKED", "ACT_RUN", "ACT_WALK" },
@@ -128,12 +112,11 @@ citizen_model = function(e, kv, cur)
 	local heads = CIT_HEADS
 	if bit.band(sf, 4194304) ~= 0 then heads = { "male_01", "male_02", "male_03", "male_04", "male_05", "male_06", "male_07", "male_08", "male_09" }
 	elseif bit.band(sf, 8388608) ~= 0 then heads = { "female_01", "female_02", "female_03", "female_04", "female_06", "female_07" } end
-	local cm = cur and cur:lower():match("/(%a+_%d+)%.mdl$")
-	local h = heads[random(#heads)]
-	if cm and bit.band(sf, 4194304 + 8388608 + 262144) == 0 then
-		for _, x in ipairs(CIT_HEADS) do if x == cm then h = cm break end end
+	local base = cur and cur ~= "" and cur:lower():gsub("\\", "/"):match("([^/]+)$")
+	if base and bit.band(sf, 4194304 + 8388608 + 262144) == 0 then
+		return "models/humans/" .. dir .. "/" .. base
 	end
-	return "models/humans/" .. dir .. "/" .. h .. ".mdl"
+	return "models/humans/" .. dir .. "/" .. heads[random(#heads)] .. ".mdl"
 end
 end
 
@@ -167,7 +150,7 @@ DEFS = {
 	npc_fastzombie = { model = "models/zombie/fast.mdl", hull = 0, hp = { "sk_fastzombie_health", 50 }, cls = 19, blood = 5, brain = "human", eye = 64, headcrab = { 1 },
 		snd = { idle = "NPC_FastZombie.Idle", alert = "NPC_FastZombie.AlertNear", pain = "NPC_FastZombie.Pain", die = "NPC_FastZombie.Die" },
 		melee = { range = 50, dmg = { "sk_fastzombie_dmg_slash", 3 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_FastZombie.Attack", hit = "NPC_FastZombie.AttackHit", miss = "NPC_FastZombie.AttackMiss", hitfrac = 0.3, cooldown = 0.15 },
-		leap = { min = 160, max = 400, dmg = { "sk_fastzombie_dmg_slash", 3 }, dmgtype = DMG_SLASH, act = "leap", sound = "NPC_FastZombie.LeapAttack", hit = "NPC_FastZombie.AttackHit", windup = 0.25, cooldown = 3, t = 0.6 } },
+		leap = { min = 200, max = 300, dmg = { "sk_fastzombie_dmg_slash", 3 }, dmgtype = DMG_SLASH, act = "leap", sound = "NPC_FastZombie.LeapAttack", hit = "NPC_FastZombie.AttackHit", windup = 0.25, cooldown = 3, t = 0.6 } },
 	npc_fastzombie_torso = { model = "models/zombie/fast_torso.mdl", hull = 3, hp = { "sk_fastzombie_health", 50 }, cls = 19, blood = 5, brain = "human", eye = 16, headcrab = { 1 },
 		snd = { idle = "NPC_FastZombie.Idle", alert = "NPC_FastZombie.AlertNear", pain = "NPC_FastZombie.Pain", die = "NPC_FastZombie.Die" },
 		melee = { range = 40, dmg = { "sk_fastzombie_dmg_slash", 3 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_FastZombie.Attack", hit = "NPC_FastZombie.AttackHit", miss = "NPC_FastZombie.AttackMiss", hitfrac = 0.3, cooldown = 0.2 } },
@@ -175,13 +158,13 @@ DEFS = {
 		snd = { idle = "NPC_PoisonZombie.Idle", alert = "NPC_PoisonZombie.Alert", pain = "NPC_PoisonZombie.Pain", die = "NPC_PoisonZombie.Die" },
 		melee = { range = 60, dmg = { "sk_zombie_poison_dmg_spit", 20 }, dmgtype = DMG_SLASH, act = "melee", sound = "NPC_PoisonZombie.Attack", hit = "Zombie.AttackHit", miss = "Zombie.AttackMiss", hitfrac = 0.5, cooldown = 1 } },
 	npc_zombine = { model = "models/zombie/zombie_soldier.mdl", fallback = "models/zombie/classic.mdl", hull = 0, hp = { "sk_zombie_soldier_health", 100 }, cls = 19, blood = 5, brain = "human", eye = 64, snd = SND_ZOMBIE, headcrab = { 1 }, melee = ZMELEE("sk_zombie_dmg_one_slash", 15) },
-	npc_headcrab = { model = "models/headcrabclassic.mdl", hull = 3, collision = 28, hp = { "sk_headcrab_health", 10 }, cls = 12, blood = 1, brain = "human", eye = 10,
+	npc_headcrab = { model = "models/headcrabclassic.mdl", drowns = true, hull = 3, collision = 28, hp = { "sk_headcrab_health", 10 }, cls = 12, blood = 1, brain = "human", eye = 10,
 		snd = { idle = "NPC_HeadCrab.Idle", alert = "NPC_HeadCrab.Alert", pain = "NPC_HeadCrab.Pain", die = "NPC_HeadCrab.Die" },
 		leap = { min = 0, max = 200, dmg = { "sk_headcrab_melee_dmg", 5 }, dmgtype = DMG_SLASH, act = "leap", sound = "NPC_Headcrab.Attack", hit = "NPC_HeadCrab.Bite", windup = 0.5, cooldown = 1.2, t = 0.5 } },
-	npc_headcrab_fast = { model = "models/headcrab.mdl", hull = 3, collision = 28, hp = { "sk_headcrab_fast_health", 10 }, cls = 12, blood = 1, brain = "human", eye = 10,
+	npc_headcrab_fast = { model = "models/headcrab.mdl", drowns = true, hull = 3, collision = 28, hp = { "sk_headcrab_fast_health", 10 }, cls = 12, blood = 1, brain = "human", eye = 10,
 		snd = { idle = "NPC_FastHeadcrab.Idle", alert = "NPC_FastHeadcrab.Alert", pain = "NPC_FastHeadcrab.Pain", die = "NPC_FastHeadcrab.Die" },
 		leap = { min = 0, max = 250, dmg = { "sk_headcrab_melee_dmg", 5 }, dmgtype = DMG_SLASH, act = "leap", sound = "NPC_FastHeadcrab.Attack", hit = "NPC_FastHeadcrab.Bite", windup = 0.25, cooldown = 0.8, t = 0.4 } },
-	npc_headcrab_black = { model = "models/headcrabblack.mdl", hull = 3, collision = 28, hp = { "sk_headcrab_poison_health", 35 }, cls = 12, blood = 1, brain = "human", eye = 10,
+	npc_headcrab_black = { model = "models/headcrabblack.mdl", drowns = true, hull = 3, collision = 28, hp = { "sk_headcrab_poison_health", 35 }, cls = 12, blood = 1, brain = "human", eye = 10,
 		snd = { idle = "NPC_BlackHeadcrab.Idle", alert = "NPC_BlackHeadcrab.Alert", pain = "NPC_BlackHeadcrab.Pain", die = "NPC_BlackHeadcrab.Die" },
 		leap = { min = 0, max = 200, poison = true, dmg = { "sk_headcrab_poison_npc_damage", 20 }, dmgtype = DMG_POISON, act = "leap", sound = "NPC_BlackHeadcrab.Attack", hit = "NPC_BlackHeadcrab.Bite", windup = 0.6, cooldown = 1.5, t = 0.55 } },
 	npc_antlion = { model = "models/antlion.mdl", hull = 5, collision = 31, hp = { "sk_antlion_health", 30 }, cls = 4, blood = 4, brain = "human", eye = 30, skins = 4,
@@ -206,17 +189,17 @@ DEFS = {
 		melee = { range = 24, dmg = { "sk_manhack_melee_dmg", 20 }, dmgtype = DMG_SLASH, hit = "NPC_Manhack.Slice", cooldown = 0.6 } },
 	npc_cscanner = { model = "models/combine_scanner.mdl", hull = 6, movetype = 6, hp = { "sk_scanner_health", 30 }, cls = 16, blood = 3, brain = "scanner", eye = 0, fly = true, loop = "NPC_CScanner.FlyLoop", snd = { idle = "NPC_CScanner.Idle", alert = "NPC_CScanner.Alert", pain = "NPC_CScanner.Pain", die = "NPC_CScanner.Die" } },
 	npc_clawscanner = { model = "models/shield_scanner.mdl", hull = 6, movetype = 6, hp = { "sk_scanner_health", 30 }, cls = 16, blood = 3, brain = "scanner", eye = 0, fly = true, loop = "NPC_CScanner.FlyLoop", snd = { idle = "NPC_CScanner.Idle", alert = "NPC_CScanner.Alert", pain = "NPC_CScanner.Pain", die = "NPC_CScanner.Die" } },
-	npc_rollermine = { model = "models/roller.mdl", bounds = { -20, -20, -20, 20, 20, 20 }, vphys = true, vbounds = true, sflags = 80, hp = 20, cls = 9, blood = 3, brain = "roller", eye = 12,
+	npc_rollermine = { model = "models/roller.mdl", bounds = { -20, -20, -20, 20, 20, 20 }, vphys = true, vbounds = true, sflags = 80, hp = 0, nohealth = true, hull = 1, cls = 9, blood = 3, brain = "roller", eye = 12,
 		melee = { range = 30, dmg = { "sk_rollermine_shock", 10 }, dmgtype = DMG_SHOCK, hit = "NPC_RollerMine.Shock", cooldown = 1, knock = 300, knockup = 150 } },
-	npc_turret_floor = { model = "models/combine_turrets/floor_turret.mdl", bounds = { -12, -12, 0, 12, 12, 64 }, vphys = true, hp = 100, cls = 9, blood = 3, brain = "turret", eye = 50,
+	npc_turret_floor = { model = "models/combine_turrets/floor_turret.mdl", bounds = { -12, -12, 0, 12, 12, 64 }, vphys = true, idlestart = true, hp = 100, cls = 9, blood = 3, brain = "turret", eye = 50,
 		gun = { t = "turret", dmg = 3, rate = 0.1, burst = { 6, 12 }, rest = { 0.1, 0.3 }, spread = 0.05, sound = "NPC_FloorTurret.Shoot", tracer = "AR2Tracer", range = 1200, clip = 1000 },
 		acts = { open = { "ACT_FLOOR_TURRET_OPEN" }, openidle = { "ACT_FLOOR_TURRET_OPEN_IDLE" }, fire = { "ACT_FLOOR_TURRET_FIRE" }, close = { "ACT_FLOOR_TURRET_CLOSE" }, closed = { "ACT_FLOOR_TURRET_CLOSED_IDLE", "ACT_IDLE" } } },
 	npc_turret_ceiling = { model = "models/combine_turrets/ceiling_turret.mdl", movetype = 0, bounds = { -32, -32, -50, 32, 32, 0 }, hp = 1000, cls = 9, blood = 3, brain = "static", eye = -30 },
-	npc_combine_camera = { model = "models/combine_camera/combine_camera.mdl", movetype = 0, bounds = { -12, -12, -30, 12, 12, 0 }, hp = 50, cls = 9, blood = 3, brain = "static", eye = -20 },
-	npc_barnacle = { model = "models/barnacle.mdl", movetype = 7, bounds = { -16, -16, -40, 16, 16, 0 }, hp = { "sk_barnacle_health", 35 }, cls = 5, blood = 1, brain = "static", eye = -10 },
+	npc_combine_camera = { model = "models/combine_camera/combine_camera.mdl", movetype = 0, bounds = { -12, -12, -30, 12, 12, 0 }, hp = 50, cls = 15, blood = 3, brain = "static", eye = -20 },
+	npc_barnacle = { model = "models/barnacle.mdl", movetype = 7, nogravity = true, nodrop = true, nostate = true, bounds = { -16, -16, -40, 16, 16, 0 }, hp = { "sk_barnacle_health", 35 }, cls = 5, blood = 1, brain = "static", eye = -10 },
 	npc_antlion_grub = { model = "models/antlion_grub.mdl", bounds = { -16, -16, 0, 16, 16, 16 }, hp = 1, cls = 23, blood = 4, brain = "static", eye = 8 },
 	npc_strider = { model = "models/combine_strider.mdl", bounds = { -64, -64, -500, 64, 64, 0 }, hp = { "sk_strider_health", 350 }, cls = 9, blood = 3, brain = "static", eye = -50, nogravity = true },
-	npc_helicopter = { model = "models/combine_helicopter.mdl", movetype = 3, bounds = { -100, -100, -60, 100, 100, 60 }, hp = 600, cls = 9, blood = 3, brain = "static", eye = 0, fly = true },
+	npc_helicopter = { model = "models/combine_helicopter.mdl", movetype = 3, bounds = { -100, -100, -60, 100, 100, 60 }, hp = 600, cls = 10, blood = 3, brain = "static", eye = 0, fly = true },
 	npc_combinegunship = { model = "models/gunship.mdl", movetype = 3, bounds = { -100, -100, -60, 100, 100, 60 }, hp = 600, cls = 10, blood = 3, brain = "static", eye = 0, fly = true },
 	npc_combinedropship = { model = "models/combine_dropship.mdl", movetype = 3, bounds = { -200, -200, -100, 200, 200, 100 }, hp = 1000, cls = 9, blood = 3, brain = "static", eye = 0, fly = true },
 	npc_bullseye = { hidden = true, bounds = { -16, -16, -16, 16, 16, 16 }, hp = 35, cls = 6, brain = "none", eye = 0, nogravity = true, movetype = 0, sflags = 16, takedamage = 2 },
@@ -363,8 +346,8 @@ end
 local function anim_tick(st, dt)
 	local si = st.si
 	if not si then return end
-	if si.duration and si.duration > 0 then
-		local c = st.cycle + dt * (st.rate or 1) / si.duration
+	do
+		local c = st.cycle + dt * (st.rate or 1) / ((si.duration and si.duration > 0) and si.duration or 0.1)
 		if si.events and (st.rate or 1) > 0 then
 			local a = st.evc or st.cycle
 			if c >= 1 and si.looping then seq_events(st, si, a, c - floor(c), true)
@@ -381,8 +364,6 @@ local function anim_tick(st, dt)
 			setprop(st.idx, "m_flCycle", c)
 			E.setint(st.idx, "animtime", 0)
 		end
-	else
-		st.seqdone = true
 	end
 end
 
@@ -540,7 +521,7 @@ local function disp(st, c)
 		if type(d) == "number" then return d, 0 end
 	end
 	if st.hostile and c:IsPlayer() then return D_HT, 0 end
-	return default_disp(st.cls, class_of(c)), 0
+	return default_disp(st.cls, class_of(c), st.class, cls), 0
 end
 
 local function emit(st, snd, lvl, ch)
@@ -616,6 +597,7 @@ local function set_enemy(st, c, now, nosquad)
 	st.enemy = c
 	if IsValid(c) then
 		st.npcstate = 3
+		if not had and st.class ~= "npc_combine_s" then st.react_until = now + 0.05 end
 		remember(st, c, now).valid = now
 		if not had and (now - (st.last_alert or -100)) > 6 then
 			st.last_alert = now
@@ -643,6 +625,7 @@ remember = function(st, c, now)
 end
 
 local function sense(st, now)
+	if (st.thinkn or 99) < (st.sense_n or 0) then return end
 	if now < (st.next_sense or 0) then return end
 	st.next_sense = now + 0.2 + random() * 0.15
 	local e = st.e
@@ -1130,6 +1113,101 @@ local function ground_tick(st, now, dt)
 	end
 end
 
+local step_phys
+do
+local function step_clip(v, n)
+	local b = v.x * n.x + v.y * n.y + v.z * n.z
+	local x, y, z = v.x - n.x * b, v.y - n.y * b, v.z - n.z * b
+	if x > -0.1 and x < 0.1 then x = 0 end
+	if y > -0.1 and y < 0.1 then y = 0 end
+	if z > -0.1 and z < 0.1 then z = 0 end
+	return V(x, y, z)
+end
+
+local function step_trymove(st, v, t)
+	local e = st.e
+	local primal = v
+	local orig = v
+	local planes, np, all, left = {}, 0, 0, t
+	for _ = 1, 4 do
+		if v.x == 0 and v.y == 0 and v.z == 0 then break end
+		local pos = e:GetPos()
+		local tr = trace_hull(st, pos, pos + v * left)
+		all = all + tr.Fraction
+		if tr.AllSolid then return V(0, 0, 0) end
+		if tr.Fraction > 0 then
+			set_pos(st, tr.HitPos)
+			orig = v
+			np = 0
+		end
+		if tr.Fraction >= 1 then break end
+		local n = tr.HitNormal
+		if n.z > 0.7 then st.onground = true end
+		left = left - left * tr.Fraction
+		if np >= 5 then return V(0, 0, 0) end
+		np = np + 1
+		planes[np] = n
+		local i, nv = 1, nil
+		while i <= np do
+			nv = step_clip(orig, planes[i])
+			local ok = true
+			for j = 1, np do
+				if j ~= i and nv:Dot(planes[j]) < 0 then ok = false break end
+			end
+			if ok then break end
+			i = i + 1
+		end
+		if i <= np then
+			v = nv
+		else
+			if np ~= 2 then v = V(0, 0, 0) break end
+			local dir = planes[1]:Cross(planes[2])
+			v = dir * dir:Dot(v)
+		end
+		if v:Dot(primal) <= 0 then v = V(0, 0, 0) break end
+	end
+	if all == 0 then v = V(0, 0, 0) end
+	return v
+end
+
+local function step_recheck(st)
+	local p = st.e:GetPos()
+	local mn, mx = st.mins, st.maxs
+	local z = p.z + mn.z - 1
+	for x = 0, 1 do
+		for y = 0, 1 do
+			local q = V(p.x + (x == 1 and mx.x or mn.x), p.y + (y == 1 and mx.y or mn.y), z)
+			local tr = util.TraceLine({ start = q, endpos = q, filter = st.e, mask = MASK_NPCSOLID })
+			if tr.StartSolid then st.onground = true return end
+		end
+	end
+end
+
+step_phys = function(st, dt)
+	local v = st.vel or V(0, 0, 0)
+	local was = st.onground
+	local g = cvnum("sv_gravity", 600)
+	local p0 = st.e:GetPos()
+	local wet = bit.band(util.PointContents(V(p0.x, p0.y, p0.z + st.mins.z + 1)), 48) ~= 0
+	if not was and not wet then v = V(v.x, v.y, v.z - 0.5 * g * dt) end
+	if v.x ~= 0 or v.y ~= 0 or v.z ~= 0 then
+		st.onground = false
+		if was then
+			local sp = v:Length()
+			if sp > 0 then
+				local ctl = max(sp, cvnum("sv_stopspeed", 10))
+				local ns = max(sp - dt * ctl * cvnum("sv_friction", 8) * (st.e:GetFriction() or 1), 0) / sp
+				v = V(v.x * ns, v.y * ns, v.z)
+			end
+		end
+		v = step_trymove(st, v, dt)
+		if not st.onground then step_recheck(st) end
+		if not was and not wet and not st.onground then v = V(v.x, v.y, v.z - 0.5 * g * dt) end
+	end
+	st.vel = v
+end
+end
+
 local function fly_tick(st, now, dt)
 	local pos = st.e:GetPos()
 	if st.moving and st.route then
@@ -1165,6 +1243,20 @@ local function fly_tick(st, now, dt)
 			if flat:LengthSqr() > 0.01 then st.ideal_yaw = deg(atan2(dir.y, dir.x)) end
 		end
 		st.vel = dir * move_speed(st)
+	elseif st.pvel and not st.moving then
+		local pv = st.pvel
+		if st.fvel and now > (st.fvel_t or 0) then
+			local d = st.fvel - pv
+			local dl = d:Length()
+			local mx = 917 * dt
+			pv = dl > mx and pv + d * (mx / dl) or V(st.fvel.x, st.fvel.y, st.fvel.z)
+			st.pvel = pv
+		end
+		local l = pv:Length()
+		if l > 0.001 then
+			set_pos(st, fly_step(st, pos, pv / l, l * dt))
+		end
+		st.vel = V(pv.x, pv.y, pv.z)
 	end
 end
 
@@ -1825,7 +1917,8 @@ BRAINS.bird = function(st, now)
 		return
 	end
 	if st.moving then return end
-	if now > (st.next_wander or 0) then
+	if not st.next_wander then st.next_wander = now + 3 + random() * 5 end
+	if now > st.next_wander then
 		st.next_wander = now + 3 + random() * 5
 		if random() < 0.5 then
 			local p = random_point(st, 30, 90)
@@ -1862,7 +1955,8 @@ BRAINS.manhack = function(st, now)
 		return
 	end
 	st.face_target = false
-	if not st.moving and now > (st.next_wander or 0) then
+	if not st.next_wander then st.next_wander = now + 2 + random() * 3 end
+	if not st.moving and now > st.next_wander then
 		st.next_wander = now + 2 + random() * 3
 		local p = pos + V(random(-120, 120), random(-120, 120), random(-30, 30))
 		local tr = util.TraceLine({ start = pos, endpos = p - V(0, 0, 300), filter = e, mask = MASK_NPCSOLID })
@@ -1876,8 +1970,10 @@ BRAINS.scanner = function(st, now)
 	local pos = e:GetPos()
 	play(st, "idle")
 	local target = st.enemy
-	if not IsValid(target) then target = nearest_player(pos, 1200) end
+	if not IsValid(target) and (st.thinkn or 99) >= (st.sense_n or 0) then target = nearest_player(pos, 1200) end
 	if IsValid(target) then
+		st.pvel = nil
+		st.fvel = nil
 		local tp = target:EyePos()
 		local to = pos - tp
 		to.z = 0
@@ -1893,8 +1989,23 @@ BRAINS.scanner = function(st, now)
 		if not st.next_photo or now > st.next_photo then st.next_photo = now + 6 + random() * 4 end
 	else
 		st.face_target = false
-		if not st.moving and now > (st.next_wander or 0) then
+		if not st.moving then
+			local fv = st.fvel
+			local pv = st.pvel or V(0, 0, 0)
+			if fv then fv = V(fv.x * 0.798, fv.y * 0.798, fv.z * 0.798 + 44.76) else fv = V(0, 0, 54.03) end
+			local hb = trace_hull(st, pos, pos + pv * 0.1)
+			if hb.Fraction < 1 then fv = fv + hb.HitNormal * (0.5 * fv:Length()) end
+			local fl = fv:Length()
+			if fl > 250 then fv = fv * (250 / fl) end
+			st.fvel = fv
+			st.fvel_t = now
+			st.pvel = pv
+		end
+		if not st.next_wander then st.next_wander = now + 4 + random() * 2 end
+		if not st.moving and now > st.next_wander then
 			st.next_wander = now + 4
+			st.pvel = nil
+			st.fvel = nil
 			move_to(st, pos + V(random(-200, 200), random(-200, 200), random(-20, 20)), false, 20)
 		end
 	end
@@ -2154,6 +2265,10 @@ local function npc_damage(st, dmg)
 	local e = st.e
 	local amt = dmg:GetDamage()
 	if amt <= 0 then return false end
+	if st.def.nohealth then
+		if bit.band(dmg:GetDamageType(), 64) ~= 0 then npc_die(st, dmg) return true end
+		return false
+	end
 	local attacker = dmg:GetAttacker()
 	bleed(st, dmg)
 	local acc = (st.dmgacc or 0) + amt
@@ -2209,7 +2324,9 @@ local function base_npc_state(e, def, class)
 	st.prof = def.prof or 1
 	st.caps = 0
 	st.conds = {}
-	st.next_think = CurTime() + random() * 0.1
+	st.next_think = CurTime() + 0.001
+	st.thinkn = 0
+	st.sense_n = ({ npc_metropolice = 5, npc_antlion = 5, npc_antlion_worker = 5, npc_combine_s = 7, npc_hunter = 7, npc_cscanner = 7, npc_clawscanner = 7 })[class] or 2
 	st.sched = nil
 	st.vel = V(0, 0, 0)
 	st.vz = 0
@@ -2256,6 +2373,7 @@ end
 
 local NPC_CAPS = { npc_alyx = 2141199425, npc_antlion = 1572995, npc_antlionguard = 67633281, npc_barney = 2141199425, npc_breen = 597694529, npc_citizen = 2141199425, npc_clawscanner = 67637380, npc_combine_s = 1822956609, npc_crow = 1, npc_cscanner = 67637380, npc_dog = 41949185, npc_eli = 597694529, npc_fastzombie = 67764235, npc_fastzombie_torso = 67764235, npc_gman = 41949185, npc_headcrab = 67239937, npc_headcrab_black = 67239937, npc_headcrab_fast = 67239937, npc_headcrab_poison = 67239937, npc_hunter = 76415105, npc_kleiner = 597694529, npc_manhack = 67633156, npc_metropolice = 1839209537, npc_monk = 580918337, npc_mossman = 597694529, npc_pigeon = 1, npc_poisonzombie = 68026369, npc_rollermine = 67239937, npc_seagull = 1, npc_stalker = 67239937, npc_vortigaunt = 2122980417, npc_zombie = 67633153, npc_zombie_torso = 67633153, npc_zombine = 67633153 }
 local function npc_init(e, class)
+	if __lemni_precache_chain then __lemni_precache_chain(class) end
 	local def = DEFS[class]
 	if not def then
 		if SKIP[class] then return end
@@ -2269,6 +2387,8 @@ local function npc_init(e, class)
 	local sf = tonumber(kvget(kv, "spawnflags") or "") or e:GetSpawnFlags()
 	if sf ~= 0 then E.setint(i, "prop:m_spawnflags", sf) end
 	if class == "npc_breen" and bit.band(sf, 131072) ~= 0 then st.cls = 9 end
+	if class == "npc_ichthyosaur" then st.cls = 4 end
+	if def.idlestart then st.npcstate = 1 end
 	if class == "npc_citizen" then
 		local hostile = kvget(kv, "Hostile")
 		if hostile and hostile ~= "0" then st.hostile = true st.cls = 9 end
@@ -2279,7 +2399,7 @@ local function npc_init(e, class)
 	local cur = e:GetModel()
 	local mdl = def.model
 	if type(mdl) == "function" then mdl = mdl(e, kv, cur) elseif cur and cur ~= "" and class ~= "npc_citizen" then mdl = cur end
-	if mdl and def.fallback and not minfo(mdl) then mdl = def.fallback end
+	if mdl and def.fallback and not __lemni_model_info(mdl) then mdl = def.fallback end
 	if mdl and mdl ~= "" and mdl ~= cur then e:SetModel(mdl) end
 	st.m = minfo(e:GetModel() or "")
 	st.medic = class == "npc_citizen" and bit.band(sf, 131072) ~= 0
@@ -2312,7 +2432,7 @@ local function npc_init(e, class)
 		if ex ~= 0 or ey ~= 0 or ez ~= 0 then st.eye = ez end
 	end
 	setprop(i, "m_vecViewOffset[2]", st.eye)
-	st.dropfloor = not def.fly and bit.band(sf, 4) == 0
+	st.dropfloor = not def.fly and not def.nodrop and bit.band(sf, 4) == 0
 	setpropi(i, "m_lifeState", 0)
 	setpropi(i, "m_bFadeCorpse", bit.band(sf, 512) ~= 0 and 1 or 0)
 	st.fadecorpse = bit.band(sf, 512) ~= 0
@@ -2676,13 +2796,27 @@ local function lua_npc_think(st, now)
 end
 
 local function think(st, now)
-	if st.npcstate == 0 then st.npcstate = 1 end
+	st.thinkn = (st.thinkn or 0) + 1
+	if st.npcstate == 0 and not st.def.nostate then st.npcstate = 1 end
 	if st.scene_until and now < st.scene_until then
 		sense(st, now)
 		return
 	end
 	if st.brain == "lua" then return lua_npc_think(st, now) end
+	if st.def.drowns then
+		local p = st.e:GetPos()
+		if bit.band(util.PointContents(V(p.x, p.y, p.z + 4)), 32) ~= 0 then
+			local q = st.m and st.m.seqbyname and st.m.seqbyname["drown"]
+			if q and st.seq ~= q then
+				stop_move(st)
+				st.actkey = "drown"
+				set_seq(st, q, true)
+			end
+			return
+		end
+	end
 	sense(st, now)
+	if st.react_until and now < st.react_until then return end
 	local b = BRAINS[st.brain] or BRAINS.static
 	b(st, now)
 	if not IsValid(st.enemy) and now > (st.next_idle_snd or 0) then
@@ -2692,6 +2826,7 @@ local function think(st, now)
 end
 
 local function npc_tick(st, now, dt)
+	if st.npcstate == 0 and not st.ticked then st.ticked = true if not st.def.nostate then st.npcstate = 1 end end
 	if st.vphys then
 		local a = st.e:GetAngles()
 		st.yaw, st.ideal_yaw = a.y, a.y
@@ -2722,15 +2857,30 @@ local function npc_tick(st, now, dt)
 			local tr = util.TraceHull({ start = V(p.x, p.y, p.z + 0.1), endpos = V(p.x, p.y, p.z - 2048), mins = st.mins, maxs = st.maxs, filter = e, mask = MASK_NPCSOLID })
 			if not tr.StartSolid and tr.Hit then
 				set_pos(st, tr.HitPos)
-				st.onground = true
+				st.onground = false
 				st.vz = 0
+				st.vel = V(0, 0, -cvnum("sv_gravity", 600) * engine.TickInterval())
+				st.step_last = now
+				st.step_at = now + 0.001
 			end
 		end
 	end
 	if st.leap then leap_tick(st, now, dt)
+	elseif not st.fly and not st.moving and not st.climbing and not st.navjump and not st.def.nogravity then
+		if now >= (st.step_at or 0) - 0.0001 then
+			local sdt = now - (st.step_last or (now - dt))
+			st.step_last = now
+			st.step_at = now + 0.1
+			if st.vz and st.vz ~= 0 then
+				st.vel = V(st.vel and st.vel.x or 0, st.vel and st.vel.y or 0, st.vz)
+				st.vz = 0
+			end
+			if sdt > 0 then step_phys(st, min(sdt, 0.25)) end
+		end
 	else
+		st.step_last = now
 		st.macc = (st.macc or (st.idx % 3) * dt) + dt
-		local need = (st.moving or not st.onground) and 0 or 0.2
+		local need = (st.moving or not st.onground or st.pvel) and 0 or 0.2
 		if st.macc >= need then
 			local mdt = min(st.macc, 0.25)
 			st.macc = 0
@@ -2987,9 +3137,9 @@ local function npc_st(self) local i = IDX[self] local st = i and NPCS[i] if st a
 
 function NPCMeta:IsNPC() return true end
 function NPCMeta:Classify() local st = npc_st(self) if st then return st.cls end return class_of(self) end
-function NPCMeta:GetEnemy() local st = npc_st(self) return st and IsValid(st.enemy) and st.enemy or NULL end
+function NPCMeta:GetEnemy() local st = npc_st(self) if st and IsValid(st.enemy) then return st.enemy end end
 function NPCMeta:SetEnemy(e, newenemy) local st = npc_st(self) if not st then return end if IsValid(e) then set_enemy(st, e, CurTime()) else st.enemy = NULL end end
-function NPCMeta:GetTarget() local st = npc_st(self) return st and IsValid(st.target) and st.target or NULL end
+function NPCMeta:GetTarget() local st = npc_st(self) if st and IsValid(st.target) then return st.target end end
 function NPCMeta:SetTarget(e) local st = npc_st(self) if st then st.target = e end end
 function NPCMeta:UpdateEnemyMemory(e, pos) local st = npc_st(self) if st and IsValid(e) then local m = remember(st, e, CurTime()) if pos then m.pos = pos end end end
 function NPCMeta:ClearEnemyMemory(e) local st = npc_st(self) if not st then return end if IsValid(e) then st.mem[e] = nil if st.enemy == e then st.enemy = NULL end else st.mem = setmetatable({}, { __mode = "k" }) st.enemy = NULL end end
@@ -3077,7 +3227,7 @@ function NPCMeta:SetSchedule(id)
 	if st.sched then sched_finish(st) end
 	sched_start(st, tonumber(id) or 0, CurTime())
 end
-function NPCMeta:GetCurrentSchedule() local st = npc_st(self) return st and st.sched and st.sched.id or 0 end
+function NPCMeta:GetCurrentSchedule() local st = npc_st(self) if not st then return 0 end if st.sched then return st.sched.id or 0 end return (st.npcstate == 1 and not st.moving and not st.def.nostate) and 1 or 0 end
 function NPCMeta:IsCurrentSchedule(id) return self:GetCurrentSchedule() == id end
 function NPCMeta:ClearSchedule() local st = npc_st(self) if st then if st.sched then sched_finish(st) end st.task = nil end end
 function NPCMeta:StartEngineTask(id, data)
@@ -3136,7 +3286,7 @@ function NPCMeta:GetArrivalActivity() return -1 end
 function NPCMeta:SetArrivalSequence() end
 function NPCMeta:GetArrivalSequence() return -1 end
 function NPCMeta:SetArrivalDirection() end
-function NPCMeta:GetArrivalDirection() return V(0, 0, 0) end
+function NPCMeta:GetArrivalDirection() end
 function NPCMeta:SetArrivalDistance() end
 function NPCMeta:GetArrivalDistance() return 0 end
 function NPCMeta:SetArrivalSpeed() end
@@ -3279,12 +3429,12 @@ end
 function NPCMeta:IsSquadLeader() local st = npc_st(self) if not st or not st.squad then return false end return squad_members(st.squad)[1] == self end
 function NPCMeta:GetNearestSquadMember()
 	local st = npc_st(self)
-	if not st or not st.squad then return NULL end
+	if not st or not st.squad then return end
 	local best, bd
 	for _, m in ipairs(squad_members(st.squad)) do
 		if m ~= self then local d = m:GetPos():DistToSqr(self:GetPos()) if not bd or d < bd then best, bd = m, d end end
 	end
-	return best or NULL
+	if best then return best end
 end
 
 function NPCMeta:IdleSound() local st = npc_st(self) if st then voice(st, "idle") end end
@@ -3393,7 +3543,7 @@ function EntityMeta:ResetSequence(seq)
 	local st = anim_get(self)
 	if type(seq) == "string" then seq = self:LookupSequence(seq) end
 	seq = floor(tonumber(seq) or -1)
-	if seq < 0 then return end
+	if seq < 0 then seq = 0 end
 	if not st.m then st.m = minfo(self:GetModel() or "") end
 	st.actkey = nil
 	local loops = st.loops
@@ -3414,7 +3564,11 @@ function EntityMeta:SetSequence(seq)
 	local st = anim_get(self)
 	if type(seq) == "string" then seq = self:LookupSequence(seq) end
 	seq = floor(tonumber(seq) or -1)
-	if seq < 0 then return 0 end
+	if seq < 0 then
+		st.seq, st.si = -1, nil
+		setpropi(st.idx, "m_nSequence", -1)
+		return self:SequenceDuration(-1)
+	end
 	if not st.m then st.m = minfo(self:GetModel() or "") end
 	st.actkey = nil
 	set_seq(st, seq, seq ~= st.seq)

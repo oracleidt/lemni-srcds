@@ -109,6 +109,7 @@ local SCHED_DEFS = {
 	SCHED_COMBINE_MOVE_TO_FORCED_GREN_LOS = { t = { { "TASK_SET_TOLERANCE_DISTANCE", "48" }, { "TASK_COMBINE_GET_PATH_TO_FORCED_GREN_LOS", "0" }, { "TASK_SPEAK_SENTENCE", "1" }, { "TASK_RUN_PATH", "0" }, { "TASK_WAIT_FOR_MOVEMENT", "0" } }, i = { "COND_NEW_ENEMY", "COND_ENEMY_DEAD", "COND_CAN_MELEE_ATTACK1", "COND_CAN_MELEE_ATTACK2", "COND_HEAR_DANGER", "COND_HEAR_MOVE_AWAY", "COND_HEAVY_DAMAGE" } },
 	SCHED_COMBINE_RANGE_ATTACK2 = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_COMBINE_FACE_TOSS_DIR", "0" }, { "TASK_ANNOUNCE_ATTACK", "2" }, { "TASK_PLAY_SEQUENCE", "ACTIVITY:ACT_RANGE_ATTACK2" }, { "TASK_COMBINE_DEFER_SQUAD_GRENADES", "0" }, { "TASK_SET_SCHEDULE", "SCHEDULE:SCHED_COMBINE_WAIT_IN_COVER" } }, i = {  } },
 	SCHED_COMBINE_GRENADE_AND_RELOAD = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_COMBINE_FACE_TOSS_DIR", "0" }, { "TASK_ANNOUNCE_ATTACK", "2" }, { "TASK_PLAY_SEQUENCE", "ACTIVITY:ACT_RANGE_ATTACK2" }, { "TASK_COMBINE_DEFER_SQUAD_GRENADES", "0" }, { "TASK_SET_SCHEDULE", "SCHEDULE:SCHED_HIDE_AND_RELOAD" } }, i = {  } },
+	SCHED_HUNTER_PATROL = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_WANDER", "720432" }, { "TASK_WALK_PATH", "0" }, { "TASK_WAIT_FOR_MOVEMENT", "0" }, { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_REASONABLE", "0" }, { "TASK_WAIT_RANDOM", "3" } }, i = { "COND_ENEMY_DEAD", "COND_LIGHT_DAMAGE", "COND_HEAVY_DAMAGE", "COND_HEAR_DANGER", "COND_HEAR_COMBAT", "COND_HEAR_PLAYER", "COND_HEAR_BULLET_IMPACT", "COND_HEAR_MOVE_AWAY", "COND_NEW_ENEMY", "COND_SEE_ENEMY", "COND_CAN_RANGE_ATTACK1", "COND_CAN_RANGE_ATTACK2", "COND_CAN_MELEE_ATTACK1", "COND_CAN_MELEE_ATTACK2" } },
 	SCHED_COMBINE_PATROL = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_WANDER", "900540" }, { "TASK_WALK_PATH", "0" }, { "TASK_WAIT_FOR_MOVEMENT", "0" }, { "TASK_STOP_MOVING", "0" }, { "TASK_FACE_REASONABLE", "0" }, { "TASK_WAIT", "3" }, { "TASK_WAIT_RANDOM", "3" }, { "TASK_SET_SCHEDULE", "SCHEDULE:SCHED_COMBINE_PATROL" } }, i = { "COND_ENEMY_DEAD", "COND_LIGHT_DAMAGE", "COND_HEAVY_DAMAGE", "COND_HEAR_DANGER", "COND_HEAR_MOVE_AWAY", "COND_NEW_ENEMY", "COND_SEE_ENEMY", "COND_CAN_RANGE_ATTACK1", "COND_CAN_RANGE_ATTACK2" } },
 	SCHED_COMBINE_BUGBAIT_DISTRACTION = { t = { { "TASK_STOP_MOVING", "0" }, { "TASK_RESET_ACTIVITY", "0" }, { "TASK_PLAY_SEQUENCE", "ACTIVITY:ACT_COMBINE_BUGBAIT" } }, i = {  } },
 	SCHED_COMBINE_CHARGE_TURRET = { t = { { "TASK_COMBINE_DEFER_SQUAD_GRENADES", "0" }, { "TASK_STOP_MOVING", "0" }, { "TASK_SET_FAIL_SCHEDULE", "SCHEDULE:SCHED_CHASE_ENEMY_FAILED" }, { "TASK_GET_CHASE_PATH_TO_ENEMY", "300" }, { "TASK_RUN_PATH", "0" }, { "TASK_WAIT_FOR_MOVEMENT", "0" }, { "TASK_FACE_ENEMY", "0" } }, i = { "COND_NEW_ENEMY", "COND_ENEMY_DEAD", "COND_ENEMY_UNREACHABLE", "COND_CAN_MELEE_ATTACK1", "COND_CAN_MELEE_ATTACK2", "COND_TOO_CLOSE_TO_ATTACK", "COND_TASK_FAILED", "COND_LOST_ENEMY", "COND_BETTER_WEAPON_AVAILABLE", "COND_HEAR_DANGER" } },
@@ -810,9 +811,12 @@ function AI.select_zombie(st)
 		if has(st, "COND_ENEMY_UNREACHABLE") then return "SCHED_ZOMBIE_WANDER_MEDIUM" end
 		return "SCHED_CHASE_ENEMY"
 	end
-	local b = AI.select_base(st)
-	if b == "SCHED_IDLE_STAND" and random() < 0.3 then return "SCHED_ZOMBIE_WANDER_MEDIUM" end
-	return b
+	if st.npcstate == ST_ALERT and (has(st, "COND_LOST_ENEMY") or has(st, "COND_ENEMY_DEAD") or has(st, "COND_ENEMY_UNREACHABLE")) then
+		st.conds.COND_LOST_ENEMY = nil
+		st.conds.COND_ENEMY_UNREACHABLE = nil
+		return "SCHED_ZOMBIE_WANDER_MEDIUM"
+	end
+	return AI.select_base(st)
 end
 
 function AI.translate_zombie(st, name)
@@ -846,7 +850,8 @@ AI.CLASS.npc_combine_s = { select = AI.select_combine, translate = AI.translate_
 AI.CLASS.npc_metropolice = { select = AI.select_combine, translate = AI.translate_combine }
 for c in pairs(ZOMBIE) do AI.CLASS[c] = { select = AI.select_zombie, translate = AI.translate_zombie } end
 for c in pairs(HEADCRAB) do AI.CLASS[c] = { select = AI.select_zombie } end
-for _, c in ipairs({ "npc_antlion", "npc_antlion_worker", "npc_antlionguard", "npc_hunter", "npc_stalker" }) do AI.CLASS[c] = { select = AI.select_base } end
+for _, c in ipairs({ "npc_antlion", "npc_antlion_worker", "npc_antlionguard", "npc_stalker" }) do AI.CLASS[c] = { select = AI.select_base } end
+AI.CLASS.npc_hunter = { select = function(st) local b = AI.select_base(st) if b == "SCHED_IDLE_STAND" and st.npcstate == ST_IDLE then return "SCHED_HUNTER_PATROL" end return b end }
 
 local SCHED_EXTRA = {
 	SCHED_HEAL_TARGET = { name = "SCHED_HEAL_TARGET", ints = { COND_NEW_ENEMY = true, COND_LIGHT_DAMAGE = true, COND_HEAVY_DAMAGE = true }, tasks = { { name = "TASK_LEMNI_PATH_TO_HEAL", arg = 0 }, { name = "TASK_RUN_PATH", arg = 0 }, { name = "TASK_WAIT_FOR_MOVEMENT", arg = 0 }, { name = "TASK_LEMNI_HEAL", arg = 0 } } },

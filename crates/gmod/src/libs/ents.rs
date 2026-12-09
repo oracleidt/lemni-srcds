@@ -174,7 +174,7 @@ pub fn install(rt: &Runtime) -> mlua::Result<()> {
             let r = c.engine.lock().create(&class, server_class.as_deref(), script.as_deref(), name_id);
             if fresh {
                 if let Some((i, _)) = r {
-                    if i < 8192 {
+                    if i < 8192 && c.engine.lock().networked(i) && !matches!(class.as_str(), "beam" | "spotlight_end" | "point_spotlight" | "keyframe_rope" | "physgun_beam" | "env_sprite" | "instanced_scripted_scene") {
                         let mut sh = c.shared.lock();
                         let id = sh.pool_string(&class);
                         if id != name_id {
