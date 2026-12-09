@@ -366,6 +366,7 @@ impl GenericContactConstraintBuilder {
                 tangent_vel: manifold_point.tangent_velocity,
                 dist: dist - (point - point2).dot(force_dir1),
                 restitution_seed,
+                restitution_toc: 0.0,
             };
 
             out_builder.handle1 = handle1;

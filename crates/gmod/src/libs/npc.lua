@@ -206,19 +206,19 @@ DEFS = {
 		melee = { range = 24, dmg = { "sk_manhack_melee_dmg", 20 }, dmgtype = DMG_SLASH, hit = "NPC_Manhack.Slice", cooldown = 0.6 } },
 	npc_cscanner = { model = "models/combine_scanner.mdl", hull = 6, movetype = 6, hp = { "sk_scanner_health", 30 }, cls = 16, blood = 3, brain = "scanner", eye = 0, fly = true, loop = "NPC_CScanner.FlyLoop", snd = { idle = "NPC_CScanner.Idle", alert = "NPC_CScanner.Alert", pain = "NPC_CScanner.Pain", die = "NPC_CScanner.Die" } },
 	npc_clawscanner = { model = "models/shield_scanner.mdl", hull = 6, movetype = 6, hp = { "sk_scanner_health", 30 }, cls = 16, blood = 3, brain = "scanner", eye = 0, fly = true, loop = "NPC_CScanner.FlyLoop", snd = { idle = "NPC_CScanner.Idle", alert = "NPC_CScanner.Alert", pain = "NPC_CScanner.Pain", die = "NPC_CScanner.Die" } },
-	npc_rollermine = { model = "models/roller.mdl", bounds = { -12, -12, 0, 12, 12, 24 }, hp = 20, cls = 9, blood = 3, brain = "roller", eye = 12,
+	npc_rollermine = { model = "models/roller.mdl", bounds = { -20, -20, -20, 20, 20, 20 }, vphys = true, vbounds = true, sflags = 80, hp = 20, cls = 9, blood = 3, brain = "roller", eye = 12,
 		melee = { range = 30, dmg = { "sk_rollermine_shock", 10 }, dmgtype = DMG_SHOCK, hit = "NPC_RollerMine.Shock", cooldown = 1, knock = 300, knockup = 150 } },
-	npc_turret_floor = { model = "models/combine_turrets/floor_turret.mdl", bounds = { -12, -12, 0, 12, 12, 64 }, hp = 100, cls = 9, blood = 3, brain = "turret", eye = 50,
+	npc_turret_floor = { model = "models/combine_turrets/floor_turret.mdl", bounds = { -12, -12, 0, 12, 12, 64 }, vphys = true, hp = 100, cls = 9, blood = 3, brain = "turret", eye = 50,
 		gun = { t = "turret", dmg = 3, rate = 0.1, burst = { 6, 12 }, rest = { 0.1, 0.3 }, spread = 0.05, sound = "NPC_FloorTurret.Shoot", tracer = "AR2Tracer", range = 1200, clip = 1000 },
 		acts = { open = { "ACT_FLOOR_TURRET_OPEN" }, openidle = { "ACT_FLOOR_TURRET_OPEN_IDLE" }, fire = { "ACT_FLOOR_TURRET_FIRE" }, close = { "ACT_FLOOR_TURRET_CLOSE" }, closed = { "ACT_FLOOR_TURRET_CLOSED_IDLE", "ACT_IDLE" } } },
-	npc_turret_ceiling = { model = "models/combine_turrets/ceiling_turret.mdl", bounds = { -32, -32, -50, 32, 32, 0 }, hp = 1000, cls = 9, blood = 3, brain = "static", eye = -30 },
-	npc_combine_camera = { model = "models/combine_camera/combine_camera.mdl", bounds = { -12, -12, -30, 12, 12, 0 }, hp = 50, cls = 9, blood = 3, brain = "static", eye = -20 },
+	npc_turret_ceiling = { model = "models/combine_turrets/ceiling_turret.mdl", movetype = 0, bounds = { -32, -32, -50, 32, 32, 0 }, hp = 1000, cls = 9, blood = 3, brain = "static", eye = -30 },
+	npc_combine_camera = { model = "models/combine_camera/combine_camera.mdl", movetype = 0, bounds = { -12, -12, -30, 12, 12, 0 }, hp = 50, cls = 9, blood = 3, brain = "static", eye = -20 },
 	npc_barnacle = { model = "models/barnacle.mdl", movetype = 7, bounds = { -16, -16, -40, 16, 16, 0 }, hp = { "sk_barnacle_health", 35 }, cls = 5, blood = 1, brain = "static", eye = -10 },
 	npc_antlion_grub = { model = "models/antlion_grub.mdl", bounds = { -16, -16, 0, 16, 16, 16 }, hp = 1, cls = 23, blood = 4, brain = "static", eye = 8 },
 	npc_strider = { model = "models/combine_strider.mdl", bounds = { -64, -64, -500, 64, 64, 0 }, hp = { "sk_strider_health", 350 }, cls = 9, blood = 3, brain = "static", eye = -50, nogravity = true },
-	npc_helicopter = { model = "models/combine_helicopter.mdl", bounds = { -100, -100, -60, 100, 100, 60 }, hp = 600, cls = 9, blood = 3, brain = "static", eye = 0, fly = true },
-	npc_combinegunship = { model = "models/gunship.mdl", bounds = { -100, -100, -60, 100, 100, 60 }, hp = 600, cls = 10, blood = 3, brain = "static", eye = 0, fly = true },
-	npc_combinedropship = { model = "models/combine_dropship.mdl", bounds = { -200, -200, -100, 200, 200, 100 }, hp = 1000, cls = 9, blood = 3, brain = "static", eye = 0, fly = true },
+	npc_helicopter = { model = "models/combine_helicopter.mdl", movetype = 3, bounds = { -100, -100, -60, 100, 100, 60 }, hp = 600, cls = 9, blood = 3, brain = "static", eye = 0, fly = true },
+	npc_combinegunship = { model = "models/gunship.mdl", movetype = 3, bounds = { -100, -100, -60, 100, 100, 60 }, hp = 600, cls = 10, blood = 3, brain = "static", eye = 0, fly = true },
+	npc_combinedropship = { model = "models/combine_dropship.mdl", movetype = 3, bounds = { -200, -200, -100, 200, 200, 100 }, hp = 1000, cls = 9, blood = 3, brain = "static", eye = 0, fly = true },
 	npc_bullseye = { hidden = true, bounds = { -16, -16, -16, 16, 16, 16 }, hp = 35, cls = 6, brain = "none", eye = 0, nogravity = true, movetype = 0, sflags = 16, takedamage = 2 },
 }
 end
@@ -1906,7 +1906,23 @@ BRAINS.roller = function(st, now)
 	local en = st.enemy
 	if IsValid(en) then
 		local tp = en:GetPos()
-		move_to(st, tp, true, 10, en)
+		if st.vphys then
+			local ph = e:GetPhysicsObject()
+			if IsValid(ph) then
+				local d = V(tp.x - pos.x, tp.y - pos.y, 0)
+				if d:LengthSqr() > 1 then
+					d:Normalize()
+					local v = ph:GetVelocity()
+					local want = 400 - (v.x * d.x + v.y * d.y)
+					if want > 0 then
+						ph:Wake()
+						ph:AddAngleVelocity(ph:WorldToLocalVector(V(-d.y, d.x, 0)) * min(want, 200))
+					end
+				end
+			end
+		else
+			move_to(st, tp, true, 10, en)
+		end
 		if dist2d(tp, pos) < 40 and abs(tp.z - pos.z) < 60 and now >= (st.next_attack or 0) then
 			st.next_attack = now + st.melee.cooldown
 			local amt = melee_amount(st.melee)
@@ -2216,6 +2232,17 @@ local function apply_hull(st, e)
 	local def = st.def
 	local b = def.bounds or HULLS[def.hull or 0] or HULLS[0]
 	local mn, mx = V(b[1], b[2], b[3]), V(b[4], b[5], b[6])
+	if def.vphys and e:PhysicsInit(6) then
+		st.vphys = true
+		e:SetMoveType(6)
+		e:SetCollisionGroup(def.collision or 9)
+		if def.sflags then e:AddSolidFlags(def.sflags) end
+		if def.vbounds then e:SetCollisionBounds(mn, mx) end
+		st.mins, st.maxs = e:OBBMins(), e:OBBMaxs()
+		st.radius = max(abs(st.mins.x), abs(st.maxs.x))
+		E.setint(st.idx, "prop:m_nSurroundType", 0)
+		return
+	end
 	st.mins, st.maxs = mn, mx
 	st.radius = max(abs(b[1]), abs(b[4]))
 	e:SetCollisionBounds(mn, mx)
@@ -2264,6 +2291,11 @@ local function npc_init(e, class)
 		end
 	end
 	apply_hull(st, e)
+	local fl = ({ npc_turret_floor = 0, npc_barnacle = 131072, npc_turret_ceiling = 131072, npc_combine_camera = 131072, npc_bullseye = 16384, npc_combinegunship = 18432, npc_combinedropship = 18432, npc_helicopter = 149504, npc_strider = 149504, npc_ichthyosaur = 4343808 })[class] or (def.fly and 149504 or 147456)
+	if fl ~= 0 then e:AddFlags(fl) end
+	st.groundflag = fl ~= 0 and bit.band(fl, 2048) == 0 and (def.movetype or (def.fly and 4 or 3)) == 3
+	local sfl = ({ npc_turret_floor = 0, npc_rollermine = 80, npc_helicopter = 3, npc_combinegunship = 3, npc_combinedropship = 3, npc_strider = 19 })[class] or 16
+	if sfl ~= 0 then e:AddSolidFlags(sfl) end
 	if def.hidden then e:AddEffects(EF_NODRAW) end
 	local hp = def.hp
 	if type(hp) == "table" then hp = skill(hp[1], hp[2]) end
@@ -2660,6 +2692,28 @@ local function think(st, now)
 end
 
 local function npc_tick(st, now, dt)
+	if st.vphys then
+		local a = st.e:GetAngles()
+		st.yaw, st.ideal_yaw = a.y, a.y
+		st.onground = true
+		if st.def.brain == "turret" then
+			local ph = st.e:GetPhysicsObject()
+			local up = st.e:GetUp()
+			if IsValid(ph) and up.z >= 0.5 and up.z < 0.99999 and ph:GetVelocity():LengthSqr() < 90000 and ph:GetAngleVelocity():LengthSqr() < 8100 then
+				local axis = up:Cross(V(0, 0, 1))
+				axis:Normalize()
+				local ang = math.deg(math.acos(math.Clamp(up.z, -1, 1)))
+				local la = ph:WorldToLocalVector(axis)
+				local cur = ph:GetAngleVelocity():Dot(la)
+				local want = min(ang / dt, 25)
+				if abs(want - cur) > 0.01 then ph:AddAngleVelocity(la * (want - cur)) end
+			end
+		end
+		if st.firing then fire_tick(st, now) end
+		st.lookn = ((st.lookn or st.idx) + 1) % 3
+		if st.lookn == 0 then look_poses(st, st.lookat) end
+		return
+	end
 	if st.dropfloor then
 		st.dropfloor = nil
 		local e = st.e
@@ -2683,7 +2737,7 @@ local function npc_tick(st, now, dt)
 			if st.fly then fly_tick(st, now, mdt) else ground_tick(st, now, mdt) end
 		end
 	end
-	local og = st.onground and true or false
+	local og = (st.onground and st.groundflag) and true or false
 	if st.flog ~= og then
 		st.flog = og
 		if og then st.e:AddFlags(1) else st.e:RemoveFlags(1) end

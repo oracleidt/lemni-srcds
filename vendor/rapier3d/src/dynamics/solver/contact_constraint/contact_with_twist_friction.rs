@@ -20,6 +20,7 @@ pub struct TwistContactPointInfos<N: ScalarType> {
     // have the `tangent_vel` per-contact here.
     /// See [`super::contact_with_coulomb_friction::CoulombContactPointInfos::restitution_seed`].
     pub restitution_seed: N,
+    pub restitution_toc: N,
     pub local_p1: N::Vector,
     pub local_p2: N::Vector,
     pub dist: N,
@@ -29,6 +30,7 @@ impl<N: ScalarType> Default for TwistContactPointInfos<N> {
     fn default() -> Self {
         Self {
             restitution_seed: N::zero(),
+            restitution_toc: N::zero(),
             local_p1: Default::default(),
             local_p2: Default::default(),
             dist: N::zero(),
@@ -257,6 +259,7 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
 
             // Normal part.
             let restitution_seed;
+            let restitution_toc;
             {
                 let torque_dir1 = dp1.gcross(force_dir1);
                 let torque_dir2 = dp2.gcross(-force_dir1);
@@ -272,6 +275,8 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
 
                 let projected_velocity = (vel1 - vel2).gdot(force_dir1);
                 restitution_seed = is_bouncy * restitution * projected_velocity;
+                restitution_toc = dist.simd_max(SimdReal::zero())
+                    / (-projected_velocity).simd_max(SimdReal::splat(1.0e-6));
 
                 out_constraint.normal_part[k].torque_dir1 = torque_dir1;
                 out_constraint.normal_part[k].torque_dir2 = torque_dir2;
@@ -296,6 +301,7 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
             out_builder.infos[k].local_p2 = poses2.inverse_transform_point(world_com2 + dp2);
             out_builder.infos[k].dist = dist - (point - (world_com2 + dp2)).gdot(force_dir1);
             out_builder.infos[k].restitution_seed = restitution_seed;
+            out_builder.infos[k].restitution_toc = restitution_toc;
         }
 
         /*
@@ -569,6 +575,7 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
         &self,
         constraint: &mut ContactWithTwistFriction<SimdReal>,
         bodies: &mut SolverBodies,
+        step_dt: Real,
     ) {
         if !self.has_bouncy_seed(constraint.num_contacts) {
             return;
@@ -576,20 +583,38 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
 
         let mut solver_vel1 = bodies.gather_vels(constraint.solver_vel1);
         let mut solver_vel2 = bodies.gather_vels(constraint.solver_vel2);
+        let poses1 = bodies.gather_transforms(constraint.solver_vel1);
+        let poses2 = bodies.gather_transforms(constraint.solver_vel2);
+        let touch_dist = SimdReal::splat(super::RESTITUTION_TOUCH_DIST);
+        let step_dt = SimdReal::splat(step_dt);
 
         let num = constraint.num_contacts as usize;
-        for (info, normal_part) in self.infos[..num]
-            .iter()
-            .zip(constraint.normal_part[..num].iter_mut())
-        {
-            normal_part.solve_restitution(
-                info.restitution_seed,
-                &constraint.dir1,
-                &constraint.im1,
-                &constraint.im2,
-                &mut solver_vel1,
-                &mut solver_vel2,
+        let mut touching = [SimdReal::zero(); MAX_MANIFOLD_POINTS];
+        for (info, touch) in self.infos[..num].iter().zip(touching.iter_mut()) {
+            let p1 = poses1.transform_point(info.local_p1);
+            let p2 = poses2.transform_point(info.local_p2);
+            let dist = info.dist + (p1 - p2).gdot(constraint.dir1);
+            *touch = SimdReal::splat(1.0).select(
+                dist.simd_le(touch_dist) | info.restitution_toc.simd_le(step_dt),
+                SimdReal::zero(),
             );
+        }
+        for _ in 0..super::RESTITUTION_LOCAL_ITERATIONS {
+            for ((info, normal_part), touch) in self.infos[..num]
+                .iter()
+                .zip(constraint.normal_part[..num].iter_mut())
+                .zip(touching.iter())
+            {
+                normal_part.solve_restitution(
+                    info.restitution_seed,
+                    *touch,
+                    &constraint.dir1,
+                    &constraint.im1,
+                    &constraint.im2,
+                    &mut solver_vel1,
+                    &mut solver_vel2,
+                );
+            }
         }
 
         bodies.scatter_vels(constraint.solver_vel1, solver_vel1);

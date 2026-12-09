@@ -273,6 +273,7 @@ impl<N: ScalarType> ContactConstraintNormalPart<N> {
     pub fn solve_restitution(
         &mut self,
         seed: N,
+        touching: N,
         dir1: &N::Vector,
         im1: &N::Vector,
         im2: &N::Vector,
@@ -285,7 +286,8 @@ impl<N: ScalarType> ContactConstraintNormalPart<N> {
             - dir1.gdot(solver_vel2.linear)
             + self.torque_dir2.gdot(solver_vel2.angular)
             + seed;
-        let gate = seed.simd_lt(N::zero()) & self.total_impulse().simd_gt(N::zero());
+        let gate = seed.simd_lt(N::zero())
+            & (self.total_impulse().simd_gt(N::zero()) | touching.simd_gt(N::zero()));
         let new_impulse = (self.impulse - self.r * dvel).simd_max(N::zero());
         let new_impulse = new_impulse.select(gate, self.impulse);
         let dlambda = new_impulse - self.impulse;
@@ -508,6 +510,7 @@ where
     pub fn solve_restitution(
         &mut self,
         seed: N,
+        touching: N,
         dir1: &N::Vector,
         im1: &N::Vector,
         im2: &N::Vector,
@@ -520,7 +523,8 @@ where
             - dir1.gdot(solver_vel2.linear)
             + self.torque_dir2.gdot(solver_vel2.angular)
             + seed;
-        let gate = seed.simd_lt(N::zero()) & self.total_impulse().simd_gt(N::zero());
+        let gate = seed.simd_lt(N::zero())
+            & (self.total_impulse().simd_gt(N::zero()) | touching.simd_gt(N::zero()));
         let new_impulse = (self.impulse - self.r * dvel).simd_max(N::zero());
         let new_impulse = new_impulse.select(gate, self.impulse);
         let dlambda = new_impulse - self.impulse;

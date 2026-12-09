@@ -479,6 +479,11 @@ impl Game {
         }
         p.bodies.insert(idx, (b, serial));
         p.volumes.insert(idx, volume);
+        if kind == "model" {
+            if let Some(m) = self.model_name(idx) {
+                self.expand_bounds_to_phy(idx, &m);
+            }
+        }
         true
     }
 

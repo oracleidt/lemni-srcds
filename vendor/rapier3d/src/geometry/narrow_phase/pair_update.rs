@@ -632,11 +632,7 @@ pub(super) fn process_pair(
             #[cfg(feature = "dim3")]
             {
                 let ordinary_contact_limit = prediction_distance + contact_skin_sum;
-                let player_sweep = rb_type1 == RigidBodyType::Dynamic && rb_type2 == RigidBodyType::Dynamic
-                    && ((soft_ccd_prediction1 > 0.0 && co1.collision_groups().memberships == crate::geometry::Group::GROUP_32)
-                        || (soft_ccd_prediction2 > 0.0 && co2.collision_groups().memberships == crate::geometry::Group::GROUP_32));
-                let reduction_distance = if player_sweep
-                    && effective_prediction_distance > ordinary_contact_limit
+                let reduction_distance = if effective_prediction_distance > ordinary_contact_limit
                     && manifold.points.len() > MAX_MANIFOLD_POINTS
                     && manifold.points.iter().all(|point| point.dist > ordinary_contact_limit)
                 {

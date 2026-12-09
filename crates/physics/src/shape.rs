@@ -107,6 +107,34 @@ pub(crate) fn hull_shape(points: &[[f32; 3]]) -> Option<SharedShape> {
     SharedShape::convex_hull(&pts)
 }
 
+fn sphere_like(points: &[[f32; 3]]) -> Option<(Vector, f32)> {
+    if points.len() < 24 {
+        return None;
+    }
+    let pts: Vec<Vector> = points.iter().map(|p| to_m(*p)).collect();
+    let (mut lo, mut hi) = (pts[0], pts[0]);
+    for p in &pts {
+        lo = lo.min(*p);
+        hi = hi.max(*p);
+    }
+    let center = (lo + hi) * 0.5;
+    let ext = hi - lo;
+    let e_max = ext.max_element();
+    if e_max <= 0.0 || ext.min_element() < e_max * 0.97 {
+        return None;
+    }
+    let (mut dmin, mut dmax) = (f32::MAX, 0.0f32);
+    for p in &pts {
+        let d = (*p - center).length();
+        dmin = dmin.min(d);
+        dmax = dmax.max(d);
+    }
+    if dmax <= 0.0 || dmin < dmax * 0.97 {
+        return None;
+    }
+    Some((center, e_max * 0.5))
+}
+
 fn build(kind: &ShapeKind) -> Option<SharedShape> {
     match kind {
         ShapeKind::Box { mins, maxs } => {
@@ -125,6 +153,12 @@ fn build(kind: &ShapeKind) -> Option<SharedShape> {
         ShapeKind::Sphere { radius } => (*radius > 0.0).then(|| SharedShape::ball(radius * INCHES_TO_METERS)),
         ShapeKind::Capsule { a, b, radius } => (*radius > 0.0).then(|| SharedShape::capsule(to_m(*a), to_m(*b), radius * INCHES_TO_METERS)),
         ShapeKind::Convex(hulls) => {
+            if hulls.len() == 1 {
+                if let Some((center, radius)) = sphere_like(&hulls[0]) {
+                    let ball = SharedShape::ball(radius);
+                    return if center.length_squared() < 1e-12 { Some(ball) } else { Some(SharedShape::compound(vec![(Pose::from_translation(center), ball)])) };
+                }
+            }
             let mut parts: Vec<SharedShape> = hulls.iter().filter_map(|h| hull_shape(h)).collect();
             match parts.len() {
                 0 => None,

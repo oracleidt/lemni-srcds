@@ -18,6 +18,9 @@ mod generic_contact_constraint_element;
 #[cfg(feature = "dim3")]
 mod contact_with_twist_friction;
 
+pub(crate) const RESTITUTION_TOUCH_DIST: crate::math::Real = 0.005;
+pub(crate) const RESTITUTION_LOCAL_ITERATIONS: usize = 4;
+
 #[cfg(feature = "dim3")]
 use crate::utils::ScalarType;
 #[cfg(feature = "dim3")]

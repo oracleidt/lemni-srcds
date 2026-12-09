@@ -4490,7 +4490,7 @@ function PMeta:GetMassCenter() return pvec(self, "masscenter") end
 function PMeta:GetDamping() local v = pvec(self, "damping") return v.x, v.y end
 function PMeta:GetSpeedDamping() return pvec(self, "damping").x end
 function PMeta:GetRotDamping() return pvec(self, "damping").y end
-function PMeta:SetMaterial(m) local d = PH[self] if d then d.material = tostring(m) end local i = pi_(self) if i then E.setstr(i, K("material"), tostring(m or "default")) end end
+function PMeta:SetMaterial(m) m = tostring(m) local si = E.get(0, "phys_sp_idx:" .. m) if not si or si <= 0 then return end local d = PH[self] if d then d.material = m end local i = pi_(self) if i then E.setstr(i, K("material"), m) end end
 function PMeta:GetMaterial() local i = pi_(self) if i then local s = E.get(i, K("surfaceprop")) if s then return s end end local d = PH[self] return d and d.material or "default" end
 function PMeta:EnableDrag(b) local d = PH[self] if d then d.drag = b and true or false end local i = pi_(self) if i then E.setbool(i, K("drag"), b and true or false) end end
 function PMeta:IsDragEnabled() local i = pi_(self) if i then return E.get(i, K("drag")) == true end return false end

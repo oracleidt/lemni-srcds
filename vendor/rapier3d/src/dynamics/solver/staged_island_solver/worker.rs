@@ -22,6 +22,8 @@ use parry::math::SIMD_WIDTH;
 use super::solve::solve_pass;
 use super::{BODY_BATCH, SharedCtx, chunk_at, stage_batch};
 
+const RESTITUTION_ITERATIONS: usize = 2;
+
 /// Per-full-step angular rotation cap (0.25π ≈ 45°): bodies without
 /// `allow_fast_rotation` get their angular velocity clamped each substep so the full-step
 /// rotation stays under this (≥ 0.5π per step breaks CCD).
@@ -748,17 +750,48 @@ pub(super) unsafe fn run_worker(ctx: &SharedCtx, worker_id: usize) {
          * the speculative `dist * inv_dt` slack would truncate the bounce.
          */
         if has_bouncy {
-            for (_, color) in &ctx.color_ranges[group.colors.clone()] {
-                let mut done = 0;
-                while let Some(claimed) = sync.claim(
-                    stage,
-                    color,
-                    stage_batch(color.end - color.start, sync.num_workers),
-                    worker_id,
-                ) {
-                    let claimed_len = claimed.len();
-                    for chunk_id in claimed {
-                        // SAFETY: constraints of a same color touch pairwise-disjoint bodies.
+            let step_dt = params.dt * num_substeps as Real;
+            for _ in 0..RESTITUTION_ITERATIONS {
+                for (_, color) in &ctx.color_ranges[group.colors.clone()] {
+                    let mut done = 0;
+                    while let Some(claimed) = sync.claim(
+                        stage,
+                        color,
+                        stage_batch(color.end - color.start, sync.num_workers),
+                        worker_id,
+                    ) {
+                        let claimed_len = claimed.len();
+                        for chunk_id in claimed {
+                            // SAFETY: constraints of a same color touch pairwise-disjoint bodies.
+                            let solver_bodies = unsafe { &mut (*ctx.velocity_solver).solver_bodies };
+                            #[cfg(feature = "dim3")]
+                            if ctx.use_twist {
+                                let builder = unsafe { &*ctx.twist_builders.add(chunk_id) };
+                                builder.apply_restitution(
+                                    unsafe { &mut *ctx.twist_constraints.add(chunk_id) },
+                                    solver_bodies,
+                                    step_dt,
+                                );
+                            }
+                            if !ctx.use_twist {
+                                let builder = unsafe { &*ctx.coulomb_builders.add(chunk_id) };
+                                builder.apply_restitution(
+                                    unsafe { &mut *ctx.coulomb_constraints.add(chunk_id) },
+                                    solver_bodies,
+                                    step_dt,
+                                );
+                            }
+                        }
+                        done += claimed_len;
+                    }
+                    // One completion flush per worker per stage (see the warmstart stages).
+                    sync.complete(stage, done, color.len());
+                    stage = sync.sync(stage, color.len());
+                }
+
+                // Overflow + generic (multibody) contacts, exclusively on worker 0.
+                if worker_id == 0 {
+                    for chunk_id in group.overflow.clone() {
                         let solver_bodies = unsafe { &mut (*ctx.velocity_solver).solver_bodies };
                         #[cfg(feature = "dim3")]
                         if ctx.use_twist {
@@ -766,6 +799,7 @@ pub(super) unsafe fn run_worker(ctx: &SharedCtx, worker_id: usize) {
                             builder.apply_restitution(
                                 unsafe { &mut *ctx.twist_constraints.add(chunk_id) },
                                 solver_bodies,
+                                step_dt,
                             );
                         }
                         if !ctx.use_twist {
@@ -773,57 +807,32 @@ pub(super) unsafe fn run_worker(ctx: &SharedCtx, worker_id: usize) {
                             builder.apply_restitution(
                                 unsafe { &mut *ctx.coulomb_constraints.add(chunk_id) },
                                 solver_bodies,
+                                step_dt,
                             );
                         }
                     }
-                    done += claimed_len;
-                }
-                // One completion flush per worker per stage (see the warmstart stages).
-                sync.complete(stage, done, color.len());
-                stage = sync.sync(stage, color.len());
-            }
 
-            // Overflow + generic (multibody) contacts, exclusively on worker 0.
-            if worker_id == 0 {
-                for chunk_id in group.overflow.clone() {
-                    let solver_bodies = unsafe { &mut (*ctx.velocity_solver).solver_bodies };
-                    #[cfg(feature = "dim3")]
-                    if ctx.use_twist {
-                        let builder = unsafe { &*ctx.twist_builders.add(chunk_id) };
-                        builder.apply_restitution(
-                            unsafe { &mut *ctx.twist_constraints.add(chunk_id) },
-                            solver_bodies,
-                        );
+                    // Generic constraints exist only on the single-group path.
+                    if ctx.groups.len() == 1 {
+                        let contacts = unsafe { &mut *ctx.contact_constraints };
+                        let vs = unsafe { &mut *ctx.velocity_solver };
+                        for (builder, c) in contacts
+                            .generic_velocity_constraints_builder
+                            .iter()
+                            .zip(contacts.generic_velocity_constraints.iter_mut())
+                        {
+                            builder.apply_restitution(
+                                c,
+                                &contacts.generic_jacobians,
+                                &mut vs.solver_bodies,
+                                &mut vs.generic_solver_vels,
+                            );
+                        }
                     }
-                    if !ctx.use_twist {
-                        let builder = unsafe { &*ctx.coulomb_builders.add(chunk_id) };
-                        builder.apply_restitution(
-                            unsafe { &mut *ctx.coulomb_constraints.add(chunk_id) },
-                            solver_bodies,
-                        );
-                    }
+                    sync.complete(stage, 1, 1);
                 }
-
-                // Generic constraints exist only on the single-group path.
-                if ctx.groups.len() == 1 {
-                    let contacts = unsafe { &mut *ctx.contact_constraints };
-                    let vs = unsafe { &mut *ctx.velocity_solver };
-                    for (builder, c) in contacts
-                        .generic_velocity_constraints_builder
-                        .iter()
-                        .zip(contacts.generic_velocity_constraints.iter_mut())
-                    {
-                        builder.apply_restitution(
-                            c,
-                            &contacts.generic_jacobians,
-                            &mut vs.solver_bodies,
-                            &mut vs.generic_solver_vels,
-                        );
-                    }
-                }
-                sync.complete(stage, 1, 1);
+                stage = sync.sync(stage, 1);
             }
-            stage = sync.sync(stage, 1);
         }
     }
 

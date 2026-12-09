@@ -2106,6 +2106,37 @@ impl PhysWorld {
         }
         self.motion_bodies.sort_by_key(|h| hidx(*h));
         self.motion_bodies.dedup();
+        let mut pre_grav: Vec<(RigidBodyHandle, f32)> = Vec::new();
+        {
+            let g = self.world.gravity;
+            let mut cands: Vec<RigidBodyHandle> = self.world.islands.active_bodies().collect();
+            cands.extend(self.world.bodies.modified_handles());
+            cands.sort_unstable_by_key(|h| hidx(*h));
+            cands.dedup();
+            for h in cands {
+                if self.players.contains_key(&h) || self.wheels.contains_key(&h) || self.world.impulse_joints.attached_joints(h).next().is_some() {
+                    continue;
+                }
+                let touching = self.world.bodies.get(h).is_some_and(|b| {
+                    b.colliders().iter().any(|c| self.world.narrow_phase.contact_pairs_with(*c).any(|p| p.has_any_active_contact()))
+                });
+                if touching {
+                    continue;
+                }
+                let Some(b) = self.world.bodies.get_mut(h) else { continue };
+                if !b.is_dynamic() || b.is_sleeping() {
+                    continue;
+                }
+                let s = b.gravity_scale();
+                if s == 0.0 {
+                    continue;
+                }
+                let v = b.linvel() + g * (s * dt);
+                b.set_linvel(v, false);
+                b.set_gravity_scale(0.0, false);
+                pre_grav.push((h, s));
+            }
+        }
         for i in 0..n {
             self.apply_shadows(sub);
             self.apply_players(sub);
@@ -2133,6 +2164,11 @@ impl PhysWorld {
             self.sim_time += sub;
             self.detect_impacts(sub);
             self.step_id = self.step_id.wrapping_add(1).max(1);
+        }
+        for (h, s) in pre_grav {
+            if let Some(b) = self.world.bodies.get_mut(h) {
+                b.set_gravity_scale(s, false);
+            }
         }
         self.terrain_recovery.apply_impulses(&mut self.world, dt);
         for h in self.motion_bodies.drain(..) {
@@ -2267,7 +2303,14 @@ impl PhysWorld {
         let Self { world, extra, water, surfaces, cgroup, .. } = self;
         let gz = -world.gravity.z;
         let PhysicsWorld { islands, bodies, colliders, .. } = world;
-        for h in islands.active_bodies() {
+        let mut handles: Vec<RigidBodyHandle> = islands.active_bodies().collect();
+        let n_active = handles.len();
+        handles.extend(bodies.modified_handles().filter(|h| bodies.get(*h).is_some_and(|b| b.is_dynamic() && !b.is_sleeping())));
+        if handles.len() > n_active {
+            handles.sort_unstable_by_key(|h| hidx(*h));
+            handles.dedup();
+        }
+        for h in handles {
             let Some(b) = bodies.get(h) else { continue };
             if !b.is_dynamic() {
                 continue;
@@ -2783,12 +2826,12 @@ fn ang_drag_integral(l: f32, w: f32, h: f32) -> f32 {
 }
 
 fn drag_from_extents(d: Vector, ortho: [f32; 3]) -> ([f32; 3], [f32; 3]) {
-    let area = [ortho[0] * d.y * d.z, ortho[1] * d.x * d.z, ortho[2] * d.x * d.y];
+    let area = [ortho[0] * d.y * d.z, ortho[2] * d.x * d.z, ortho[1] * d.x * d.y];
     let h = d * 0.5;
     let ang = [
-        ang_drag_integral(h.x, h.y, h.z) + ang_drag_integral(h.x, h.z, h.y),
-        ang_drag_integral(h.y, h.x, h.z) + ang_drag_integral(h.y, h.z, h.x),
-        ang_drag_integral(h.z, h.x, h.y) + ang_drag_integral(h.z, h.y, h.x),
+        ang_drag_integral(h.x, h.z, h.y) * ortho[2] + ang_drag_integral(h.x, h.y, h.z) * ortho[1],
+        ang_drag_integral(h.y, h.z, h.x) * ortho[0] + ang_drag_integral(h.y, h.x, h.z) * ortho[1],
+        ang_drag_integral(h.z, h.y, h.x) * ortho[0] + ang_drag_integral(h.z, h.x, h.y) * ortho[2],
     ];
     (area, ang)
 }

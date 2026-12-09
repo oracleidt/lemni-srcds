@@ -256,6 +256,6 @@ fn lowest_along(shape: &dyn Shape, pose: &Pose, dir: Vector) -> Option<f32> {
 }
 
 fn polyhedral(shape: &dyn Shape) -> bool {
-    shape.as_cuboid().is_some() || shape.as_convex_polyhedron().is_some()
+    shape.as_cuboid().is_some() || shape.as_convex_polyhedron().is_some() || shape.as_ball().is_some()
         || shape.as_compound().is_some_and(|compound| compound.shapes().iter().all(|(_, part)| polyhedral(part.as_ref())))
 }

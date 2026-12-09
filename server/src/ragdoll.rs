@@ -25,6 +25,7 @@ pub struct Ragdoll {
     pub sim_tick: i64,
     pub anim_tick: i64,
     pub was_awake: bool,
+    pub fresh: u8,
 }
 
 const IDENT: Mat34 = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
@@ -176,6 +177,27 @@ impl Game {
         let d = std::sync::Arc::new(vfs.read(&key, vfs::PathId::Game)?);
         MODEL_BYTES.lock().insert(key, d.clone());
         Some(d)
+    }
+
+    pub(crate) fn expand_bounds_to_phy(&mut self, idx: usize, model: &str) {
+        let key = model.to_ascii_lowercase().replace(char::from(92u8), "/");
+        let phy_path = format!("{}.phy", key.strip_suffix(".mdl").unwrap_or(&key));
+        let Some(phy) = self.cached_phy(&phy_path) else { return };
+        let Some((a, b)) = phy.solids.first().and_then(|s| s.bounds()) else { return };
+        let mut mn = getv(self, idx, "m_vecMins");
+        let mut mx = getv(self, idx, "m_vecMaxs");
+        let (old_mn, old_mx) = (mn, mx);
+        for k in 0..3 {
+            mn[k] = mn[k].min(a[k]);
+            mx[k] = mx[k].max(b[k]);
+        }
+        if mn == old_mn && mx == old_mx {
+            return;
+        }
+        for (n, v) in [("m_vecMins", mn), ("m_vecMaxs", mx), ("m_vecMinsPreScaled", mn), ("m_vecMaxsPreScaled", mx)] {
+            let q = quantize(self, idx, n, Value::Vector(v));
+            self.world.set(idx, n, q);
+        }
     }
 
     fn cached_phy(&self, path: &str) -> Option<std::sync::Arc<PhyFile>> {
@@ -371,7 +393,7 @@ impl Game {
             }
         }
         let tick = self.world.tick as i64;
-        let rag = Ragdoll { bodies: bodies.clone(), constraints: cons, serial, bones, parents, aabb, surfaceprop: surf, damping, volume, sim_tick: tick, anim_tick: tick - 1, was_awake: true };
+        let rag = Ragdoll { bodies: bodies.clone(), constraints: cons, serial, bones, parents, aabb, surfaceprop: surf, damping, volume, sim_tick: tick, anim_tick: tick - 1, was_awake: true, fresh: 1 };
         {
             let p = self.phys.as_mut().unwrap();
             p.bodies.insert(idx, (bodies[0], serial));
@@ -380,7 +402,8 @@ impl Game {
         self.world.set(idx, "movetype", Value::Int(6));
         self.world.set(idx, "m_nSolidType", Value::Int(6));
         let sf = geti(self, idx, "m_usSolidFlags");
-        self.world.set(idx, "m_usSolidFlags", Value::Int(sf | FSOLID_CUSTOMRAYTEST | FSOLID_CUSTOMBOXTEST | FSOLID_FORCE_WORLD_ALIGNED));
+        self.world.set(idx, "m_usSolidFlags", Value::Int((sf | FSOLID_CUSTOMRAYTEST | FSOLID_CUSTOMBOXTEST) & !FSOLID_FORCE_WORLD_ALIGNED));
+        self.expand_bounds_to_phy(idx, &key);
         self.world.set(idx, "m_nSurroundType", Value::Int(USE_COLLISION_BOUNDS_NEVER_VPHYSICS));
         self.world.set(idx, "m_bSimulatedEveryTick", Value::Int(1));
         self.world.set(idx, "m_takedamage", Value::Int(1));
@@ -430,6 +453,8 @@ impl Game {
         }
         let aabb = r.aabb.clone();
         let (sim, anim) = (r.sim_tick, r.anim_tick);
+        let fresh = r.fresh > 0;
+        r.fresh = r.fresh.saturating_sub(1);
         if moved && !poses.is_empty() {
             if poses.iter().any(|(p, q)| p.iter().chain(q.iter()).any(|v| !v.is_finite())) {
                 return;
@@ -453,11 +478,17 @@ impl Game {
             let qo = quantize(self, idx, "m_vecOrigin", Value::Vector(origin));
             self.world.set(idx, "m_vecOrigin", qo);
             self.world.set(idx, "m_angRotation", Value::Vector([0.0; 3]));
-            let mins = [fmin[0] - origin[0], fmin[1] - origin[1], fmin[2] - origin[2]];
-            let maxs = [fmax[0] - origin[0], fmax[1] - origin[1], fmax[2] - origin[2]];
-            for (n, v) in [("m_vecMins", mins), ("m_vecMaxs", maxs), ("m_vecMinsPreScaled", mins), ("m_vecMaxsPreScaled", maxs)] {
-                let q = quantize(self, idx, n, Value::Vector(v));
-                self.world.set(idx, n, q);
+            if !fresh {
+                let mins = [fmin[0] - origin[0], fmin[1] - origin[1], fmin[2] - origin[2]];
+                let maxs = [fmax[0] - origin[0], fmax[1] - origin[1], fmax[2] - origin[2]];
+                for (n, v) in [("m_vecMins", mins), ("m_vecMaxs", maxs), ("m_vecMinsPreScaled", mins), ("m_vecMaxsPreScaled", maxs)] {
+                    let q = quantize(self, idx, n, Value::Vector(v));
+                    self.world.set(idx, n, q);
+                }
+                let sf = geti(self, idx, "m_usSolidFlags");
+                if sf & FSOLID_FORCE_WORLD_ALIGNED == 0 {
+                    self.world.set(idx, "m_usSolidFlags", Value::Int(sf | FSOLID_FORCE_WORLD_ALIGNED));
+                }
             }
         }
         self.world.set(idx, "m_flSimulationTime", Value::Int(encode_simtime(tick, idx, sim)));
