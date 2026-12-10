@@ -122,8 +122,22 @@ fn feed(k: Key, tx: &crossbeam_channel::Sender<String>) -> bool {
     }
 }
 
+static PROMPT_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn set_mode(m: u8) {
+    PROMPT_MODE.store(m, Ordering::Relaxed);
+}
+
+fn hosting_panel() -> bool {
+    ["P_SERVER_UUID", "P_SERVER_LOCATION", "PTERODACTYL"].iter().any(|k| std::env::var_os(k).is_some()) || std::env::var("TERM").map(|t| t == "dumb").unwrap_or(false)
+}
+
 pub fn interactive() -> bool {
-    std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+    match PROMPT_MODE.load(Ordering::Relaxed) {
+        2 => false,
+        1 => std::io::stdin().is_terminal(),
+        _ => std::io::stdin().is_terminal() && std::io::stdout().is_terminal() && !hosting_panel(),
+    }
 }
 
 #[cfg(windows)]

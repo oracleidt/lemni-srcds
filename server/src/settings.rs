@@ -19,6 +19,7 @@ pub struct Settings {
     pub console_verbose: bool,
     pub console_show_ip: bool,
     pub console_clock: u8,
+    pub console_prompt: u8,
     pub perf_report: bool,
     pub trim_memory: bool,
     pub lua_gc_pause: i32,
@@ -64,6 +65,7 @@ impl Default for Settings {
             console_verbose: false,
             console_show_ip: false,
             console_clock: 0,
+            console_prompt: 0,
             perf_report: false,
             trim_memory: true,
             lua_gc_pause: 130,
@@ -144,6 +146,10 @@ show_ip = false
 ; Clock used for console timestamps (server local time): auto follows the
 ; regional settings of the machine, 12 = 12 hour clock with AM/PM, 24 = 24 hour clock.
 clock = auto
+; Interactive command prompt with line editing and history: auto turns it on in a real
+; terminal and off on hosting panels (Pterodactyl and others) whose web console would show
+; a stray > after every line. true = always on, false = always off (plain input).
+prompt = auto
 
 [gameplay]
 ; Smoother vehicle handling than stock Source: progressive steering, eased throttle
@@ -294,6 +300,13 @@ impl Settings {
             ("console", "colors") => self.console_colors = b.unwrap_or(self.console_colors),
             ("console", "verbose") => self.console_verbose = b.unwrap_or(self.console_verbose),
             ("console", "show_ip") => self.console_show_ip = b.unwrap_or(self.console_show_ip),
+            ("console", "prompt") => {
+                self.console_prompt = match val.trim().to_ascii_lowercase().as_str() {
+                    "true" | "1" | "on" | "yes" => 1,
+                    "false" | "0" | "off" | "no" => 2,
+                    _ => 0,
+                }
+            }
             ("console", "clock") => {
                 self.console_clock = match val.trim().to_ascii_lowercase().as_str() {
                     "12" | "12h" => 12,

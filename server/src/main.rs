@@ -123,6 +123,7 @@ fn main() -> Result<()> {
     enable_vt();
     banner::set_color(lemni.console_colors);
     console::set_clock(lemni.console_clock);
+    lineedit::set_mode(lemni.console_prompt);
     if lemni.console_banner {
         banner::print(lemni);
     }

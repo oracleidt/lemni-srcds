@@ -4917,6 +4917,7 @@ local function do_use(ply, ent, first)
 	if SCRIPTED[i] then
 		local ut = __lemni_ehidden.GetUseType(ent)
 		if ut == 3 and not first then return end
+		if __lemni_accept_input(i, "Use", "", ply, ply) == true or not IsValid(ent) then return end
 		call_ent(ent, "Use", ply, ply, ut == 3 and 3 or 1, 1)
 		return
 	end

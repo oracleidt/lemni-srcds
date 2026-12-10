@@ -700,11 +700,7 @@ local NAV_GROUND, NAV_JUMP, NAV_FLY, NAV_CLIMB = 0, 1, 2, 3
 local WP_TO_DETOUR, WP_TO_NODE, WP_TO_GOAL = 1, 4, 8
 
 function NAV.caps(st)
-	if st.scripted then
-		local c = st.caps or 0
-		if bit.band(c, 1 + 2 + 4 + 8) == 0 then c = bit.bor(c, st.fly and 4 or 1) end
-		return c
-	end
+	if st.scripted then return st.caps or 0 end
 	local c = NAV.CAPS[st.class]
 	if c == nil then c = st.fly and 4 or 1 end
 	if st.fly then c = bit.bor(c, 4) end
@@ -793,6 +789,7 @@ end
 
 local function move_to(st, pos, run, tol, target)
 	local now = CurTime()
+	if st.scripted and bit.band(st.caps or 0, 1 + 2 + 4 + 8) == 0 then return false end
 	run = run and true or false
 	if st.goal and st.moving and st.route and #st.route > 0 then
 		if st.goal:DistToSqr(pos) < 16 and st.run == run then st.goal_tol = tol or st.goal_tol return true end
@@ -2576,19 +2573,20 @@ local function goal_pos(st, kind)
 end
 
 local function sched_set_move(st, pos, run, tol)
-	if pos then move_to(st, pos, run, tol or 32) return true end
+	if pos then return move_to(st, pos, run, tol or 32) ~= false end
 	return false
 end
 local function sched_start(st, id, now)
 	local s = { id = id, t0 = now }
 	st.sched = s
+	st.had_sched = true
 	call_ent(st.e, "StartEngineSchedule", id)
 	if id == 1 or id == 9 or id == 5 or id == 8 or id == 15 or id == 12 or id == 14 or id == 20 then
 		s.until_t = now + 1 + random() * 2
 		if id == 12 or id == 14 or id == 5 then s.face = "enemy" elseif id == 20 then s.face = "target" end
 	elseif id == 3 or id == 2 or id == 10 or id == 16 or id == 74 or id == 75 or id == 76 or id == 77 then
 		local p = random_point(st, 100, 300)
-		if not p then s.done = true else sched_set_move(st, p, id == 77 or id == 76, 24) s.move = true s.until_t = now + 8 end
+		if not p then s.done = true elseif sched_set_move(st, p, id == 77 or id == 76, 24) then s.move = true s.until_t = now + 8 else s.id = 81 s.until_t = now + 1 end
 	elseif id == 17 or id == 21 then
 		s.chase = id == 17 and "enemy" or "target"
 		s.until_t = now + 6
@@ -3227,7 +3225,7 @@ function NPCMeta:SetSchedule(id)
 	if st.sched then sched_finish(st) end
 	sched_start(st, tonumber(id) or 0, CurTime())
 end
-function NPCMeta:GetCurrentSchedule() local st = npc_st(self) if not st then return 0 end if st.sched then return st.sched.id or 0 end return (st.npcstate == 1 and not st.moving and not st.def.nostate) and 1 or 0 end
+function NPCMeta:GetCurrentSchedule() local st = npc_st(self) if not st then return 0 end if st.sched then st.had_sched = true return st.sched.id or 0 end if st.scripted and not st.had_sched then return -1 end return (st.npcstate == 1 and not st.moving and not st.def.nostate) and 1 or 0 end
 function NPCMeta:IsCurrentSchedule(id) return self:GetCurrentSchedule() == id end
 function NPCMeta:ClearSchedule() local st = npc_st(self) if st then if st.sched then sched_finish(st) end st.task = nil end end
 function NPCMeta:StartEngineTask(id, data)
